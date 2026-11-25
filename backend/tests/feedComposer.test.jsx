@@ -296,22 +296,22 @@ describe("Feed sharing through existing logs", () => {
 describe("Feed integration and existing server ordering", () => {
   it("refreshes page one in public scope after publishing from following and ignores the old response", async () => {
     const old = deferred();
-    h.apiGet.mockReturnValueOnce(old.promise).mockResolvedValueOnce({ items: [{ ...posted, type: "log" }], hasMore: false });
+    h.apiGet.mockReturnValueOnce(old.promise).mockResolvedValueOnce({ items: [{ ...posted, type: "log" }], nextCursor: null });
     let workshop = render(WorkshopFeed, {}, "workshop");
     button(workshop, "Takip Ettiklerim").props.onClick();
     workshop = render(WorkshopFeed, {}, "workshop");
     const previous = find(workshop, node => node.type?.name === "FeedStream");
     render(previous.type, previous.props, "old-stream"); effects();
-    expect(h.apiGet).toHaveBeenLastCalledWith("/feed?scope=following&page=1");
+    expect(h.apiGet).toHaveBeenLastCalledWith("/feed?scope=following");
     find(workshop, node => node.type === FeedComposer).props.onPost(posted);
     workshop = render(WorkshopFeed, {}, "workshop");
     const fresh = find(workshop, node => node.type?.name === "FeedStream");
     expect(fresh.key).not.toBe(previous.key);
     h.cleanups["old-stream"].forEach(cleanup => cleanup());
     render(fresh.type, fresh.props, "new-stream"); effects(); await tick();
-    expect(h.apiGet).toHaveBeenLastCalledWith("/feed?scope=public&page=1");
+    expect(h.apiGet).toHaveBeenLastCalledWith("/feed?scope=public");
     expect(button(workshop, "Herkese Açık").props["aria-pressed"]).toBe(true);
-    old.resolve({ items: [{ _id: "stale", type: "log" }], hasMore: true }); await tick();
+    old.resolve({ items: [{ _id: "stale", type: "log" }], nextCursor: "stale-cursor" }); await tick();
     const stream = render(fresh.type, fresh.props, "new-stream");
     expect(find(stream, node => node.props?.item?._id === "created")).toBeTruthy();
     expect(find(stream, node => node.props?.item?._id === "stale")).toBeUndefined();
@@ -320,19 +320,22 @@ describe("Feed integration and existing server ordering", () => {
     const oldPage = deferred(); const freshPage = deferred(); let first = true;
     h.apiGet.mockImplementation(url => {
       if (url === "/feed/discover") return Promise.resolve({ works: [], writers: [] });
-      if (url === "/feed?page=2") return oldPage.promise;
-      if (first) { first = false; return Promise.resolve({ items: [{ ...posted, _id: "existing", type: "log" }], hasMore: true, isEmpty: false }); }
+      if (url === "/feed?cursor=older-page") return oldPage.promise;
+      expect(url).toBe("/feed");
+      if (first) { first = false; return Promise.resolve({ items: [{ ...posted, _id: "existing", type: "log" }], nextCursor: "older-page" }); }
       return freshPage.promise;
     });
     render(Feed, {}, "legacy"); effects(); await tick();
     let feed = render(Feed, {}, "legacy");
     find(feed, node => node.props?.["aria-label"] === "Daha fazla içerik yükle").props.onClick();
+    expect(h.apiGet).toHaveBeenLastCalledWith("/feed?cursor=older-page");
     find(feed, node => node.type === FeedComposer).props.onPost(posted);
-    expect(h.apiGet).toHaveBeenLastCalledWith("/feed?page=1");
-    freshPage.resolve({ items: [{ ...posted, type: "log" }], hasMore: false, isEmpty: false }); await tick();
-    oldPage.resolve({ items: [{ ...posted, _id: "late-page", type: "log" }], hasMore: false, isEmpty: false }); await tick();
+    expect(h.apiGet).toHaveBeenLastCalledWith("/feed");
+    freshPage.resolve({ items: [{ ...posted, type: "log" }], nextCursor: null }); await tick();
+    oldPage.resolve({ items: [{ ...posted, _id: "late-page", type: "log" }], nextCursor: "stale-cursor" }); await tick();
     feed = render(Feed, {}, "legacy");
     expect(find(feed, node => node.props?.item?._id === "created")).toBeTruthy();
     expect(find(feed, node => node.props?.item?._id === "late-page")).toBeUndefined();
+    expect(find(feed, node => node.props?.["aria-label"] === "Daha fazla içerik yükle")).toBeUndefined();
   });
 });

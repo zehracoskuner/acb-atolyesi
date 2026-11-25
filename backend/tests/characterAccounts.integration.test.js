@@ -525,7 +525,7 @@ describe.skipIf(!uri)("character accounts with an isolated replica set", () => {
 
   it("keeps every public character post accessible across pages without displacing people in writer discovery", async () => {
     const id = await provision();
-    await Log.create({ author: author._id, content: "Önceki yazar günlüğü.", createdAt: new Date(Date.now() - 60_000) });
+    const humanPost = await Log.create({ author: author._id, content: "Önceki yazar günlüğü.", visibility: "public", createdAt: new Date(Date.now() - 60_000) });
     const posts = await Log.insertMany(Array.from({ length: 21 }, (_, index) => ({
       author: id, content: `Karakter günlüğü ${index}.`, visibility: "public",
     })));
@@ -537,6 +537,16 @@ describe.skipIf(!uri)("character accounts with an isolated replica set", () => {
     const ids = [...first.items, ...second.items].map(item => item._id);
     expect(ids).toHaveLength(posts.length);
     expect(new Set(ids)).toEqual(new Set(posts.map(post => String(post._id))));
+    const token = await createNativeSession(author);
+    const firstFeedPage = await request("/feed", { token });
+    expect(firstFeedPage.status).toBe(200);
+    expect(firstFeedPage.data.nextCursor).toEqual(expect.any(String));
+    const nextFeedPage = await request(`/feed?cursor=${encodeURIComponent(firstFeedPage.data.nextCursor)}`, { token });
+    expect(nextFeedPage.status).toBe(200);
+    expect(nextFeedPage.data.nextCursor).toBeNull();
+    const feedIds = [...firstFeedPage.data.items, ...nextFeedPage.data.items].map(item => item._id);
+    expect(feedIds).toHaveLength(posts.length + 1);
+    expect(new Set(feedIds)).toEqual(new Set([...posts, humanPost].map(post => String(post._id))));
     expect((await request("/feed/writers")).data.items.map(item => item._id)).toEqual([String(author._id)]);
   });
 
