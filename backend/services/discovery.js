@@ -1,6 +1,7 @@
 import Work from "../models/Work.js";
 import Chapter from "../models/Chapter.js";
 import User from "../models/User.js";
+import { humanAccounts } from "../config/accountTypes.js";
 import Log from "../models/Log.js";
 import { serializePublicWorkCard } from "./publicWork.js";
 
@@ -56,8 +57,15 @@ export function writerCard(user, viewerId) {
     isFollowedByMe: !!viewerId && (user.followers || []).some(id => String(id) === String(viewerId)) };
 }
 export async function discoverWriters(viewerId) {
-  const logs = await Log.find({ visibility: "public" }).select("author").sort({ createdAt: -1, _id: -1 }).limit(20).lean();
-  const ids = [...new Set(logs.map(l => String(l.author)))].slice(0, 5);
-  const users = await User.find({ _id: { $in: ids } }).select("_id kullaniciAdi avatarUrl bio followers").lean();
-  return ids.map(id => users.find(u => String(u._id) === id)).filter(Boolean).map(u => writerCard(u, viewerId));
+  const logs = await Log.aggregate([
+    { $match: { visibility: "public" } },
+    { $sort: { createdAt: -1, _id: -1 } },
+    { $lookup: { from: User.collection.name, localField: "author", foreignField: "_id", as: "account",
+      pipeline: [{ $match: humanAccounts }, { $project: { kullaniciAdi: 1, avatarUrl: 1, bio: 1, followers: 1 } }] } },
+    { $unwind: "$account" }, { $limit: 20 },
+    { $project: { account: 1 } },
+  ]);
+  const users = new Map();
+  for (const { account } of logs) users.set(String(account._id), account);
+  return [...users.values()].slice(0, 5).map(user => writerCard(user, viewerId));
 }

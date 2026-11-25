@@ -2,11 +2,12 @@ import mongoose from 'mongoose';
 import Plot from '../models/Plot.js';
 import Work from '../models/Work.js';
 import User from '../models/User.js';
+import { humanAccounts } from '../config/accountTypes.js';
 export const validPushToken = value => typeof value === 'string' && /^(ExponentPushToken|ExpoPushToken)\[[A-Za-z0-9_-]{10,200}\]$/.test(value);
 const fail = (status, message) => Object.assign(new Error(message), { status });
 export async function verifyMobileEmail(token) {
   if (typeof token !== 'string' || !/^[a-f\d]{64}$/i.test(token)) throw fail(400, 'Doğrulama bağlantısı geçersiz.');
-  const result = await User.updateOne({ emailVerifyToken: token, emailVerifyExpires: { $gt: new Date() } }, {
+  const result = await User.updateOne({ ...humanAccounts, emailVerifyToken: token, emailVerifyExpires: { $gt: new Date() } }, {
     $set: { emailVerified: true }, $unset: { emailVerifyToken: '', emailVerifyExpires: '' },
   });
   if (!result.matchedCount) throw fail(400, 'Doğrulama bağlantısı kullanılmış veya süresi dolmuş. Yeni bir kod iste.');

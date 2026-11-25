@@ -3,14 +3,18 @@ import { useMembership } from "../lib/membershipContext";
 import { logoutSession } from "../lib/session";
 // src/pages/ProfilePage.jsx
 import { useEffect, useState, useRef, useCallback } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { ArrowUpRight, Sparkles } from "lucide-react";
 import TopBar from "../components/TopBar";
 import Footer from "../components/Footer";
-import { apiGet, apiPost, apiPatch, apiDelete } from "../lib/api";
+import { apiGet, apiPost, apiPatch, apiDelete, apiPut } from "../lib/api";
 import "../styles/ProfilePage.css";
+import "../styles/CharacterPortraitRing.css";
 import LogTab from "../components/LogTab";
 import "../styles/LogTab.css";
 import AddFromLibraryModal from "../components/AddFromLibraryModal";
+import { Avatar } from "../components/feed/FeedCards";
+import { BookCover } from "../components/feed/WriterShelf";
 
 import { API_BASE } from "../lib/apiBase";
 
@@ -55,7 +59,7 @@ const TARGET_LABELS = {
   work: "eseri",
 };
 
-function ReportModal({ targetType, targetId, targetName, onClose }) {
+function ReportModal({ targetType, targetId, targetName, fictional, onClose }) {
   const [reason,      setReason]      = useState("");
   const [description, setDescription] = useState("");
   const [sending,     setSending]     = useState(false);
@@ -104,7 +108,7 @@ function ReportModal({ targetType, targetId, targetName, onClose }) {
             </h4>
             <p style={{ fontSize: ".78rem", color: "var(--ink-3)", margin: "0 0 1.25rem", lineHeight: 1.5 }}>
               <strong style={{ color: "var(--ink-2)" }}>{targetName}</strong> adlı{" "}
-              {TARGET_LABELS[targetType] || "içeriği"} şikayet ediyorsun.
+              {fictional ? "karakteri" : TARGET_LABELS[targetType] || "içeriği"} şikayet ediyorsun.
             </p>
 
             <div className="pf-form-group">
@@ -623,7 +627,7 @@ function QuoteCard({ quote, isOwner, onDelete }) {
 /* ═══════════════════════════════════════════════════════════════════════════
    QuotesTab
 ══════════════════════════════════════════════════════════════════════════════ */
-function QuotesTab({ isOwner, userId }) {
+function QuotesTab({ isOwner, userId, fictional }) {
   const [quotes,  setQuotes]  = useState([]);
   const [loading, setLoading] = useState(true);
   const [page,    setPage]    = useState(1);
@@ -695,7 +699,7 @@ function QuotesTab({ isOwner, userId }) {
               ? `"${filter}" türünde kayıtlı alıntı yok.`
               : isOwner
                 ? "Henüz alıntı kaydetmedin. Okurken beğendiğin satırı seç, \"Alıntıla ✦\" butonuna tıkla."
-                : "Bu kullanıcının henüz paylaşılan alıntısı yok."
+                : fictional ? "Bu karakter henüz bir alıntı paylaşmamış." : "Bu kullanıcının henüz paylaşılan alıntısı yok."
             }
           </p>
         </div>
@@ -759,55 +763,52 @@ function AvatarModal({ hasAvatar, uploading, onUpload, onDelete, onClose }) {
 /* ═══════════════════════════════════════════════════════════════════════════
    FollowModal
 ══════════════════════════════════════════════════════════════════════════════ */
-function FollowModal({ title, userIds, onClose }) {
-  const [users,   setUsers]   = useState([]);
-  const [loading, setLoading] = useState(true);
-  const navigate = useNavigate();
+function FollowModal({ title, profileId, type, onClose }) {
+  const [page, setPage] = useState(1);
+  const [retry, setRetry] = useState(0);
+  const [result, setResult] = useState(null);
 
   useEffect(() => {
-    if (!userIds?.length) { setLoading(false); return; }
-    const ids = userIds.map(u => u?._id || u?.id || u);
-    Promise.all(ids.map(id => apiGet(`/public/profile/${id}`)))
-      .then(results => setUsers(results.map(r => r.user).filter(Boolean)))
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, [userIds]);
+    let current = true;
+    apiGet(`/public/profile/${profileId}/connections?type=${type}&page=${page}`)
+      .then(data => { if (current) setResult({ page, retry, data }); })
+      .catch(() => { if (current) setResult({ page, retry, error: true }); });
+    return () => { current = false; };
+  }, [profileId, type, page, retry]);
+  const current = result?.page === page && result.retry === retry ? result : null;
+  const users = current?.data?.items || [];
 
   return (
     <div className="pf-modal-overlay" onClick={onClose}>
       <div
-        className="pf-modal"
         onClick={e => e.stopPropagation()}
-        style={{ maxHeight: "70vh", overflowY: "auto", minWidth: 320 }}
+        className="pf-modal pf-connections-modal"
       >
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
           <h4 style={{ margin: 0 }}>{title}</h4>
           <button
             onClick={onClose}
+            aria-label="Listeyi kapat"
             style={{ background: "none", border: "none", cursor: "pointer", fontSize: "1.2rem", color: "var(--ink-3)" }}
           >
             ✕
           </button>
         </div>
-        {loading ? (
+        {!current ? (
           <p style={{ textAlign: "center", color: "var(--ink-4)", fontFamily: "'DM Sans', sans-serif", fontSize: ".85rem" }}>
             Yükleniyor…
           </p>
+        ) : current.error ? (
+          <p role="alert">Liste yüklenemedi. <button type="button" className="pf-link-btn" onClick={() => setRetry(value => value + 1)}>Yeniden dene</button></p>
         ) : users.length === 0 ? (
           <p style={{ textAlign: "center", color: "var(--ink-4)", fontFamily: "'DM Sans', sans-serif", fontSize: ".85rem" }}>
             Henüz kimse yok.
           </p>
         ) : (
           users.map(u => (
-            <div
-              key={u._id}
-              onClick={() => { navigate(`/profile/${u._id}`); onClose(); }}
-              style={{
-                display: "flex", alignItems: "center", gap: "0.75rem",
-                padding: "0.6rem 0", borderBottom: "1px solid var(--border)", cursor: "pointer",
-              }}
-            >
-              {u.avatarUrl
+            <Link key={u._id} to={`/profile/${u._id}`} onClick={onClose} className="pf-connection">
+              {u.fictionalCharacter ? <Avatar user={{ ...u, displayName: u.fictionalCharacter.name }} size={38} fictional />
+                : u.avatarUrl
                 ? <img src={u.avatarUrl} alt="" style={{ width: 38, height: 38, borderRadius: "50%", objectFit: "cover" }} />
                 : (
                   <div style={{
@@ -821,11 +822,18 @@ function FollowModal({ title, userIds, onClose }) {
                 )
               }
               <span style={{ fontFamily: "'DM Sans', sans-serif", fontSize: "0.88rem", color: "var(--ink)" }}>
-                {getUsername(u)}
+                {u.fictionalCharacter ? <>
+                  {u.fictionalCharacter.name} <small>@{getUsername(u)}</small>
+                  <small className="character-portrait-label">Kurgusal karakter</small>
+                </> : getUsername(u)}
               </span>
-            </div>
+            </Link>
           ))
         )}
+        {current?.data && (page > 1 || current.data.hasMore) && <div className="pf-connections-pages">
+          <button className="pf-btn pf-btn--ghost" disabled={page === 1} onClick={() => setPage(page - 1)}>Önceki</button>
+          <button className="pf-btn pf-btn--ghost" disabled={!current.data.hasMore} onClick={() => setPage(page + 1)}>Sonraki</button>
+        </div>}
       </div>
     </div>
   );
@@ -928,8 +936,8 @@ export default function ProfilePage() {
           if (libRes.status     === "fulfilled") setLibrary(libRes.value.items || libRes.value.works || []);
           if (listRes.status    === "fulfilled") setReadingLists(listRes.value.items || []);
         } else {
-          const [profileRes, worksRes, listRes] = await Promise.all([
-            apiGet(`/public/profile/${targetId}`),
+          const profileRes = await apiGet(`/public/profile/${encodeURIComponent(targetId)}`);
+          const [worksRes, listRes] = profileRes.user?.fictionalCharacter ? [{ items: [] }, { items: [] }] : await Promise.all([
             apiGet(`/public/profile/${targetId}/works`),
             apiGet(`/public/profile/${targetId}/reading-lists`).catch(() => ({ items: [] })),
           ]);
@@ -975,6 +983,20 @@ export default function ProfilePage() {
       }));
     } catch { alert("İşlem başarısız."); }
     finally { setFollowLoading(false); }
+  }
+
+  async function handleCharacterBlock() {
+    if (!requireMember() || followLoading) return;
+    const id = profile._id || profile.id;
+    setFollowLoading(true);
+    try {
+      const { blocked } = await apiPut(`/public/profile/${id}/block`, { blocked: !profile.isBlockedByMe });
+      setProfile(prev => (prev?._id || prev?.id) === id ? { ...prev, isBlockedByMe: blocked } : prev);
+    } catch {
+      alert("Engelleme durumu güncellenemedi.");
+    } finally {
+      setFollowLoading(false);
+    }
   }
 
   function handleDeleteWork(workId) { setModal({ type: "deleteWork", id: workId }); }
@@ -1168,12 +1190,15 @@ export default function ProfilePage() {
 
   const displayWorks = isOwner ? works : published;
 
+  const fictionalCharacter = profile?.fictionalCharacter;
+  const profileId = profile?._id || profile?.id || targetId;
+  const visibleTab = fictionalCharacter && !["log", "works", "quotes", "edit"].includes(activeTab) ? "log" : activeTab;
   const displayName = profile
-    ? (getUsername(profile) || "?")
+    ? (fictionalCharacter?.name || getUsername(profile) || "?")
     : "?";
 
-  const followerCount  = profile?.followers?.length  ?? profile?.followerCount  ?? 0;
-  const followingCount = profile?.following?.length  ?? profile?.followingCount ?? 0;
+  const followerCount  = profile?.followerCount  ?? profile?.followers?.length ?? 0;
+  const followingCount = profile?.followingCount ?? profile?.following?.length ?? 0;
 
   const visibleReadingLists = isOwner
     ? readingLists
@@ -1190,7 +1215,7 @@ export default function ProfilePage() {
   );
 
   return (
-    <div className="pf-root">
+    <div className={`pf-root${fictionalCharacter ? " pf-root--character" : ""}`}>
       <TopBar />
 
       {/* ── Banner ── */}
@@ -1230,10 +1255,10 @@ export default function ProfilePage() {
 
       {/* ── Kimlik satırı ── */}
       <div className="pf-identity">
-        <div className="pf-avatar-wrap">
+        <div className={`pf-avatar-wrap${fictionalCharacter ? " character-portrait-sparkles" : ""}`}>
           {profile?.avatarUrl
-            ? <img src={profile.avatarUrl} alt={displayName} className="pf-avatar" />
-            : <div className="pf-avatar-placeholder">{displayName.slice(0, 1).toUpperCase()}</div>
+            ? <img src={profile.avatarUrl} alt={displayName} className={`pf-avatar${fictionalCharacter ? " character-portrait-ring" : ""}`} />
+            : <div className={`pf-avatar-placeholder${fictionalCharacter ? " character-portrait-ring" : ""}`}>{displayName.slice(0, 1).toUpperCase()}</div>
           }
           {isOwner && (
             <button
@@ -1251,7 +1276,10 @@ export default function ProfilePage() {
 
         <div className="pf-name-block">
           <h1 className="pf-username" data-tour="profil-baslik">{displayName}</h1>
-          <p className="pf-handle">@{displayName.toLowerCase()}</p>
+          <p className="pf-handle">@{fictionalCharacter ? getUsername(profile) : displayName.toLowerCase()}</p>
+          {fictionalCharacter && <span className="pf-character-label">
+            <Sparkles size={13} aria-hidden="true" /> Kurgusal karakter
+          </span>}
         </div>
 
         <div className="pf-header-actions">
@@ -1271,6 +1299,9 @@ export default function ProfilePage() {
                 </svg>
                 Ayarlar
               </button>
+              {profile?.blockedCharacterCount > 0 && <button className="pf-btn pf-btn--ghost" onClick={() => setFollowModal("blocked")}>
+                Engellenen karakterler
+              </button>}
               <button className="pf-btn pf-btn--logout" onClick={() => setModal({ type: "logout" })}>
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
@@ -1282,21 +1313,25 @@ export default function ProfilePage() {
             </>
           ) : (
             <>
-              <button
+              {!profile?.isBlockedByMe && <button
                 className={`pf-btn ${isFollowing ? "pf-btn--follow-active" : "pf-btn--primary"}`}
                 onClick={handleFollow}
                 disabled={followLoading}
               >
                 {isFollowing ? "Takip Ediliyor" : "Takip Et"}
-              </button>
+              </button>}
+              {fictionalCharacter && <button className="pf-btn pf-btn--ghost" onClick={handleCharacterBlock} disabled={followLoading}>
+                {profile.isBlockedByMe ? "Engeli Kaldır" : "Engelle"}
+              </button>}
               <button
                 className="pf-btn pf-btn--ghost"
                 onClick={() => setReportModal({
                   targetType: "user",
                   targetId:   profile._id || profile.id,
                   targetName: displayName,
+                  fictional: !!fictionalCharacter,
                 })}
-                title="Bu kullanıcıyı şikayet et"
+                title={fictionalCharacter ? "Bu karakteri şikayet et" : "Bu kullanıcıyı şikayet et"}
                 style={{ color: "var(--ink-4)", fontSize: ".78rem" }}
               >
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -1317,9 +1352,9 @@ export default function ProfilePage() {
 
         <div className="pf-info-row">
           <div className="pf-bio">
-            <p className={!profile?.bio ? "pf-bio-empty" : ""}>
+            {(!fictionalCharacter || profile?.bio) && <p className={!profile?.bio ? "pf-bio-empty" : ""}>
               {profile?.bio || "Henüz bir biyografi eklenmemiş."}
-            </p>
+            </p>}
             <div className="pf-bio-meta">
               {profile?.location && (
                 <span>
@@ -1361,8 +1396,8 @@ export default function ProfilePage() {
 
           <div className="pf-stats-row">
             <div className="pf-stat">
-              <span className="pf-stat-num">{published.length}</span>
-              <span className="pf-stat-label">Eser</span>
+              <span className="pf-stat-num">{fictionalCharacter ? (profile.postCount ?? 0) : published.length}</span>
+              <span className="pf-stat-label">{fictionalCharacter ? "Gönderi" : "Eser"}</span>
             </div>
             {isOwner && totalWords > 0 && (
               <div className="pf-stat">
@@ -1396,18 +1431,18 @@ export default function ProfilePage() {
         {/* ── Sekmeler ── */}
         <div className="pf-tabs">
           <button
-            className={`pf-tab ${activeTab === "log" ? "active" : ""}`}
+            className={`pf-tab ${visibleTab === "log" ? "active" : ""}`}
             onClick={() => setActiveTab("log")}
             data-tour="profil-log-tab"
           >
             Günlük
           </button>
-          <button
+          {(!fictionalCharacter || fictionalCharacter.work) && <button
             className={`pf-tab ${activeTab === "works" ? "active" : ""}`}
             onClick={() => setActiveTab("works")}
           >
             Eserler
-          </button>
+          </button>}
           {isOwner && (
             <button
               className={`pf-tab ${activeTab === "drafts" ? "active" : ""}`}
@@ -1453,11 +1488,22 @@ export default function ProfilePage() {
           </button>
         </div>
 
-        {activeTab === "log" && (
-          <LogTab key={targetId} userId={targetId} isOwner={isOwner} works={works} targetLogId={searchParams.get("log")} />
+        {visibleTab === "log" && (profile?.isBlockedByMe
+          ? <div className="pf-empty"><p>Bu karakteri engelledin.</p></div>
+          : <LogTab key={profileId} userId={profileId} isOwner={isOwner} works={works} targetLogId={searchParams.get("log")}
+              emptyMessage={fictionalCharacter ? "Bu karakter henüz bir günlük girdisi paylaşmamış." : undefined} />)}
+
+        {fictionalCharacter?.work && visibleTab === "works" && (
+          <Link className="pf-character-work" to={`/story/${fictionalCharacter.work._id}`}>
+            <BookCover work={fictionalCharacter.work} />
+            <span><small>Karakterin bağlı olduğu eser</small><strong>{fictionalCharacter.work.title}</strong>
+              <small>{fictionalCharacter.work.author?.kullaniciAdi || (fictionalCharacter.work.isAnonymous ? "Anonim yazar" : null)}</small>
+            </span>
+            <ArrowUpRight size={18} aria-hidden="true" />
+          </Link>
         )}
 
-        {activeTab === "works" && (
+        {!fictionalCharacter && activeTab === "works" && (
           displayWorks.length === 0 && !isOwner ? (
             <div className="pf-empty">
               <span className="pf-empty-icon">📖</span>
@@ -1586,7 +1632,7 @@ export default function ProfilePage() {
         )}
 
         {activeTab === "quotes" && (
-          <QuotesTab isOwner={isOwner} userId={targetId} />
+          <QuotesTab isOwner={isOwner} userId={profileId} fictional={!!fictionalCharacter} />
         )}
 
         {activeTab === "edit" && (
@@ -1666,13 +1712,13 @@ export default function ProfilePage() {
                 fontFamily: "'Lora', serif", fontSize: ".93rem",
                 color: "var(--ink-2)", fontStyle: "italic", lineHeight: 1.7,
               }}>
-                {profile?.bio || "Bu yazar hakkında henüz bir bilgi yok."}
+                {profile?.bio || (fictionalCharacter ? "Bu karakter hakkında henüz bir bilgi yok." : "Bu yazar hakkında henüz bir bilgi yok.")}
               </p>
             </div>
           )
         )}
 
-        <div className="pf-page-footer"><p>Her kalem bir hikâye taşır.</p></div>
+        {!fictionalCharacter && <div className="pf-page-footer"><p>Her kalem bir hikâye taşır.</p></div>}
       </main>
 
       <Footer />
@@ -1690,8 +1736,10 @@ export default function ProfilePage() {
 
       {followModal && (
         <FollowModal
-          title={followModal === "followers" ? "Takipçiler" : "Takip Edilenler"}
-          userIds={followModal === "followers" ? profile?.followers : profile?.following}
+          key={`${profileId}:${followModal}`}
+          title={{ followers: "Takipçiler", following: "Takip Edilenler", blocked: "Engellenen karakterler" }[followModal]}
+          profileId={profileId}
+          type={followModal}
           onClose={() => setFollowModal(null)}
         />
       )}
@@ -1701,6 +1749,7 @@ export default function ProfilePage() {
           targetType={reportModal.targetType}
           targetId={reportModal.targetId}
           targetName={reportModal.targetName}
+          fictional={reportModal.fictional}
           onClose={() => setReportModal(null)}
         />
       )}

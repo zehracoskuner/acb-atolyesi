@@ -1,0 +1,19 @@
+.adm-co-nav { margin-top: .75rem; }
+.adm-co-nav [aria-pressed="true"] { border-color: var(--adm-border-hi); color: var(--adm-ink); background: var(--adm-surface); }
+.adm-co-table { overflow: auto; }
+.adm-co-table small { display: block; margin-top: .3rem; color: var(--adm-ink-ghost); }
+.adm-co-message, .adm-co-pagination, .adm-co-form { font-size: .78rem; color: var(--adm-ink-dim); }
+.adm-co-message[role="alert"] { color: var(--adm-red); }
+.adm-co-form { display: grid; gap: .8rem; padding: 1rem; margin: 0 0 1rem; background: var(--adm-surface2); border: 1px solid var(--adm-border); border-radius: 6px; }
+.adm-co-form > button { justify-self: start; }
+.adm-co-form .adm-section-head { margin: 0; }
+.adm-co-fields { border: 0; margin: 0; padding: 0; display: grid; gap: .75rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
+.adm-co-form label, .adm-co-picker { display: grid; gap: .4rem; }
+.adm-co-form .adm-co-checkbox { display: flex; align-items: center; align-self: end; min-height: 2rem; }
+.adm-co-form .adm-search, .adm-co-picker select { max-width: 100%; }
+.adm-co-picker .adm-co-message { margin: 0; }
+.adm-co-details { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .55rem 1rem; margin: 0; }
+.adm-co-details dt { font-weight: 600; }
+.adm-co-details dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.adm-co-editor { display: grid; gap: .7rem; min-width: 0; overflow-wrap: anywhere; }
+.adm-co-editor > button { justify-self: start; }

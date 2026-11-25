@@ -17,7 +17,7 @@ function ShelfState({ resource, empty }: { resource: Resource; empty?: string })
 export default function Explore() {
   const { styles } = useUI(); const { user } = useSession(); const { width, fontScale } = useWindowDimensions();
   const account = user?._id || 'guest';
-  const [q, setQ] = useState(''); const [genre, setGenre] = useState(''); const [tab, setTab] = useState('works');
+  const [q, setQ] = useState(''); const [genre, setGenre] = useState(''); const [tab, setTab] = useState('all');
   const [catalogOpen, setCatalogOpen] = useState(false); const [genrePanel, setGenrePanel] = useState(false);
   const [menu, setMenu] = useState<Work>(); const [joinHidden, setJoinHidden] = useState(false);
   const term = q.trim(); const searching = q.length > 0; const resultsOpen = searching || catalogOpen;
@@ -31,13 +31,14 @@ export default function Explore() {
   const review = useExploreData<Work>('/feed/needs-review', 0, account);
   const writers = useExploreData<ExploreWriter>('/feed/writers', 0, account);
   const logs = useExploreData<FeedItem & { visibility: string }>('/feed/top-logs', 0, account);
-  const workPath = searching ? usableQuery ? `/search/works?q=${encodeURIComponent(term)}&genre=${encodeURIComponent(genre)}&limit=20` : null
+  const workPath = searching ? usableQuery && (tab === 'all' || tab === 'works') ? `/search/works?q=${encodeURIComponent(term)}&genre=${encodeURIComponent(genre)}&limit=20` : null
     : catalogOpen ? `/works/discover?sort=updated&genres=${encodeURIComponent(genre)}&limit=20` : null;
   const workResults = useExploreData<Work>(workPath, searching ? 350 : 0, account);
-  const writerResults = useExploreData<ExploreWriter>(searching && usableQuery ? `/search/users?q=${encodeURIComponent(term)}&limit=15` : null, 350, account);
+  const accountPath = searching && usableQuery && tab !== 'works' ? `/search/users?q=${encodeURIComponent(term)}&limit=15&scope=${tab}` : null;
+  const writerResults = useExploreData<ExploreWriter>(accountPath, 350, account);
   const workList = useRef<FlatList<Work>>(null); const writerList = useRef<FlatList<ExploreWriter>>(null);
   useEffect(() => { workList.current?.scrollToOffset({ offset: 0, animated: false }); }, [workPath]);
-  useEffect(() => { writerList.current?.scrollToOffset({ offset: 0, animated: false }); }, [term]);
+  useEffect(() => { writerList.current?.scrollToOffset({ offset: 0, animated: false }); }, [accountPath]);
   const changedFollow = () => { void writers.reload(); void writerResults.reload(); };
   const books = (items: Work[]) => tablet
     ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 16 }}>{items.map(work => <ExploreBook key={work._id} work={work} width={bookWidth} onMenu={setMenu}/>)}</View>
@@ -49,7 +50,7 @@ export default function Explore() {
   return <View style={styles.page}>
     <View style={[styles.content, { paddingBottom: 10, paddingTop: 12, gap: 10 }]}>
       <Title>Keşfet</Title>
-      <SearchField value={q} onChangeText={setQ} placeholder="Eser veya yazar ara"/>
+      <SearchField value={q} onChangeText={setQ} placeholder="Eser, kişi veya karakter ara"/>
       <View style={[styles.row, { justifyContent: 'space-between' }]}><Text style={[styles.muted, { fontSize: 12 }]}>Eser türü{genre ? ` · ${genre}` : ''}</Text><TextAction title={genre ? 'Türü temizle' : 'Tüm türler'} onPress={() => genre ? changeGenre('') : setGenrePanel(true)}/></View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 8 }}>
         <Chip title="Hepsi" selected={!genre} onPress={() => changeGenre('')}/>
@@ -58,7 +59,7 @@ export default function Explore() {
         <Chip title="Tüm türler…" onPress={() => setGenrePanel(true)}/>
       </ScrollView>
       {genres.loading && !genres.data && <Text style={styles.muted}>Türler yükleniyor…</Text>}<ErrorBox error={genres.error} retry={genres.reload}/>
-      {searching && <><Segments options={[{ value: 'works', label: 'Eserler' }, { value: 'writers', label: 'Yazarlar' }]} value={tab} onChange={setTab}/>{tab === 'writers' && <Text style={styles.muted}>Yazarlar tüm türlerden gösterilir.</Text>}</>}
+      {searching && <Segments options={[{ value: 'all', label: 'Tümü' }, { value: 'works', label: 'Eserler' }, { value: 'users', label: 'Kişiler' }, { value: 'characters', label: 'Karakterler' }]} value={tab} onChange={setTab}/>}
       {!searching && catalogOpen && <TextAction title="Keşif raflarına dön" onPress={() => setCatalogOpen(false)}/>}
     </View>
 
@@ -83,9 +84,10 @@ export default function Explore() {
       ListHeaderComponent={!searching ? <SectionHeading title="Keşfedilecek eserler" detail="Son güncellenenler"/> : null}
       renderItem={({ item }) => <ExploreBook work={item} compact onMenu={setMenu}/>}
       ListFooterComponent={<><ShelfState resource={workResults} empty={searching && !usableQuery ? 'Aramak için en az 2 karakter yaz.' : 'Eser bulunamadı. Aramayı veya türü değiştirebilirsin.'}/>{workResults.loading && !!workResults.items.length && <Loading/>}{workResults.hasMore && !workResults.loading && !workResults.error && <Button secondary title="Daha fazla eser" onPress={() => { void workResults.more(); }}/>}</>}/>
-    <FlatList ref={writerList} testID="writer-results" style={{ flex: 1, display: searching && tab === 'writers' ? 'flex' : 'none' }} contentContainerStyle={[styles.content, { paddingTop: 0 }]} data={writerResults.items} keyExtractor={p => p._id} keyboardShouldPersistTaps="handled" onEndReached={() => { void writerResults.more(); }} onEndReachedThreshold={0.4}
+    <FlatList ref={writerList} testID="writer-results" style={{ flex: 1, display: searching && tab !== 'works' ? 'flex' : 'none' }} contentContainerStyle={[styles.content, { paddingTop: 0 }]} data={writerResults.items} keyExtractor={p => p._id} keyboardShouldPersistTaps="handled" onEndReached={() => { void writerResults.more(); }} onEndReachedThreshold={0.4}
+      ListHeaderComponent={tab === 'all' && usableQuery ? <View style={{ gap: 12 }}><ShelfState resource={workResults}/>{workResults.items.length > 0 && <><SectionHeading title="Eserler"/>{books(workResults.items)}</>}{workResults.hasMore && !workResults.loading && <Button secondary title="Daha fazla eser" onPress={() => { void workResults.more(); }}/>}</View> : null}
       renderItem={({ item }) => <WriterCard writer={item} onChanged={changedFollow}/>}
-      ListFooterComponent={<><ShelfState resource={writerResults} empty={!usableQuery ? 'Aramak için en az 2 karakter yaz.' : 'Yazar bulunamadı. Başka bir ad deneyebilirsin.'}/>{writerResults.loading && !!writerResults.items.length && <Loading/>}{writerResults.hasMore && !writerResults.loading && !writerResults.error && <Button secondary title="Daha fazla yazar" onPress={() => { void writerResults.more(); }}/>}</>}/>
+      ListFooterComponent={<><ShelfState resource={writerResults} empty={!usableQuery ? 'Aramak için en az 2 karakter yaz.' : tab !== 'all' || (!workResults.items.length && !workResults.loading && !workResults.error) ? 'Aramana uygun sonuç bulunamadı.' : undefined}/>{writerResults.loading && !!writerResults.items.length && <Loading/>}{writerResults.hasMore && !writerResults.loading && !writerResults.error && <Button secondary title="Daha fazla sonuç" onPress={() => { void writerResults.more(); }}/>}</>}/>
 
     <Modal visible={genrePanel} animationType="slide" onRequestClose={() => setGenrePanel(false)}><Page safeTop><TextAction title="Türleri kapat" onPress={() => setGenrePanel(false)}/><Title>Eser türleri</Title><Text style={styles.muted}>Bu seçim yalnızca eser rafını ve eser aramasını etkiler.</Text><ErrorBox error={genres.error} retry={genres.reload}/>{genres.loading && <Loading/>}<View style={[styles.row, { alignItems: 'flex-start' }]}><Chip title="Hepsi" selected={!genre} onPress={() => changeGenre('')}/>{genres.data?.genres.map(g => <Chip key={g.genre} title={g.genre} selected={genre === g.genre} onPress={() => changeGenre(g.genre)}/>)}</View></Page></Modal>
     {menu && <BookMenu work={menu} close={() => setMenu(undefined)}/>}

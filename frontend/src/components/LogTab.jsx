@@ -338,7 +338,7 @@ function LogComposer({ works, onPost }) {
 }
 
 /* ══ Ana bileşen ══ */
-export default function LogTab({ userId, isOwner, works, targetLogId }) {
+export default function LogTab({ userId, isOwner, works, targetLogId, emptyMessage }) {
   const [logs,    setLogs]    = useState([]);
   const [loading, setLoading] = useState(true);
   const [hasMore, setHasMore] = useState(false);
@@ -411,7 +411,7 @@ export default function LogTab({ userId, isOwner, works, targetLogId }) {
       ) : error ? null : logs.length === 0 ? (
         <div className="log-empty">
           <span className="log-empty-icon">✒</span>
-          <p>{isOwner ? "Henüz bir şey paylaşmadın. Yaratım sürecini yazarlarla paylaş!" : "Bu yazar henüz bir günlük girdisi paylaşmamış."}</p>
+          <p>{emptyMessage || (isOwner ? "Henüz bir şey paylaşmadın. Yaratım sürecini yazarlarla paylaş!" : "Bu yazar henüz bir günlük girdisi paylaşmamış.")}</p>
         </div>
       ) : (
         <>

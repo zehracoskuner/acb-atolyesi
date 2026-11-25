@@ -1,12 +1,14 @@
 import { chapterReviewFilter, reviewChapter } from '../services/chapterPublication.js';
 import { chapterReview } from "../services/chapterReview.js";
 import adminReportsRouter from "./adminReports.js";
+import adminCharactersOnlineRouter from "./adminCharactersOnline.js";
 // backend/routes/admin.js
 // server.js'de: app.use("/api/admin", ensureAuth, requireRole("admin"), adminRouter);
 
 import { Router }   from "express";
 import mongoose     from "mongoose";
 import User         from "../models/User.js";
+import { humanAccounts } from "../config/accountTypes.js";
 import Work         from "../models/Work.js";
 import Chapter      from "../models/Chapter.js";
 import Report       from "../models/Report.js";
@@ -17,6 +19,7 @@ import Notification from "../models/Notification.js";
 import Comment      from "../models/Comment.js";
 
 const router = Router();
+router.use("/characters-online", adminCharactersOnlineRouter);
 
 function isValidId(id) {
   return mongoose.Types.ObjectId.isValid(id);
@@ -40,11 +43,11 @@ router.get("/users", async (req, res) => {
     const ara   = req.query.ara?.trim();
 
     const filtre = ara
-      ? { $or: [
+      ? { ...humanAccounts, $or: [
           { kullaniciAdi: { $regex: ara, $options: "i" } },
           { email:        { $regex: ara, $options: "i" } },
         ]}
-      : {};
+      : humanAccounts;
 
     const [kullanicilar, toplam] = await Promise.all([
       User.find(filtre)
@@ -72,7 +75,7 @@ router.get("/users/:id", async (req, res) => {
     if (!isValidId(req.params.id))
       return res.status(400).json({ message: "Geçersiz kullanıcı ID." });
 
-    const kullanici = await User.findById(req.params.id)
+    const kullanici = await User.findOne({ _id: req.params.id, ...humanAccounts })
       .select("-sifreHash -password -emailVerifyToken -emailVerifyExpires -emailVerifyOtp -emailVerifyOtpExpires -passwordResetToken -passwordResetExpires -passwordResetOtp -passwordResetOtpExpires")
       .lean();
 
@@ -95,11 +98,11 @@ router.delete("/users/:id", async (req, res) => {
     if (req.params.id === req.user.id)
       return res.status(400).json({ message: "Kendinizi silemezsiniz." });
 
-    const kullanici = await User.findById(req.params.id);
+    const kullanici = await User.findOne({ _id: req.params.id, ...humanAccounts });
     if (!kullanici)
       return res.status(404).json({ message: "Kullanıcı bulunamadı." });
 
-    await User.findByIdAndDelete(req.params.id);
+    await User.deleteOne({ _id: req.params.id, ...humanAccounts });
     return res.json({ message: `${kullanici.kullaniciAdi || kullanici.email} silindi.` });
   } catch (err) {
     console.error("Admin DELETE /users/:id hatası:", err);
@@ -121,8 +124,8 @@ router.patch("/users/:id/rol", async (req, res) => {
     if (!gecerliRoller.includes(rol))
       return res.status(400).json({ message: `Geçersiz rol. Geçerli değerler: ${gecerliRoller.join(", ")}` });
 
-    const kullanici = await User.findByIdAndUpdate(
-      req.params.id,
+    const kullanici = await User.findOneAndUpdate(
+      { _id: req.params.id, ...humanAccounts },
       { $set: { role: rol } },
       { new: true, runValidators: false }
     ).select("-sifreHash -password -emailVerifyToken -emailVerifyExpires -emailVerifyOtp -emailVerifyOtpExpires -passwordResetToken -passwordResetExpires -passwordResetOtp -passwordResetOtpExpires");
@@ -147,6 +150,8 @@ router.get("/users/:id/ban-status", async (req, res) => {
       return res.status(400).json({ message: "Geçersiz kullanıcı ID." });
 
     const userId = req.params.id;
+    if (!await User.exists({ _id: userId, ...humanAccounts }))
+      return res.status(404).json({ message: "Kullanıcı bulunamadı." });
     const userReports    = await Report.countDocuments({ targetType: "user",    targetId: userId });
     const workIds        = await Work.distinct("_id", { user: userId });
     const workReports    = await Report.countDocuments({ targetType: "work",    targetId: { $in: workIds } });
@@ -175,7 +180,7 @@ router.patch("/users/:id/ban", async (req, res) => {
     if (!reason?.trim())
       return res.status(400).json({ message: "Ban sebebi zorunludur." });
 
-    const hedef = await User.findById(req.params.id);
+    const hedef = await User.findOne({ _id: req.params.id, ...humanAccounts });
     if (!hedef) return res.status(404).json({ message: "Kullanıcı bulunamadı." });
     if (hedef.role === "admin")
       return res.status(400).json({ message: "Admin kullanıcısı banlanamaz." });
@@ -228,7 +233,7 @@ router.patch("/users/:id/unban", async (req, res) => {
     if (!["comment", "content", "full"].includes(type))
       return res.status(400).json({ message: "Geçersiz ban türü." });
 
-    const hedef = await User.findById(req.params.id);
+    const hedef = await User.findOne({ _id: req.params.id, ...humanAccounts });
     if (!hedef) return res.status(404).json({ message: "Kullanıcı bulunamadı." });
 
     if (type === "comment") {
@@ -384,10 +389,10 @@ router.get("/stats", async (req, res) => {
       toplamKullanici, dogrulanmisKullanici, adminSayisi, banlananSayisi,
         toplamEser, toplamBolum, bekleyenReview, bekleyenSikayet, copyright, inappropriate, otherReports, feedback,
     ] = await Promise.all([
-      User.countDocuments(),
-      User.countDocuments({ emailVerified: true }),
-      User.countDocuments({ role: "admin" }),
-      User.countDocuments({ role: "banned" }),
+      User.countDocuments(humanAccounts),
+      User.countDocuments({ ...humanAccounts, emailVerified: true }),
+      User.countDocuments({ ...humanAccounts, role: "admin" }),
+      User.countDocuments({ ...humanAccounts, role: "banned" }),
       Work.countDocuments(),
       Chapter.countDocuments(),
       Chapter.countDocuments(chapterReviewFilter),
@@ -399,7 +404,7 @@ router.get("/stats", async (req, res) => {
     ]);
 
     const otuzGunOnce  = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-    const yeniKullanici = await User.countDocuments({ createdAt: { $gte: otuzGunOnce } });
+    const yeniKullanici = await User.countDocuments({ ...humanAccounts, createdAt: { $gte: otuzGunOnce } });
 
     return res.json({
       kullanicilar: {
@@ -441,7 +446,7 @@ router.get("/stats/detail", async (req, res) => {
     const yediGunOnce = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
 
     const gunlukKayit = await User.aggregate([
-      { $match: { createdAt: { $gte: yediGunOnce } } },
+      { $match: { ...humanAccounts, createdAt: { $gte: yediGunOnce } } },
       { $group: { _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } }, sayi: { $sum: 1 } } },
       { $sort: { _id: 1 } },
     ]);

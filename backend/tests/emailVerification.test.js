@@ -7,7 +7,12 @@ import router from '../routes/auth.js';
 import User from '../models/User.js';
 const handler = path => router.stack.find(layer => layer.route?.path === path).route.stack.at(-1).handle;
 const response = () => ({ status: vi.fn().mockReturnThis(), json: vi.fn().mockReturnThis() });
-beforeEach(() => { mail.mockReset().mockResolvedValue('message-id'); vi.spyOn(console, 'error').mockImplementation(() => {}); vi.spyOn(console, 'info').mockImplementation(() => {}); });
+beforeEach(() => {
+  mail.mockReset().mockResolvedValue('message-id');
+  vi.spyOn(User, 'find').mockReturnValue({ select: () => ({ lean: async () => [] }) });
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.spyOn(console, 'info').mockImplementation(() => {});
+});
 afterEach(() => vi.restoreAllMocks());
 it('keeps the new account when mail fails and returns a retryable response', async () => {
   vi.spyOn(User, 'findOne').mockResolvedValue(null);

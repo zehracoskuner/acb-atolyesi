@@ -31,7 +31,7 @@ export function receiveCommunity(path: string, method: string, result: any) {
     else if (/^\/logs\/[^/]+\/detail$/.test(path) && result.item) ingestLog(result.item);
     return;
   }
-  if (/^\/public\/profile\/[^/]+\/follow$/.test(path)) { clearCommunity('access'); return; }
+  if (/^\/public\/profile\/[^/]+\/(follow|block)$/.test(path)) { clearCommunity('access'); return; }
   if (!path.startsWith('/logs')) return;
   revision++;
   if (path === '/logs' && method === 'POST' && result.item) {

@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Alert, Animated, AppState, BackHandler, Keyboard, Pressable, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
@@ -9,7 +9,7 @@ import { api, ApiError, message } from './api';
 import { useSession } from './session';
 import { joinAtelier } from './components/MemberGate';
 import { readPosition, trackReading, type ReadingPosition } from './reading';
-import { defaultReaderPrefs, parseReaderPrefs, readerPalettes, resumeLocation, type ReaderBlock, type ReaderLocation, type ReaderPrefs } from './readerModel';
+import { defaultReaderPrefs, parseReaderPrefs, readerPalettes, readerPrefsKey, resumeLocation, type ReaderBlock, type ReaderLocation, type ReaderPrefs } from './readerModel';
 import { ReaderSurface, type ReaderMessage } from './components/ReaderSurface';
 import { focusReaderControl, ReaderButton, ReaderField, ReaderSheet } from './components/ReaderControls';
 import { ReaderComments } from './components/ReaderComments';
@@ -41,7 +41,9 @@ function ReaderContent({ workId, chapterId, mode, discussion, passage }: { workI
   const c = readerPalettes[prefs.theme === 'system' ? dark ? 'dark' : 'light' : prefs.theme];
   const index = loaded?.chapters.findIndex(ch => ch._id === loaded.chapter._id) ?? -1;
   const previous = loaded?.chapters[index - 1], next = loaded?.chapters[index + 1];
-  const prefsKey = `reader.preferences.v2:${user?._id || 'guest'}`;
+  const prefsKey = readerPrefsKey(accountId);
+  const fullFocus = focus;
+  const surfacePrefs = useMemo(() => fullFocus ? { ...prefs, markers: false } : prefs, [fullFocus, prefs]);
   useEffect(() => { if (panel !== 'quote') return; let active = true; void api<{ min: number; max: number; visibility: string }>('/quotes/policy').then(value => { if (active) setQuotePolicy(value); }).catch(e => { if (active) setActionError(message(e)); }); return () => { active = false; }; }, [panel]);
   const join = (register = false) => {
     const sameTarget = loaded?.chapter._id === chapterId;
@@ -152,6 +154,7 @@ function ReaderContent({ workId, chapterId, mode, discussion, passage }: { workI
     }
     if (data.action === 'next' && next) go(next._id);
     if (data.action === 'previous' && previous) go(previous._id);
+    if (data.action === 'text-tap' && (focus || hidden)) { setFocus(false); setHidden(false); }
     if (data.action === 'info') { save(); router.push(`/work/${workId}`); }
     if (data.action === 'author' && loaded?.work.author?._id) { save(); router.push(`/profile/${loaded.work.author._id}`); }
     if (data.action === 'comments') comments();
@@ -169,24 +172,25 @@ function ReaderContent({ workId, chapterId, mode, discussion, passage }: { workI
   const text = { color: c.ink, fontFamily: fonts.body, fontSize: 16, lineHeight: 25 };
   const toolsHidden = (hidden || focus) && !screenReader;
   return <SafeAreaView style={{ flex: 1, backgroundColor: c.paper }} edges={['top', 'bottom']}>
-    <StatusBar style={c === readerPalettes.dark ? 'light' : 'dark'}/>
-    <View style={{ borderBottomWidth: 1, borderColor: c.line, minHeight: 60 }}>
+    <StatusBar hidden={fullFocus} style={c === readerPalettes.dark ? 'light' : 'dark'}/>
+    <View style={{ display: fullFocus ? 'none' : 'flex', borderBottomWidth: 1, borderColor: c.line, minHeight: 60 }}>
       <Animated.View pointerEvents={toolsHidden ? 'none' : 'auto'} accessibilityElementsHidden={toolsHidden} importantForAccessibility={toolsHidden ? 'no-hide-descendants' : 'auto'} style={{ opacity: fade, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8, gap: 4 }}>
         <Pressable accessibilityRole="button" accessibilityLabel="Geri dön" onPress={back} style={{ minWidth: 48, minHeight: 52, alignItems: 'center', justifyContent: 'center' }}><Ionicons name="arrow-back" size={22} color={c.ink}/></Pressable>
         <View style={{ flex: 1, paddingVertical: 8 }}><Text style={{ color: c.ink, fontFamily: fonts.medium, fontSize: 14 }}>{loaded?.work.title || 'Okuma'}</Text><Text style={{ color: c.muted, fontSize: 12 }}>{loaded?.preview ? 'Misafir önizlemesi' : index >= 0 ? `Bölüm ${index + 1}` : 'Bölüm'}</Text></View>
         <Pressable ref={settingsButton} accessibilityRole="button" accessibilityLabel="Okuma ayarları" onPress={() => open('settings', settingsButton.current)} style={{ minWidth: 48, minHeight: 52, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: c.ink, fontFamily: fonts.reading, fontSize: 23 }}>Aa</Text></Pressable>
         <Pressable ref={menuButton} accessibilityRole="button" accessibilityLabel="Okuma menüsü" onPress={() => open('menu', menuButton.current)} style={{ minWidth: 48, minHeight: 52, alignItems: 'center', justifyContent: 'center' }}><Ionicons name="ellipsis-horizontal" size={23} color={c.ink}/></Pressable>
       </Animated.View>
-      {toolsHidden && <Pressable accessibilityRole="button" accessibilityLabel={focus ? 'Odak görünümünden çık' : 'Okuma araçlarını göster'} onPress={() => { setFocus(false); setHidden(false); }} style={{ position: 'absolute', right: 12, top: 4, minHeight: 48, padding: 12, justifyContent: 'center' }}><Text style={{ color: c.accent }}>{focus ? 'Odaktan çık' : 'Araçları göster'}</Text></Pressable>}
+      {hidden && <Pressable accessibilityRole="button" accessibilityLabel="Okuma araçlarını göster" onPress={() => setHidden(false)} style={{ position: 'absolute', right: 12, top: 4, minHeight: 48, padding: 12, justifyContent: 'center' }}><Text style={{ color: c.accent }}>Araçları göster</Text></Pressable>}
     </View>
     {loading && !loaded && <Text style={[text, { padding: 24 }]}>Bölüm hazırlanıyor…</Text>}
     {!!error && <View style={{ padding: 22, gap: 14 }}><Text style={text}>{error instanceof ApiError && error.status === 404 ? 'Bu bölüm kaldırılmış veya artık erişilemiyor. Eserden başka bir bölüm seçebilirsin.' : message(error)}</Text>{button('Tekrar dene', () => void load())}{button('Eserin bölümlerine dön', () => router.replace(`/work/${workId}`))}{error instanceof ApiError && error.status === 428 && button('Hassas içerik uyarısını kabul et', () => void act(async () => { await api(`/public/works/${workId}/mature-acknowledgement`, 'POST', {}); await load(); }))}</View>}
-    {loaded && prefsReady && <ReaderSurface key={loaded.chapter.contentVersion + loaded.chapter.title} data={{ title: loaded.chapter.title, author: loaded.work.author?.kullaniciAdi || loaded.work.author?.username || 'Anonim yazar', media: loaded.chapter.media, authorLink: !!loaded.work.author?._id, number: loaded.preview ? 'MİSAFİR ÖNİZLEMESİ' : `BÖLÜM ${index + 1}`, blocks: loaded.chapter.blocks, preview: loaded.preview, previous: !!previous, next: !!next }} prefs={prefs} palette={c} location={loaded.initial} counts={counts} activePassage={panel === 'paragraph' ? paragraph : undefined} like={like} commentTotal={commentTotal} likeBusy={busy} onMessage={onMessage}/>}
-    <Animated.View pointerEvents={toolsHidden ? 'none' : 'auto'} accessibilityElementsHidden={toolsHidden} importantForAccessibility={toolsHidden ? 'no-hide-descendants' : 'auto'} style={{ opacity: fade, minHeight: 56, borderTopWidth: 1, borderColor: c.line, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', gap: 4, paddingHorizontal: 8 }}>
+    {loaded && prefsReady && <ReaderSurface key={loaded.chapter.contentVersion + loaded.chapter.title} data={{ title: loaded.chapter.title, author: loaded.work.author?.kullaniciAdi || loaded.work.author?.username || 'Anonim yazar', media: loaded.chapter.media, authorLink: !!loaded.work.author?._id, number: loaded.preview ? 'MİSAFİR ÖNİZLEMESİ' : `BÖLÜM ${index + 1}`, blocks: loaded.chapter.blocks, preview: loaded.preview, previous: !!previous, next: !!next }} prefs={surfacePrefs} palette={c} location={loaded.initial} counts={counts} activePassage={panel === 'paragraph' ? paragraph : undefined} like={like} commentTotal={commentTotal} likeBusy={busy} onMessage={onMessage}/>}
+    <Animated.View pointerEvents={toolsHidden ? 'none' : 'auto'} accessibilityElementsHidden={toolsHidden} importantForAccessibility={toolsHidden ? 'no-hide-descendants' : 'auto'} style={{ display: fullFocus ? 'none' : 'flex', opacity: fade, minHeight: 56, borderTopWidth: 1, borderColor: c.line, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', gap: 4, paddingHorizontal: 8 }}>
       <Pressable ref={tocButton} accessibilityRole="button" accessibilityLabel="Bölümler" onPress={() => open('toc', tocButton.current)} style={{ minHeight: 48, padding: 10, justifyContent: 'center' }}><Text style={{ color: c.accent }}>Bölümler</Text></Pressable>
       {selection ? <Pressable accessibilityRole="button" accessibilityLabel="Seçilen metni alıntılarıma ekle" onPress={() => onMessage({ action: 'quote' })} style={{ minHeight: 48, flex: 1, justifyContent: 'center' }}><Text style={{ color: c.accent, textAlign: 'center' }}>Alıntılarıma ekle</Text></Pressable> : <Text accessibilityLabel={`Bölüm içindeki konum yüzde ${Math.round(percent)}`} style={{ color: c.muted, fontSize: 12, flex: 1, textAlign: 'center' }}>Bölüm içi %{Math.round(percent)}</Text>}
       <Pressable ref={commentsButton} accessibilityRole="button" accessibilityLabel="Bölüm yorumları" onPress={comments} style={{ minHeight: 48, padding: 10, justifyContent: 'center' }}><Text style={{ color: c.accent }}>Yorumlar{commentTotal !== undefined ? ` (${commentTotal})` : ''}</Text></Pressable>
     </Animated.View>
+    {fullFocus && screenReader && <Pressable accessibilityRole="button" onPress={() => setFocus(false)} style={{ alignSelf: 'center', minHeight: 48, paddingHorizontal: 16, justifyContent: 'center' }}><Text style={{ color: c.accent }}>Odaktan çık</Text></Pressable>}
     {!!(notice || progressError || (!panel && actionError)) && <View style={{ position: 'absolute', bottom: 68, left: 22, right: 22, padding: 12, borderRadius: 12, backgroundColor: c.soft }}><Text accessibilityLiveRegion="polite" style={{ color: c.ink }}>{notice || progressError || actionError}</Text><ReaderButton title="Kapat" palette={c} onPress={() => { setNotice(''); setProgressError(''); setActionError(''); }}/></View>}
     {panel && <ReaderSheet title={{ settings: 'Okuma ayarları', menu: 'Okuma menüsü', toc: 'Bölümler', comments: 'Bölüm yorumları', paragraph: 'Paragraf yorumları', detached: 'Önceki sürümdeki paragraf yorumları', quote: 'Alıntılarıma ekle', preface: 'Önsöz' }[panel]} palette={c} close={close} reducedMotion={reducedMotion} compact={panel === 'paragraph'} virtualized={['comments', 'paragraph', 'detached'].includes(panel)}>
       {panel === 'settings' && <><Text style={text}>Yazı boyutu · {prefs.size}</Text><View style={{ flexDirection: 'row', gap: 12 }}>{button('A−', () => changePrefs({ ...prefs, size: prefs.size - 1 }), false, prefs.size <= 14)}{button('A+', () => changePrefs({ ...prefs, size: prefs.size + 1 }), false, prefs.size >= 34)}</View><Text style={text}>Satır aralığı</Text><View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{[1.5, 1.7, 1.9, 2.1].map(spacing => <ReaderButton key={spacing} title={String(spacing)} palette={c} selected={prefs.spacing === spacing} onPress={() => changePrefs({ ...prefs, spacing })}/>)}</View><View style={{ flexDirection: 'row', gap: 8 }}>{[true, false].map(serif => <ReaderButton key={String(serif)} title={serif ? 'Serif' : 'Sans serif'} palette={c} selected={prefs.serif === serif} onPress={() => changePrefs({ ...prefs, serif })}/>)}</View><Text style={text}>Okuma teması</Text><View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{(['light', 'sepia', 'dark', 'system'] as const).map(theme => <ReaderButton key={theme} palette={c} title={{ light: 'Açık', sepia: 'Sepya', dark: 'Koyu', system: 'Uygulamayı izle' }[theme]} selected={prefs.theme === theme} onPress={() => changePrefs({ ...prefs, theme })}/>)}</View>{button(prefs.markers ? 'Paragraf yorum işaretlerini gizle' : 'Paragraf yorum işaretlerini göster', () => changePrefs({ ...prefs, markers: !prefs.markers }))}{button('Varsayılana dön', () => changePrefs(defaultReaderPrefs))}</>}

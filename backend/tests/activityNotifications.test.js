@@ -28,7 +28,7 @@ it('only announces first publication, respecting anonymity and age', async () =>
 });
 it('addresses registration events to admins and links to the new profile', async () => {
   await notifyNewRegistration({ _id: 'new', kullaniciAdi: 'Deniz' });
-  expect(User.find).toHaveBeenCalledWith({ role: 'admin', _id: { $ne: 'new' } });
+  expect(User.find).toHaveBeenCalledWith({ accountType: { $in: ['human', null] }, role: 'admin', _id: { $ne: 'new' } });
   expect(notificationTarget({ type: 'new_registration', sender: 'new' }).path).toBe('/profile/new');
   expect(notificationTarget({ type: 'new_chapter', work: 'w', chapter: 'c' }).path).toBe('/read/w?chapter=c');
   expect(notificationTarget({ type: 'new_log', sender: 'author', log: 'l' }).path).toBe('/profile/author?tab=log&log=l');

@@ -15,10 +15,12 @@ function AuthorLine({ item, children }: React.PropsWithChildren<{ item: FeedItem
   const { user } = useSession();
   if (user?._id === item.author?._id && user) item = { ...item, author: user };
   const date = new Date(item.createdAt);
+  const name = item.author?.displayName || item.author?.kullaniciAdi || 'Kaldırılmış kullanıcı';
   return <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
-    <Pressable accessibilityRole="button" disabled={!item.author?._id} accessibilityLabel={`${item.author?.kullaniciAdi || 'Kaldırılmış kullanıcı'} profilini aç`} onPress={() => item.author?._id && router.push(`/profile/${item.author._id}`)} style={{ flex: 1, minHeight: 48, flexDirection: 'row', gap: 11, alignItems: 'center' }}>
-      <Avatar name={item.author?.kullaniciAdi} uri={item.author?.avatarUrl} size={40}/><View style={{ flex: 1, gap: 2 }}>
-        <Text style={{ fontFamily: fonts.semibold, color: colors.ink, fontSize: 15, lineHeight: 22 }}>{item.author?.kullaniciAdi || 'Kaldırılmış kullanıcı'}</Text>
+    <Pressable accessibilityRole="button" disabled={!item.author?._id} accessibilityLabel={`${name} profilini aç`} onPress={() => item.author?._id && router.push(`/profile/${item.author._id}`)} style={{ flex: 1, minHeight: 48, flexDirection: 'row', gap: 11, alignItems: 'center' }}>
+      <Avatar name={name} uri={item.author?.avatarUrl} size={40}/><View style={{ flex: 1, gap: 2 }}>
+        <Text style={{ fontFamily: fonts.semibold, color: colors.ink, fontSize: 15, lineHeight: 22 }}>{name}</Text>
+        {item.author?.displayName && <Text style={styles.muted}>Kurgusal karakter</Text>}
         <Text style={[styles.muted, { fontSize: 12, lineHeight: 19 }]}>{Number.isFinite(+date) ? date.toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' }) : ''}{item.type === 'log' ? ` · ${visibilityNames[item.visibility || 'public']}` : ''}{item.publicationDateEstimated ? ' · Eski kayıt' : ''}</Text>
       </View>
     </Pressable>{children}

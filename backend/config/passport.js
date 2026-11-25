@@ -5,6 +5,7 @@ import { Strategy as GoogleStrategy } from "passport-google-oauth20";
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
 import User from "../models/User.js";
+import { humanAccounts, isHumanAccount } from "./accountTypes.js";
 
 function getApiBase() {
   if (process.env.GOOGLE_CALLBACK_BASE_URL) return process.env.GOOGLE_CALLBACK_BASE_URL;
@@ -28,7 +29,7 @@ passport.use(new GoogleStrategy(
       const email = profile.emails?.[0]?.value;
       if (!email) return done(new Error("Google hesabından e-posta alınamadı."));
 
-      let user = await User.findOne({ email });
+      let user = await User.findOne({ email, ...humanAccounts });
 
       if (!user) {
         user = await User.create({
@@ -56,9 +57,9 @@ passport.use(new GoogleStrategy(
   }
 ));
 
-passport.serializeUser((user, done) => done(null, user._id));
+passport.serializeUser((user, done) => done(null, isHumanAccount(user) ? user._id : false));
 passport.deserializeUser(async (id, done) => {
-  try { done(null, await User.findById(id)); }
+  try { done(null, await User.findOne({ _id: id, ...humanAccounts })); }
   catch (err) { done(err); }
 });
 

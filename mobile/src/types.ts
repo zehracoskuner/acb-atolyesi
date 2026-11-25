@@ -11,6 +11,10 @@ export interface Work {
   genres?: string[]; universe?: { genres?: string[]; tone?: string; rules?: string; themes?: string };
   author?: { _id?: string; kullaniciAdi?: string; username?: string }; likeCount?: number;
 }
+export interface FictionalCharacter {
+  name: string;
+  work?: (Pick<Work, '_id' | 'title' | 'isAnonymous'> & { coverImage?: string | null; author?: Work['author'] | null }) | null;
+}
 export interface Chapter {
   _id: string; work?: string; title: string; content: string; revision: number;
   order?: number; status?: string; savedAt?: string; hasUnpublishedChanges?: boolean; reviewNote?: string;
@@ -18,7 +22,7 @@ export interface Chapter {
 }
 export interface FeedItem {
   _id: string; type: 'log' | 'chapter'; content?: string; createdAt: string;
-  author?: { _id: string; kullaniciAdi: string; avatarUrl?: string };
+  author?: { _id: string; kullaniciAdi: string; avatarUrl?: string; displayName?: string };
   work?: Work; relatedWork?: Work; chapter?: Chapter; likeCount: number; likedByMe: boolean;
   visibility?: 'public' | 'followers' | 'private'; commentCount?: number; publicationDateEstimated?: boolean;
 }

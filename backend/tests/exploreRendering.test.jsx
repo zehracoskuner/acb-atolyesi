@@ -12,7 +12,7 @@ import ExplorePage, { ExploreWorkCard, DiscoveryShelf } from "../../frontend/src
 
 beforeEach(() => { vi.stubGlobal("React", React); data.status = "guest"; });
 afterEach(() => vi.unstubAllGlobals());
-const render = element => renderToStaticMarkup(<MemoryRouter>{element}</MemoryRouter>);
+const render = (element, path = "/keşfet") => renderToStaticMarkup(<MemoryRouter initialEntries={[path]}>{element}</MemoryRouter>);
 
 describe("Explore content and access links", () => {
   it.each([1, 2, 6, 20])("keeps all %i books together, including older and uncategorized books", count => {
@@ -43,6 +43,15 @@ describe("Explore content and access links", () => {
     expect(html).not.toContain("Atölyeye katıl");
     expect(html).toContain("Akış");
     expect(html).not.toContain("Takip ettiklerin");
+  });
+  it("opens the character tab by URL and keeps the three discovery tabs in order", () => {
+    const html = render(<ExplorePage />, "/keşfet?view=characters");
+    expect(html).toMatch(/>Keşfet<\/button>.*>Akış<\/button>.*aria-pressed="true">Karakterler Çevrimiçi <span class="explore-beta">Beta<\/span><\/button>/);
+    expect(html).toContain("Başvurularım ve yeni başvuru");
+    expect(html).toContain("Karakter Günlüğü");
+    expect(html).toContain('aria-labelledby="online-directory-title"');
+    expect(html).not.toContain("Kendi sesinle yaz.");
+    expect(html).not.toContain("Yayımlanmış eseriniz");
   });
   it("keeps author and story links independent and uses the detail route", () => {
     const title = "Uzun bir hikâye adı ".repeat(12);

@@ -63,10 +63,6 @@ export function layoutScenes(scenes, characterMap = {}, actOrder = []) {
           status:  s.status      || "idea",
           desc:    s.description || "",
           raw:     s,
-          onEdit:      null,
-          onConnect:   null,
-          onButterfly: null,
-          onDelete:    null,
         },
       };
     })

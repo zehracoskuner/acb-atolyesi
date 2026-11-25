@@ -11,16 +11,17 @@ function FeedSkeleton() {
 }
 
 function FeedStream({ scope, onDiscover }) {
-  const [request, setRequest] = useState({ page: 1, retry: 0 });
-  const [feed, setFeed] = useState({ items: [], page: 0, loading: true, error: false, hasMore: false });
+  const [request, setRequest] = useState({ cursor: null, retry: 0 });
+  const [feed, setFeed] = useState({ items: [], cursor: null, loading: true, error: false });
   useEffect(() => {
     let current = true;
     setFeed(prev => ({ ...prev, loading: true, error: false }));
-    apiGet(`/feed?scope=${scope}&page=${request.page}`).then(res => {
+    const continuation = request.cursor ? `&cursor=${encodeURIComponent(request.cursor)}` : "";
+    apiGet(`/feed?scope=${scope}${continuation}`).then(res => {
       if (!current) return;
       setFeed(prev => {
-        const items = request.page === 1 ? res.items || [] : [...prev.items, ...(res.items || [])];
-        return { items: [...new Map(items.map(item => [`${item.type}-${item._id}`, item])).values()], page: request.page, hasMore: res.hasMore, loading: false, error: false };
+        const items = request.cursor ? [...prev.items, ...(res.items || [])] : res.items || [];
+        return { items: [...new Map(items.map(item => [`${item.type}-${item._id}`, item])).values()], cursor: res.nextCursor, loading: false, error: false };
       });
     }).catch(() => { if (current) setFeed(prev => ({ ...prev, loading: false, error: true })); });
     return () => { current = false; };
@@ -29,7 +30,7 @@ function FeedStream({ scope, onDiscover }) {
     {feed.items.map(item => item.type === "log" ? <LogCard key={`log-${item._id}`} item={item} /> : <ChapterCard key={`chapter-${item._id}`} item={item} />)}
     {feed.loading ? <FeedSkeleton /> : feed.error ? <div className="feed-state" role="alert"><p>Akış şu an yüklenemedi.</p><button type="button" onClick={() => setRequest(prev => ({ ...prev, retry: prev.retry + 1 }))}>Yeniden dene</button></div>
       : !feed.items.length ? <div className="feed-state"><BookOpen size={26} aria-hidden="true" /><h3>{scope === "following" ? "Sevdiğin kalemlere yer aç." : "Atölye henüz sessiz."}</h3><p>{scope === "following" ? "Takip ettiğin yazarların günlükleri ve yeni bölümleri burada buluşacak." : "Herkese açık ilk günlük paylaşıldığında burada olacak."}</p><button type="button" onClick={onDiscover}>Yazarları keşfet</button></div>
-      : feed.hasMore ? <button className="feed-load-more" type="button" onClick={() => { setFeed(prev => ({ ...prev, loading: true })); setRequest({ page: feed.page + 1, retry: 0 }); }}>Biraz daha oku <ArrowDown size={15} aria-hidden="true" /></button>
+      : feed.cursor ? <button className="feed-load-more" type="button" onClick={() => { setFeed(prev => ({ ...prev, loading: true })); setRequest({ cursor: feed.cursor, retry: 0 }); }}>Biraz daha oku <ArrowDown size={15} aria-hidden="true" /></button>
         : <p className="feed-end">Şimdilik son satır. Belki sıradaki seninkidir.</p>}
   </div>;
 }

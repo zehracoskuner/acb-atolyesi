@@ -62,6 +62,7 @@ router.get("/profile", async (req, res) => {
     const userObj = user.toObject();
     userObj.followerCount  = user.followers?.length  ?? 0;
     userObj.followingCount = user.following?.length  ?? 0;
+    if (req.user.blockedCharacters?.length) userObj.blockedCharacterCount = req.user.blockedCharacters.length;
 
     res.json({ user: userObj, stats });
   } catch (err) {

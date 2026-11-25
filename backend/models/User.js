@@ -1,14 +1,29 @@
 // backend/models/User.js
 import mongoose from "mongoose";
 import { termsStatus } from "../config/terms.js";
+import { HUMAN_ACCOUNT, CHARACTER_ACCOUNT, humanAccounts, isHumanAccount } from "../config/accountTypes.js";
+
+export const userEmailIndex = { name: "unique_user_email", unique: true, partialFilterExpression: { email: { $type: "string" } } };
+const humanDefault = value => function () { return isHumanAccount(this) ? value : undefined; };
+const authFields = new Set([
+  "email", "sifreHash", "authProvider", "googleId", "emailVerified",
+  "emailVerifyToken", "emailVerifyExpires", "emailVerifyOtp", "emailVerifyOtpExpires",
+  "passwordResetToken", "passwordResetExpires", "passwordResetOtp", "passwordResetOtpExpires",
+  "birthYear", "profileComplete", "termsVersion", "termsAcceptedAt",
+]);
 
 const userSchema = new mongoose.Schema(
   {
+    accountType: {
+      type: String, enum: [HUMAN_ACCOUNT, CHARACTER_ACCOUNT], default: HUMAN_ACCOUNT, immutable: true,
+      required() { return this.isNew; },
+    },
+    characterQuotaRevision: { type: Number, select: false },
     removedAvatarCase: { type: String, default: "" },
     removedBannerCase: { type: String, default: "" },
     kullaniciAdi: {
       type:   String,
-      required: false,
+      required() { return this.accountType === CHARACTER_ACCOUNT; },
       trim:   true,
       unique: true,
       sparse: true,
@@ -16,46 +31,45 @@ const userSchema = new mongoose.Schema(
     },
     email: {
       type:      String,
-      required:  true,
-      unique:    true,
+      required() { return isHumanAccount(this); },
       lowercase: true,
       trim:      true,
     },
 
-    sifreHash: { type: String, default: null, required: false },
+    sifreHash: { type: String, default: humanDefault(null), required: false },
 
     authProvider: {
       type:    String,
       enum:    ["local", "google", "both"],
-      default: "local",
+      default: humanDefault("local"),
     },
 
-    birthYear: { type: Number, default: null, min: 1900, validate: v => v === null || Number.isInteger(v) },
+    birthYear: { type: Number, default: humanDefault(null), min: 1900, validate: v => v === null || Number.isInteger(v) },
     matureAcknowledgements: [{ type: mongoose.Schema.Types.ObjectId, ref: "Work" }],
-    profileComplete: { type: Boolean, default: true },
+    profileComplete: { type: Boolean, default: humanDefault(true) },
 
     // No automatic/backfilled consent for existing users or pending Google accounts.
-    termsVersion: { type: String, default: null },
-    termsAcceptedAt: { type: Date, default: null },
+    termsVersion: { type: String, default: humanDefault(null) },
+    termsAcceptedAt: { type: Date, default: humanDefault(null) },
 
     // İlk giriş karşılama/tanıtım turu kullanıcıya gösterildi mi?
     tourCompleted: { type: Boolean, default: false },
     tourProgress: { type: Map, of: String, default: () => ({}) },
 
-    googleId: { type: String, default: null, sparse: true },
+    googleId: { type: String, default: humanDefault(null) },
 
-    emailVerified:      { type: Boolean, default: false },
-    emailVerifyToken:   { type: String,  default: null },
-    emailVerifyExpires: { type: Date,    default: null },
+    emailVerified:      { type: Boolean, default: humanDefault(false) },
+    emailVerifyToken:   { type: String,  default: humanDefault(null) },
+    emailVerifyExpires: { type: Date,    default: humanDefault(null) },
 
-    passwordResetToken:   { type: String, default: null },
-    passwordResetExpires: { type: Date,   default: null },
+    passwordResetToken:   { type: String, default: humanDefault(null) },
+    passwordResetExpires: { type: Date,   default: humanDefault(null) },
 
-    passwordResetOtp:        { type: String, default: null },
-    passwordResetOtpExpires: { type: Date,   default: null },
+    passwordResetOtp:        { type: String, default: humanDefault(null) },
+    passwordResetOtpExpires: { type: Date,   default: humanDefault(null) },
 
-    emailVerifyOtp:          { type: String, default: null },
-    emailVerifyOtpExpires:   { type: Date,   default: null },
+    emailVerifyOtp:          { type: String, default: humanDefault(null) },
+    emailVerifyOtpExpires:   { type: Date,   default: humanDefault(null) },
 
     experienceLevel: {
       type:    String,
@@ -75,8 +89,8 @@ const userSchema = new mongoose.Schema(
     // "banned"     → platforma erişim tamamen engellendi (50+ şikayet)
     role: {
       type:    String,
-      enum:    ["user", "moderator", "admin", "banned"],
-      default: "user",
+      enum:    ["user", "moderator", "admin", "banned", CHARACTER_ACCOUNT],
+      default() { return isHumanAccount(this) ? "user" : CHARACTER_ACCOUNT; },
       index:   true,
     },
 
@@ -124,6 +138,7 @@ const userSchema = new mongoose.Schema(
 
     followers: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
     following: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
+    blockedCharacters: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }], select: false },
 
     // ── Yazma serisi (streak) ────────────────────────────────
     currentStreak: { type: Number, default: 0 },
@@ -132,6 +147,29 @@ const userSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
+userSchema.index({ email: 1 }, userEmailIndex);
+
+userSchema.pre("validate", function () {
+  if (this.accountType === CHARACTER_ACCOUNT) {
+    for (const field of authFields) {
+      if (this.get(field) !== undefined) this.invalidate(field, "Character accounts cannot store identity credentials.");
+    }
+    if (!/^[a-zA-Z0-9_]{3,30}$/.test(this.kullaniciAdi || "")) this.invalidate("kullaniciAdi", "Invalid character username.");
+    if (this.role !== CHARACTER_ACCOUNT) this.invalidate("role", "Character accounts require the character role.");
+  } else if (this.role === CHARACTER_ACCOUNT) {
+    this.invalidate("role", "The character role requires a character account.");
+  }
+});
+
+// Query updates do not run document validation. The member mutation paths
+// may update identity and role fields on human accounts only.
+userSchema.pre(["updateOne", "updateMany", "findOneAndUpdate"], function () {
+  const update = this.getUpdate() || {};
+  if (Array.isArray(update)) throw new Error("User aggregation pipeline updates are unsupported.");
+  const fields = Object.entries(update).flatMap(([key, value]) => key.startsWith("$") ? Object.keys(value || {}) : [key]);
+  if (fields.some(field => field === "role" || authFields.has(field))) this.setQuery({ $and: [this.getFilter(), humanAccounts] });
+});
 
 userSchema.methods.toSafeJSON = function () {
   return {

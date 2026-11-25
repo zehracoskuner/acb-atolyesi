@@ -16,6 +16,7 @@ let records;
 beforeEach(() => {
   vi.stubEnv("JWT_SECRET", randomBytes(32).toString("hex"));
   records = new Map();
+  vi.spyOn(User, "exists").mockResolvedValue({ _id: user._id });
   vi.spyOn(AuthSession, "create").mockImplementation(async row => records.set(row.tokenHash, row));
   vi.spyOn(AuthSession, "deleteOne").mockImplementation(async query => records.delete(query.tokenHash));
   vi.spyOn(AuthSession, "exists").mockImplementation(async query => {

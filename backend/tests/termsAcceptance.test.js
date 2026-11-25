@@ -34,6 +34,7 @@ function matches(row, filter) {
   return Object.entries(filter).every(([key, value]) => {
     if (key === "$or") return value.some(part => matches(row, part));
     if (value && typeof value === "object" && "$ne" in value) return String(row[key]) !== String(value.$ne);
+    if (value && typeof value === "object" && "$in" in value) return value.$in.includes(row[key] ?? null);
     return String(row[key]) === String(value);
   });
 }
@@ -58,6 +59,8 @@ beforeEach(() => {
   token = sessionStore()(user);
   writes = [];
   vi.spyOn(User, "findById").mockImplementation(key => query(String(key) === id ? user : null));
+  vi.spyOn(User, "exists").mockImplementation(async filter => user && matches(user, filter) ? { _id: user._id } : null);
+  vi.spyOn(User, "find").mockImplementation(() => query([]));
   vi.spyOn(User, "findOne").mockImplementation(filter => query(user && matches(user, filter) ? user : null));
   vi.spyOn(User, "create").mockImplementation(async value => {
     writes.push(value);

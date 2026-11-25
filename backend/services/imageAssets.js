@@ -24,7 +24,7 @@ export async function imagePermission(req, res, next) {
 }
 export async function ownedImage(url, owner, session) {
   if (typeof url !== 'string') fail(400, 'Geçersiz görsel.');
-  const asset = await ImageAsset.findOne({ url, owner, state: 'active' }).session(session || null);
+  const asset = await ImageAsset.findOne({ url, owner, state: 'active', 'characterStage.kind': { $exists: false } }).session(session || null);
   if (!asset) fail(400, 'Görsel kendi hesabınızdan yüklenmiş, etkin bir görsel olmalıdır.');
   // Serialize attachments with removal, not just with the account penalty.
   if (session) await ImageAsset.updateOne({ _id: asset._id }, { $inc: { __v: 1 } }, { session });
@@ -37,7 +37,7 @@ export async function withImageChange(owner, url, oldUrl, save) {
     return save(session);
   }, txOptions);
 }
-export async function registerImage(owner, file, result) {
+export async function registerImage(owner, file, result, { attach } = {}) {
   const _id = new mongoose.Types.ObjectId();
   try {
     const evidence = await storeImageEvidence(_id, file.buffer);
@@ -47,6 +47,7 @@ export async function registerImage(owner, file, result) {
         _id, owner, url: result.secure_url, publicId: result.public_id, providerVersion: String(result.version || ''),
         evidence, mime: file.mimetype,
       }], { session });
+      if (attach) await attach(asset, session);
       return asset;
     }, txOptions);
   } catch (error) {

@@ -3,6 +3,7 @@ import User from "../models/User.js";
 import { validWebSession, hashSession } from "../services/authSession.js";
 import { getJwtSecret } from "../config/jwt.js";
 import { hasCurrentTerms, TERMS_VERSION } from "../config/terms.js";
+import { isHumanAccount } from "../config/accountTypes.js";
 
 function authenticate(optional, allowPending = false) {
   return async (req, res, next) => {
@@ -28,7 +29,8 @@ function authenticate(optional, allowPending = false) {
       return reject(401, "Yetkisiz veya token geçersiz.");
     }
     try {
-      const user = await User.findById(decoded.id).select("_id email role profileComplete termsVersion termsAcceptedAt birthYear matureAcknowledgements sifreHash").lean();
+      const user = await User.findById(decoded.id).select("_id accountType email role profileComplete termsVersion termsAcceptedAt birthYear matureAcknowledgements +blockedCharacters sifreHash").lean();
+      if (user && !isHumanAccount(user)) return reject(401, "Geçersiz oturum.");
       if (!user) return reject(401, "Yetkisiz veya token geçersiz.");
       if (!await validWebSession(decoded, user)) return reject(401, "Oturumunuz sona erdi. Lütfen yeniden giriş yapın.");
       req.webSession = !!req.cookies?.token;
@@ -46,7 +48,8 @@ function authenticate(optional, allowPending = false) {
           currentTermsVersion: TERMS_VERSION,
         });
       }
-      req.user = { id: String(user._id), email: user.email, role: user.role ?? "user", birthYear: user.birthYear, matureAcknowledgements: user.matureAcknowledgements || [] };
+      req.user = { id: String(user._id), email: user.email, role: user.role ?? "user", birthYear: user.birthYear,
+        matureAcknowledgements: user.matureAcknowledgements || [], blockedCharacters: user.blockedCharacters || [] };
       return next();
     } catch (err) {
       return next(err);

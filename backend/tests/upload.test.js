@@ -71,6 +71,7 @@ beforeEach(() => {
   vi.spyOn(User, "findById").mockImplementation(() => ({ select: () => ({ lean: async () => ({
     _id: id, role, profileComplete: true, birthYear: 1990, termsVersion: TERMS_VERSION, termsAcceptedAt: new Date(),
   }) }) }));
+  vi.spyOn(User, "exists").mockImplementation(async filter => String(filter._id) === id ? { _id: id } : null);
   vi.spyOn(User, "findByIdAndUpdate").mockImplementation((id, data) => ({ select: async () => data }));
   moderateCover.mockResolvedValue({ severity: "clean" });
   vi.spyOn(cloudinary.uploader, "upload_stream").mockImplementation((options, callback) => {

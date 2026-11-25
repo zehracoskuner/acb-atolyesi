@@ -13,6 +13,7 @@ import { notifyLogLike, notifyLogComment } from "../services/notificationService
 import { canReadLog, logWorkPopulation, validateLogWork } from "../services/logAccess.js";
 import { logCommentCounts } from "../services/logCommentCounts.js";
 import { arrayLikeUpdate, desiredLike, validateLikeId } from "../services/likes.js";
+import { hasBlockedCharacter } from "../services/publicCharacter.js";
 
 const router = Router();
 router.use(readerAccess);
@@ -25,7 +26,7 @@ router.get("/:id/detail", optionalAuth, async (req, res) => {
     await log.populate("author", "kullaniciAdi avatarUrl");
     await log.populate(logWorkPopulation(req.user?.id));
     const item = log.toObject();
-    const counts = await logCommentCounts([item]);
+    const counts = await logCommentCounts([item], req.user?.blockedCharacters);
     res.json({ item: { ...item, likes: undefined, likeCount: item.likes.length,
       commentCount: counts.get(String(item._id)) ?? 0,
       likedByMe: item.likes.some(id => String(id) === String(req.user?.id)) } });
@@ -43,12 +44,14 @@ router.get("/:userId", optionalAuth, async (req, res, next) => {
   if (req.params.userId === "my") return next("route");
   try {
     const { userId } = req.params;
+    if (!mongoose.isObjectIdOrHexString(userId)) return res.status(400).json({ message: "Geçersiz profil kimliği." });
     const page  = Math.max(1, parseInt(req.query.page)  || 1);
     const limit = Math.min(20, parseInt(req.query.limit) || 10);
     const skip  = (page - 1) * limit;
 
     // Görüntüleyen kim?
     const viewerId = req.user?.id ?? null;
+    if (hasBlockedCharacter(req.user, userId)) return res.json({ items: [], total: 0, page, hasMore: false });
 
     const isOwner = viewerId && String(viewerId) === String(userId);
 
@@ -79,7 +82,7 @@ router.get("/:userId", optionalAuth, async (req, res, next) => {
       Log.countDocuments(query),
     ]);
 
-    const counts = await logCommentCounts(logs);
+    const counts = await logCommentCounts(logs, req.user?.blockedCharacters);
     // Her log için viewerId beğenmiş mi?
     const items = logs.map(log => ({
       ...log,
@@ -281,7 +284,7 @@ router.get("/:id/comments", optionalAuth, async (req, res) => {
   try {
     const log = await Log.findById(req.params.id);
     if (!await canReadLog(log, req.user?.id)) return res.status(404).json({ message: "Girdi bulunamadı." });
-    const comments = await LogComment.find({ log: req.params.id })
+    const comments = await LogComment.find({ log: req.params.id, author: { $nin: req.user?.blockedCharacters || [] } })
       .populate("author", "_id kullaniciAdi avatarUrl")
       .populate("replyToAuthor", "_id kullaniciAdi")
       .sort({ createdAt: 1 })
@@ -313,7 +316,9 @@ router.post("/:id/comments", ensureAuth, async (req, res) => {
       if (typeof parentId !== "string" || !mongoose.isObjectIdOrHexString(parentId))
         return res.status(400).json({ message: "Geçersiz yorum." });
       parent = await LogComment.findOne({ _id: parentId, log: log._id }).lean();
-      if (!parent) return res.status(404).json({ message: "Yanıtlanacak yorum bulunamadı." });
+      if (!parent || hasBlockedCharacter(req.user, parent.author)) {
+        return res.status(404).json({ message: "Yanıtlanacak yorum bulunamadı." });
+      }
     }
     const mentions = await resolveMentions(content.trim());
     const comment = await LogComment.create({ mentions, log: req.params.id, author: req.user.id, content: content.trim(), parentId: parentId ?? null,

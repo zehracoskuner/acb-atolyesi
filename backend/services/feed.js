@@ -5,6 +5,8 @@ import Work from "../models/Work.js";
 import Chapter from "../models/Chapter.js";
 import User from "../models/User.js";
 import ChapterLike from "../models/ChapterLike.js";
+import CharacterProfile from "../models/CharacterProfile.js";
+import { CHARACTER_ACCOUNT } from "../config/accountTypes.js";
 import { logCommentCounts } from "./logCommentCounts.js";
 
 const PAGE_SIZE = 15;
@@ -31,8 +33,9 @@ export function parseFeedQuery(query) {
   return { scope, page: Number(page), cursor };
 }
 
-export async function readFeed({ viewerId, scope = 'public', page = 1, cursor }) {
-  const viewer = scope !== "public" ? await User.findById(viewerId).select("following").lean() : null;
+export async function readFeed({ viewerId, blockedCharacters = [], scope = 'public', page = 1, cursor }) {
+  const charactersOnly = scope === "characters";
+  const viewer = scope === "following" || scope === "mixed" ? await User.findById(viewerId).select("following").lean() : null;
   const following = viewer?.following || [];
   const logFilter = scope === "following"
     ? { author: { $in: following }, visibility: { $in: ["public", "followers"] } }
@@ -41,9 +44,20 @@ export async function readFeed({ viewerId, scope = 'public', page = 1, cursor })
   // Merge before paginating: no per-source cap, no lost items beyond page four.
   const pipeline = [
     { $match: logFilter },
+    ...(blockedCharacters.length ? [{ $match: { author: { $nin: blockedCharacters } } }] : []),
+    { $lookup: { from: CharacterProfile.collection.name, localField: "author", foreignField: "user", as: "character",
+      pipeline: [{ $project: { _id: 0, status: 1, displayName: 1, characterName: 1 } }] } },
+    { $match: { "character.status": { $ne: "archived" } } },
+    ...(charactersOnly ? [
+      { $match: { "character.0": { $exists: true } } },
+      { $lookup: { from: User.collection.name, localField: "author", foreignField: "_id", as: "characterUser",
+        pipeline: [{ $match: { accountType: CHARACTER_ACCOUNT } }, { $project: { _id: 1 } }] } },
+      { $match: { "characterUser.0": { $exists: true } } },
+    ] : []),
     { $project: { _id: 1, type: { $literal: "log" }, author: 1, createdAt: 1, content: 1, mentions: 1,
+      character: { $first: "$character" },
       visibility: 1, relatedWork: 1, likeCount: { $size: { $ifNull: ["$likes", []] } },
-      likedByMe: { $in: [new mongoose.Types.ObjectId(viewerId), { $ifNull: ["$likes", []] }] } } },
+      likedByMe: viewerId ? { $in: [new mongoose.Types.ObjectId(viewerId), { $ifNull: ["$likes", []] }] } : { $literal: false } } },
   ];
   if (scope !== "public" && following.length) pipeline.push({ $unionWith: {
     coll: Chapter.collection.name,
@@ -78,7 +92,7 @@ export async function readFeed({ viewerId, scope = 'public', page = 1, cursor })
       { $set: { chapter: { $cond: [{ $eq: ['$type', 'chapter'] }, { $mergeObjects: ['$chapter', { order: { $add: [1, { $ifNull: [{ $arrayElemAt: ['$preceding.count', 0] }, 0] }] } }] }, '$$REMOVE'] } } },
       { $unset: ['preceding', 'publishedChapterIds'] },
       { $lookup: { from: User.collection.name, localField: "author", foreignField: "_id", as: "author",
-        pipeline: [{ $project: { _id: 1, kullaniciAdi: 1, avatarUrl: 1 } }] } },
+        pipeline: [{ $project: { _id: 1, kullaniciAdi: 1, avatarUrl: 1, accountType: 1 } }] } },
       { $set: { author: { $ifNull: [{ $arrayElemAt: ["$author", 0] }, null] } } },
       { $lookup: { from: Work.collection.name, localField: "relatedWork", foreignField: "_id", as: "relatedWork",
         pipeline: [{ $match: { ...publicWork, ...matureFilter() } }, { $project: workFields }] } },
@@ -87,11 +101,12 @@ export async function readFeed({ viewerId, scope = 'public', page = 1, cursor })
   );
   const [result] = await Log.aggregate(pipeline);
   const items = result?.items || [];
-  const commentCounts = await logCommentCounts(items.filter(item => item.type === "log"));
+  const commentCounts = await logCommentCounts(items.filter(item => item.type === "log"), blockedCharacters);
   const total = result?.count?.[0]?.total || 0;
-  const authorIds = [...new Map(items.filter(item => item.author?._id).map(item => [String(item.author._id), item.author._id])).values()];
+  const authorIds = [...new Map(items.filter(item => item.author?._id && item.author.accountType !== CHARACTER_ACCOUNT)
+    .map(item => [String(item.author._id), item.author._id])).values()];
   // One batch for the visible authors; anonymous titles never enter this response.
-  const shelves = authorIds.length ? await Work.aggregate([
+  const shelves = !charactersOnly && authorIds.length ? await Work.aggregate([
     { $match: { ...publicWork, ...matureFilter(), user: { $in: authorIds } } },
     { $sort: { updatedAt: -1, _id: -1 } },
     { $group: { _id: "$user", total: { $sum: 1 }, works: { $push: { _id: "$_id", title: "$title", coverImage: "$coverImage" } } } },
@@ -104,10 +119,16 @@ export async function readFeed({ viewerId, scope = 'public', page = 1, cursor })
     { $group: { _id: "$chapter", count: { $sum: 1 }, mine: { $max: { $cond: [{ $eq: ["$user", new mongoose.Types.ObjectId(viewerId)] }, 1, 0] } } } },
   ]) : [];
   const likeMap = new Map(likes.map(like => [String(like._id), like]));
-  return { items: items.map(item => ({ ...item,
-    ...(item.type === "log" ? { commentCount: commentCounts.get(String(item._id)) ?? 0 } : {}),
-    ...(item.type === "chapter" ? { likeCount: likeMap.get(String(item._id))?.count || 0, likedByMe: !!likeMap.get(String(item._id))?.mine } : {}),
-    authorShelf: shelfMap.get(String(item.author?._id)) || { works: [], total: 0 } })),
+  return { items: items.map(({ character, author, ...item }) => {
+    const { accountType, ...identity } = author || {};
+    const fictional = accountType === CHARACTER_ACCOUNT;
+    return { ...item,
+      author: fictional ? { ...identity, displayName: character?.displayName || character?.characterName || identity.kullaniciAdi } : author ? identity : null,
+      ...(item.type === "log" ? { commentCount: commentCounts.get(String(item._id)) ?? 0 } : {}),
+      ...(item.type === "chapter" ? { likeCount: likeMap.get(String(item._id))?.count || 0, likedByMe: !!likeMap.get(String(item._id))?.mine } : {}),
+      ...(!fictional && !charactersOnly ? { authorShelf: shelfMap.get(String(author?._id)) || { works: [], total: 0 } } : {}),
+    };
+  }),
     scope, page, total, hasMore: page * PAGE_SIZE < total, isEmpty: total === 0,
     nextCursor: page * PAGE_SIZE < total && items.length ? Buffer.from(JSON.stringify({ scope,
       at: items.at(-1).createdAt.toISOString(), id: String(items.at(-1)._id), type: items.at(-1).type })).toString('base64url') : null,

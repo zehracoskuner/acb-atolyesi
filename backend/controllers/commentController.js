@@ -7,6 +7,7 @@ import Work     from "../models/Work.js";
 import User     from "../models/User.js";
 import { publishedDiscussion } from '../services/discussionAccess.js';
 import { arrayLikeUpdate, desiredLike } from '../services/likes.js';
+import { hasBlockedCharacter } from "../services/publicCharacter.js";
 import {
   notifyComment,
   notifyReply,
@@ -82,6 +83,8 @@ export async function getComments(req, res) {
     const filter = chapterId
       ? { chapter: chapterId, parentId: null, status: "published" }
       : { work: workId, chapter: null, parentId: null, status: "published" };
+    const visibleAuthor = { $nin: req.user.blockedCharacters || [] };
+    filter.author = visibleAuthor;
 
     // total counts published root threads, including tombstones, never replies.
     if (req.query.summary === '1') return res.json({ total: await Comment.countDocuments(filter) });
@@ -99,7 +102,7 @@ export async function getComments(req, res) {
 
     const topIds = topLevel.map((c) => c._id);
     const replies = topIds.length
-      ? await Comment.find({ parentId: { $in: topIds }, status: "published" })
+      ? await Comment.find({ parentId: { $in: topIds }, status: "published", author: visibleAuthor })
           .sort({ createdAt: 1, _id: 1 })
           .populate("author",    "kullaniciAdi avatarUrl")
           .populate("deletedBy", "kullaniciAdi")
@@ -186,7 +189,9 @@ export async function createComment(req, res) {
     let parentComment = null;
     if (parentId) {
       parentComment = await Comment.findById(parentId).lean();
-      if (!parentComment)       return res.status(404).json({ error: "Yanıtlanacak yorum bulunamadı." });
+      if (!parentComment || hasBlockedCharacter(req.user, parentComment.author)) {
+        return res.status(404).json({ error: "Yanıtlanacak yorum bulunamadı." });
+      }
       if (parentComment.parentId) return res.status(400).json({ error: "İkinci seviye yanıt desteklenmiyor." });
       if (String(parentComment.work) !== String(resolvedWorkId) || String(parentComment.chapter) !== String(resolvedChapterId))
         return res.status(400).json({ message: 'Yanıt aynı eser ve bölümdeki bir ana yoruma ait olmalı.' });
@@ -331,8 +336,8 @@ export async function likeComment(req, res) {
     const userOid = toId(userId);
 
     const desired = desiredLike(req.body);
-    const current = await Comment.findById(commentId).select("isDeleted status work chapter").lean();
-    if (!current)           return res.status(404).json({ error: "Yorum bulunamadı." });
+    const current = await Comment.findById(commentId).select("isDeleted status work chapter author").lean();
+    if (!current || hasBlockedCharacter(req.user, current.author)) return res.status(404).json({ error: "Yorum bulunamadı." });
     if (current.isDeleted)  return res.status(410).json({ error: "Bu yorum silinmiş." });
 
     if (current.status !== "published" || !await publishedDiscussion(current.work, current.chapter))

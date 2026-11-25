@@ -9,5 +9,14 @@ const schema = new mongoose.Schema({
   state: { type: String, enum: ['active', 'removed'], default: 'active' },
   delivery: { type: String, enum: ['available', 'restricted', 'purge_pending', 'purged', 'external'], default: 'available' },
   deliveryError: String,
+  characterStage: {
+    kind: { type: String, enum: ['avatar', 'banner'] },
+    application: { type: mongoose.Schema.Types.ObjectId, ref: 'CharacterApplication' },
+    evidenceKey: String,
+    expiresAt: Date,
+  },
 }, { timestamps: true });
+schema.index({ 'characterStage.expiresAt': 1 }, {
+  partialFilterExpression: { 'characterStage.expiresAt': { $type: 'date' } },
+});
 export default mongoose.model('ImageAsset', schema);

@@ -179,6 +179,13 @@ describe('native login → feed → writing → reopen → publication → readi
     try {
       await drainPush(); expect(calls[0][0].body).not.toContain('Private'); expect((await PushDelivery.findOne()).state).toBe('ticket');
       await PushDelivery.updateOne({}, { $set: { attemptedAt: new Date(Date.now() - 1000000) } }); await drainPush(); expect((await PushDelivery.findOne()).state).toBe('sent');
+      const sender = await User.create({ accountType: 'character', role: 'character', kullaniciAdi: 'character_push' });
+      const notification = await Notification.create({ recipient: device.user, sender: sender._id, type: 'new_log', text: 'Yeni günlük.' });
+      const queued = await PushDelivery.create({ device: device._id, notification: notification._id });
+      expect((await request(`/public/profile/${sender._id}/block`, 'PUT', { blocked: true })).status).toBe(200);
+      await drainPush();
+      expect(calls).toHaveLength(2);
+      expect((await PushDelivery.findById(queued._id)).state).toBe('failed');
       await request('/auth/logout', 'POST', {}); await drainPush(); expect(await PushDevice.countDocuments()).toBe(0);
     } finally { mock.mockRestore(); }
   });

@@ -88,6 +88,7 @@ createRoot(document.getElementById("root")).render(
           <Route path={EXPLORE_PATH}                      element={<ExplorePage />} />
           <Route path="/library"                     element={<LibraryPage />} />
           <Route path="/studio"                      element={<StudioHub />} />
+          <Route path="/studio/character-applications" element={<Navigate to={`${EXPLORE_PATH}?view=characters&application=1`} replace />} />
           <Route path="/feed"                        element={<Feed />} />
           <Route path="/profile/me"                  element={<ProfilePage />} />
           <Route path="/profile/:id"                 element={<ProfilePage />} />

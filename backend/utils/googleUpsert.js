@@ -1,6 +1,7 @@
 import { notifyNewRegistration } from '../services/activityNotifications.js';
 // backend/utils/googleUpsert.js
 import User from "../models/User.js";
+import { humanAccounts } from "../config/accountTypes.js";
 
 /**
  * Google kimlik bilgileriyle kullanıcı bul veya oluştur.
@@ -10,12 +11,15 @@ import User from "../models/User.js";
  * @returns {Promise<User>}
  */
 export async function googleUpsert({ email, googleId, avatarUrl = "" }) {
+  if (typeof email !== "string" || !email.trim() || typeof googleId !== "string" || !googleId.trim()) {
+    throw new Error("Google profile is missing identity information.");
+  }
   // 1. Daha önce Google ile kayıt olmuş mu?
-  let user = await User.findOne({ googleId });
+  let user = await User.findOne({ googleId, ...humanAccounts });
   if (user) return user;
 
   // 2. Aynı e-posta ile local hesap var mı? → Google'ı bağla
-  user = await User.findOne({ email });
+  user = await User.findOne({ email, ...humanAccounts });
   if (user) {
     user.googleId      = googleId;
     user.emailVerified = true; // Google doğruladığı için güvenle kabul edilir

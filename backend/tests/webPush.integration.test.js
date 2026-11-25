@@ -84,6 +84,18 @@ describe.skipIf(!uri)('durable browser push', () => {
     expect(send).toHaveBeenCalledTimes(1);
     expect(await Delivery.countDocuments({ state: 'sent' })).toBe(1);
   });
+  it('does not enqueue or send browser notifications from a blocked character', async () => {
+    const sender = await User.create({ accountType: 'character', role: 'character', kullaniciAdi: 'character_push' });
+    const create = () => Notification.create({ recipient: user._id, sender: sender._id, type: 'new_log', text: 'Yeni günlük.' });
+    const queued = await create();
+    const pending = await Delivery.create({ subscription: sub._id, notification: queued._id });
+    const unqueued = await create();
+    await User.updateOne({ _id: user._id }, { $addToSet: { blockedCharacters: sender._id } });
+    await drainWebPush();
+    expect(send).not.toHaveBeenCalled();
+    expect((await Delivery.findById(pending._id)).state).toBe('failed');
+    expect(await Delivery.exists({ notification: unqueued._id })).toBeNull();
+  });
   it('revokes on logout before delivering queued notifications', async () => {
     const notification = await notify(); await Delivery.create({ subscription: sub._id, notification: notification._id });
     await AuthSession.deleteMany({}); await drainWebPush();

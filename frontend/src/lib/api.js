@@ -53,10 +53,10 @@ function getHeaders(includeContentType = true) {
   return headers;
 }
 
-export async function apiGet(path, { timeoutMs, matureRetry = false } = {}) {
+export async function apiGet(path, { timeoutMs, matureRetry = false, signal } = {}) {
   const res = await fetch(API_BASE + path, {
     method: "GET",
-    ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
+    ...(signal ? { signal } : timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
     headers: getHeaders(false),
     credentials: "include",
     cache: "no-store",
@@ -72,7 +72,7 @@ export async function apiGet(path, { timeoutMs, matureRetry = false } = {}) {
 
   if (!res.ok) {
     if (!matureRetry && res.status === 428 && data.code === "MATURE_ACKNOWLEDGEMENT_REQUIRED") {
-      if (await requestMatureAcknowledgement(data.workId)) return apiGet(path, { timeoutMs, matureRetry: true });
+      if (await requestMatureAcknowledgement(data.workId)) return apiGet(path, { timeoutMs, matureRetry: true, signal });
       const err = new Error("Okuma iptal edildi."); err.status = 428; err.code = "MATURE_CANCELLED"; throw err;
     }
     if (res.status === 403) handleMembershipError(data);
@@ -120,6 +120,15 @@ export function isPrivateCharacterPortrait(url) {
 export async function apiGetCharacterPortrait(url, { signal } = {}) {
   if (!isPrivateCharacterPortrait(url)) throw new Error("Geçersiz karakter fotoğrafı adresi.");
   const path = API_BASE.replace(/\/$/, "") + url.slice("/api".length);
+  return fetchProfileImage(path, signal);
+}
+
+export async function apiGetApplicationImage(id, signal) {
+  if (typeof id !== "string" || !/^[a-f\d]{24}$/i.test(id)) throw new Error("Geçersiz başvuru görseli.");
+  return fetchProfileImage(`${API_BASE}/character-applications/images/${id}`, signal);
+}
+
+async function fetchProfileImage(path, signal) {
   const res = await fetch(path, {
     headers: getHeaders(false), credentials: "include", cache: "no-store", redirect: "error", signal,
   });

@@ -1,0 +1,77 @@
+.explore-character-tab {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 345px);
+  gap: clamp(24px, 4vw, 64px);
+  align-items: start;
+  color: #33291f;
+}
+.online-journal, .online-applications, .online-directory { min-width: 0; }
+.online-directory { border-inline-start: 1px solid #dfd5c7; padding-inline-start: clamp(18px, 2.5vw, 36px); }
+.explore-character-tab :is(.online-journal, .online-directory) > h3 { margin: 2px 0 18px; font-size: 1.3rem; }
+.online-journal-stream { padding: 0; }
+.online-journal-empty {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 12px;
+  min-height: 220px;
+  padding: 30px 20px;
+  text-align: center;
+  border: 1px solid #ded3c3;
+  border-radius: 12px;
+  background: #fffdfa;
+}
+.online-journal-icon {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  color: #86482f;
+  background: #f2e7d9;
+}
+.explore-character-tab .online-journal-empty h4 { margin: 0; font-size: 1.18rem; }
+.online-journal-empty p { margin: 0; color: #695b4e; }
+.online-character-list { display: grid; gap: 12px; }
+.online-character-card {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid #ddcfbd;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #f3e9db, #fffcf7 55%);
+  box-shadow: 0 2px 7px #543a2410;
+}
+.online-character-profile {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  color: #33291f;
+  text-decoration: none;
+}
+.online-character-profile:hover h4, .online-character-work:hover { text-decoration: underline; text-underline-offset: .18em; }
+.online-character-profile > svg { color: #87432d; }
+.online-character-portrait {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  inline-size: 52px;
+  block-size: 52px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 1px solid #b9957666;
+  background: #e7d5bd;
+  color: #65452e;
+  font: 600 .95rem Georgia, serif;
+}
+.online-character-portrait img { display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; border-radius: 50%; object-fit: cover; }
+.explore-character-tab .online-character-profile h4 { margin: 0; font-size: 1.03rem; overflow-wrap: anywhere; }
+.online-character-work { display: flex; align-items: baseline; gap: 6px; margin: 7px 0 0 64px; color: #6f4e39; font-size: .8rem; text-decoration: none; overflow-wrap: anywhere; }
+.online-character-work svg { flex: none; align-self: center; }
+.online-pagination { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.online-apply { margin-top: 17px; }
+
+@media (max-width: 740px) {
+  .explore-character-tab { grid-template-columns: minmax(0, 1fr); gap: 26px; }
+  .online-directory { border-inline-start: 0; border-top: 1px solid #dfd5c7; padding: 18px 0 0; }
+}

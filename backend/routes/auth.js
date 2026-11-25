@@ -8,6 +8,7 @@ import dns             from "dns/promises";
 import passport        from "passport";
 import { OAuth2Client } from "google-auth-library";
 import User            from "../models/User.js";
+import { humanAccounts, isHumanAccount } from "../config/accountTypes.js";
 import { ensureIdentity } from "../middlewares/ensureAuth.js";
 import { TERMS_VERSION, termsStatus, validateTermsAcceptance, newTermsAcceptance } from "../config/terms.js";
 import { googleUpsert } from "../utils/googleUpsert.js";
@@ -43,9 +44,9 @@ const SITE_URL =
   process.env.CLIENT_URL ||
   (process.env.NODE_ENV === "production" ? "https://xn--acbatlyesi-icb.com" : "http://localhost:5173");
 
-passport.serializeUser((user, done) => done(null, user._id));
+passport.serializeUser((user, done) => done(null, isHumanAccount(user) ? user._id : false));
 passport.deserializeUser(async (id, done) => {
-  try { done(null, await User.findById(id)); }
+  try { done(null, await User.findOne({ _id: id, ...humanAccounts })); }
   catch (err) { done(err); }
 });
 
@@ -165,7 +166,7 @@ router.post("/login", async (req, res) => {
     if (typeof email !== 'string' || typeof sifre !== 'string' || !email || !sifre)
       return res.status(400).json({ message: "E-posta ve şifre gerekli." });
 
-    const user = await User.findOne({ email });
+    const user = await User.findOne({ email, ...humanAccounts });
 
     if (!user)
       return res.status(401).json({ message: "E-posta veya şifre hatalı." });
@@ -292,6 +293,7 @@ router.get("/verify-email", async (req, res) => {
     if (!token) return res.status(400).json({ message: "Token eksik." });
 
     const user = await User.findOne({
+      ...humanAccounts,
       emailVerifyToken:   token,
       emailVerifyExpires: { $gt: new Date() },
     });
@@ -323,7 +325,7 @@ router.post("/resend-verification", async (req, res) => {
     if (typeof email !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return res.status(400).json({ message: "Geçerli bir e-posta adresi gerekli." });
     }
-    const user = await User.findOne({ email });
+    const user = await User.findOne({ email, ...humanAccounts });
 
     // Hesap var/yok veya zaten doğrulanmış bilgisini açık etmeyelim.
     if (!user || user.emailVerified) {
@@ -378,7 +380,7 @@ router.post("/send-verify-otp", async (req, res) => {
     const { email } = req.body;
     if (!email) return res.status(400).json({ message: "E-posta gerekli." });
 
-    const user = await User.findOne({ email });
+    const user = await User.findOne({ email, ...humanAccounts });
     if (!user || user.emailVerified) {
       // Güvenlik: hesap bulunamasa veya zaten doğrulanmış olsa bile aynı yanıt
       return res.json({ message: "Kod gönderildi." });
@@ -414,7 +416,7 @@ router.post("/verify-email-otp", async (req, res) => {
     if (typeof email !== 'string' || typeof otp !== 'string' || !/^\d{6}$/.test(otp))
       return res.status(400).json({ message: "E-posta ve kod gerekli." });
 
-    const user = await User.findOne({ email });
+    const user = await User.findOne({ email, ...humanAccounts });
     if (!user)
       return res.status(400).json({ message: "Geçersiz veya süresi dolmuş kod." });
 
@@ -456,7 +458,7 @@ router.post("/verify-email-otp", async (req, res) => {
 router.post("/forgot-password", async (req, res) => {
   try {
     const { email } = req.body;
-    const user = await User.findOne({ email });
+    const user = await User.findOne({ email, ...humanAccounts });
 
     if (user) {
       const otp        = String(crypto.randomInt(100000, 1000000));
@@ -500,6 +502,7 @@ router.post("/reset-password", async (req, res) => {
     if (email && otp) {
       // OTP flow (mobil / deep-link olmadan)
       user = await User.findOne({
+        ...humanAccounts,
         email,
         passwordResetOtp:        otp,
         passwordResetOtpExpires: { $gt: new Date() },
@@ -509,6 +512,7 @@ router.post("/reset-password", async (req, res) => {
     } else if (token) {
       // Eski bağlantı flow'u (geriye dönük uyumluluk)
       user = await User.findOne({
+        ...humanAccounts,
         passwordResetToken:   token,
         passwordResetExpires: { $gt: new Date() },
       });

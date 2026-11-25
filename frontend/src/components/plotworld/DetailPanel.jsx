@@ -1,17 +1,15 @@
+import { useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { ArrowUpRight, FileText, Link2, PencilLine, Trash2, X } from "lucide-react";
 import { PLOTWORLD_SCENE_AI_ENABLED } from "../../../../shared/features.js";
-// components/plotworld/DetailPanel.jsx
-// Fix: ACT_META artık prop olarak geliyor — dinamik perde yapısıyla uyumlu.
-// PlotWorldPage'de <DetailPanel actMeta={actMeta} ... /> olarak çağır.
-
-import { useState }      from "react";
-import { useNavigate }   from "react-router-dom";
-import { STATUS_META }   from "./constants";
-import ConfirmDialog     from "./ConfirmDialog";
+import { STATUS_META, VOLUME_META } from "./constants";
+import ConfirmDialog from "./ConfirmDialog";
 
 export default function DetailPanel({
   node,
   counts,
   actMeta = {},
+  closeRef,
   onClose,
   onConnect,
   onEdit,
@@ -24,6 +22,8 @@ export default function DetailPanel({
 
   const status  = STATUS_META[node.data.status] || STATUS_META.idea;
   const actInfo = actMeta[node.data.act] || { label: node.data.act || "—", color: "#888" };
+  const volume = VOLUME_META[node.data.volume];
+  const accent = node.data.isAlternative ? "#a66b21" : actInfo.color;
 
   /* Karakter listesi */
   const chars = node.data.chars || [];
@@ -34,7 +34,7 @@ export default function DetailPanel({
       {/* Perde renk şeridi */}
       <div
         className="pw-detail-stripe"
-        style={{ background: actInfo.color }}
+        style={{ background: accent }}
         aria-hidden="true"
       />
 
@@ -44,25 +44,22 @@ export default function DetailPanel({
         <div className="pw-detail-top">
           <span
             className="pw-detail-act-badge"
-            style={{
-              color:       actInfo.color,
-              background:  actInfo.color + "14",
-              borderColor: actInfo.color + "40",
-            }}
+            style={{ "--detail-accent": accent }}
           >
-            {actInfo.roman ? `${actInfo.roman}. Perde — ` : ""}{actInfo.label}
+            {node.data.isAlternative ? `${actInfo.label} · Alternatif dal` : actInfo.label}
           </span>
           <button
-            className="pw-detail-close"
+            ref={closeRef}
+            className="pw-icon-btn pw-detail-close"
             onClick={onClose}
-            aria-label="Paneli kapat"
+            aria-label="Sahne detayını kapat"
           >
-            ×
+            <X size={18} aria-hidden="true" />
           </button>
         </div>
 
         {/* Başlık */}
-        <div className="pw-detail-title">{node.data.label}</div>
+        <h2 className="pw-detail-title">{node.data.label}</h2>
 
         <div className="pw-divider" aria-hidden="true" />
 
@@ -79,7 +76,7 @@ export default function DetailPanel({
           <div className="pw-detail-section">
             <div className="pw-detail-label">Sahne Amacı</div>
             <div className="pw-detail-value pw-detail-goal">
-              <span aria-hidden="true">◎</span> {node.data.goal}
+              {node.data.goal}
             </div>
           </div>
         )}
@@ -117,6 +114,10 @@ export default function DetailPanel({
               <span aria-label={`${counts.in} giren bağlantı`}>← {counts.in}</span>
             </div>
           </div>
+          {volume && <div className="pw-detail-section">
+            <div className="pw-detail-label">Tahmini hacim</div>
+            <div className="pw-detail-value">{volume.label} · {volume.pages}</div>
+          </div>}
         </div>
 
         {/* AI davet kartı */}
@@ -141,19 +142,19 @@ export default function DetailPanel({
             })}
             aria-label="Sahne detay sayfasına git"
           >
-            📄 Sahne Detayı →
+            <FileText size={17} aria-hidden="true" /> Sahneyi aç <ArrowUpRight className="pw-action-end" size={16} aria-hidden="true" />
           </button>
           <button
             className="pw-btn pw-btn--ghost"
             onClick={onConnect}
           >
-            ⇢ Bağlantı Ekle
+            <Link2 size={16} aria-hidden="true" /> Bağlantı ekle
           </button>
           <button
             className="pw-btn pw-btn--ghost"
             onClick={onEdit}
           >
-            ✎ Düzenle
+            <PencilLine size={16} aria-hidden="true" /> Düzenle
           </button>
           {PLOTWORLD_SCENE_AI_ENABLED && (<button
             className="pw-btn pw-btn--ai"
@@ -165,7 +166,7 @@ export default function DetailPanel({
             className="pw-btn pw-btn--danger-ghost"
             onClick={() => setConfirm(true)}
           >
-            Sahneyi Sil
+            <Trash2 size={16} aria-hidden="true" /> Sahneyi sil
           </button>
         </div>
 

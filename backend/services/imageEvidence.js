@@ -6,6 +6,7 @@ const namespace = 'acb-moderation-evidence';
 const maxBytes = 5 * 1024 * 1024;
 const formats = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif']);
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+export const imageEvidenceKey = (assetId, bytes) => `${namespace}/${assetId}-${hash(bytes)}`;
 const providerError = (code, cause) => {
   const status = cause?.http_code || cause?.status;
   return Object.assign(new Error('Cloudinary görsel kanıtı doğrulanamadı.'), {

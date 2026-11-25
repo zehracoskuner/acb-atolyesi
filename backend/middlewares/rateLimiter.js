@@ -38,6 +38,15 @@ export const writeLimiter = rateLimit({
   message: { message: "Çok hızlı işlem yapıyorsun. Biraz bekle." },
 });
 
+export const characterUsernameLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 45,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: req => String(req.user.id),
+  message: { message: "Çok fazla kullanıcı adı kontrolü yapıldı. Bir dakika sonra tekrar deneyin." },
+});
+
 /* ─── Upload limiti ─── */
 // Dosya yükleme pahalı bir işlem — saatte 20 yükleme yeterli
 export const uploadLimiter = rateLimit({

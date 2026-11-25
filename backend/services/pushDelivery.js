@@ -2,8 +2,10 @@ import PushDevice from '../models/PushDevice.js';
 import PushDelivery from '../models/PushDelivery.js';
 import Notification from '../models/Notification.js';
 import User from '../models/User.js';
+import { humanAccounts } from '../config/accountTypes.js';
 import AuthSession from '../models/AuthSession.js';
 import { passwordFingerprint } from './authSession.js';
+import { hasBlockedCharacter } from './publicCharacter.js';
 export function pushMessage(token, notificationId) {
   // Lock screens never expose private drafts, authors, or moderation details.
   return { to: token, title: 'ACB Atölyesi', body: 'Atölyeden yeni bir bildirimin var.', sound: 'default', channelId: 'atelier', data: { notificationId: String(notificationId) } };
@@ -18,11 +20,14 @@ async function request(path, body) {
 }
 export async function drainPush() {
   // Run one worker per environment. Scanning is durable across outages; overlap covers late inserts.
+  const accounts = new Map();
   for (const device of await PushDevice.find().limit(10000)) {
-    const account = await User.findOne({ _id: device.user, role: { $ne: 'banned' } }).select('sifreHash').lean();
+    const account = await User.findOne({ _id: device.user, ...humanAccounts, role: { $ne: 'banned' } }).select('sifreHash +blockedCharacters').lean();
     if (!account || !await AuthSession.exists({ tokenHash: device.sessionHash, user: device.user, expiresAt: { $gt: new Date() }, passwordFingerprint: passwordFingerprint(account) })) { await PushDevice.deleteOne({ _id: device._id }); await PushDelivery.deleteMany({ device: device._id }); continue; }
+    accounts.set(String(device.user), account);
     const now = new Date(); const from = new Date(Math.max(+device.registeredAt, +(device.scanAt || device.registeredAt) - 300000));
-    const notifications = await Notification.find({ recipient: device.user, createdAt: { $gte: from, $lte: now } }).sort({ createdAt: 1, _id: 1 }).limit(1000).select('_id createdAt').lean();
+    const notifications = await Notification.find({ recipient: device.user, createdAt: { $gte: from, $lte: now },
+      sender: { $nin: account.blockedCharacters || [] } }).sort({ createdAt: 1, _id: 1 }).limit(1000).select('_id createdAt').lean();
     for (const n of notifications) await PushDelivery.updateOne({ device: device._id, notification: n._id }, { $setOnInsert: { state: 'queued' } }, { upsert: true });
     device.scanAt = notifications.length === 1000 ? notifications.at(-1).createdAt : now;
     await device.save();
@@ -31,6 +36,8 @@ export async function drainPush() {
   for (const delivery of deliveries) {
     const device = delivery.device; const n = delivery.notification;
     if (!device?.token || !n || String(n.recipient) !== String(device.user)) { delivery.state = 'failed'; delivery.error = 'Recipient unavailable'; await delivery.save(); continue; }
+    const account = accounts.get(String(device.user)) || await User.findById(device.user).select('_id +blockedCharacters').lean();
+    if (hasBlockedCharacter(account, n.sender)) { delivery.state = 'failed'; delivery.error = 'Notification unavailable'; await delivery.save(); continue; }
     delivery.attempts += 1; delivery.attemptedAt = new Date(); await delivery.save();
     try {
       const [ticket] = await request('send', [pushMessage(device.token, n._id)]);

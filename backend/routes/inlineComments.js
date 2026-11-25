@@ -33,7 +33,7 @@ router.get("/", async (req, res) => {
     if (req.query.contentVersion && req.query.contentVersion !== contentVersion)
       return res.status(409).json({ message: 'Yayınlanan metin değişti. Menüden yeni sürümü kontrol edebilirsin.' });
     const anchors = inlineCommentAnchors(blocks, contentVersion);
-    const filter = { chapterId, status: 'published' };
+    const filter = { chapterId, status: 'published', author: { $nin: req.user.blockedCharacters || [] } };
     if (req.query.summary === '1') {
       const groups = await InlineComment.aggregate([
         { $match: { ...filter, chapterId: chapter._id } }, { $group: { _id: { paragraphId: '$paragraphId', blockId: '$blockId', contentVersion: '$contentVersion', paragraphIndex: '$paragraphIndex' }, count: { $sum: 1 } } },

@@ -95,6 +95,32 @@ describe.skipIf(!process.env.MOBILE_EDITOR_BROWSER)('local editor in a real brow
     const message = await page.evaluate(() => (window as unknown as { lastMessage: string }).lastMessage);
     expect(JSON.parse(message).content).toBe(await page.locator('#editor').innerHTML());
   });
+  it('opens the draft preview at the writing paragraph and restores the exact caret', async () => {
+    await load(Array.from({ length: 35 }, (_, index) => `<p>Paragraf ${index}. Cümle devam ediyor.</p>`).join(''), 1, 'Deneme');
+    const result = await page.evaluate(async () => {
+      const editor = document.getElementById('editor')!;
+      const target = editor.children[16] as HTMLElement;
+      const text = target.firstChild!;
+      const toggle = (window as unknown as { editorPreview: (on: boolean, resume: boolean) => void }).editorPreview;
+      editor.focus();
+      getSelection()!.collapse(text, 8);
+      target.scrollIntoView({ block: 'center' });
+      toggle(true, true);
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+      const anchoredAt = target.getBoundingClientRect().top;
+      const readOnly = !editor.isContentEditable;
+      editor.children[24]!.scrollIntoView();
+      toggle(false, true);
+      const restored = document.activeElement === editor && getSelection()!.anchorNode === text && getSelection()!.anchorOffset === 8;
+      return { anchoredAt, readOnly, restored };
+    });
+    expect(result.anchoredAt).toBeGreaterThanOrEqual(-1);
+    expect(result.anchoredAt).toBeLessThan(2);
+    expect(result.readOnly).toBe(true);
+    expect(result.restored).toBe(true);
+    await page.keyboard.insertText('X');
+    expect(await page.locator('#editor > :nth-child(17)').innerText()).toBe('ParagrafX 16. Cümle devam ediyor.');
+  });
   it('keeps paragraph identities for rewriting and formatting, and retires ambiguous split and merge identities', async () => {
     const first = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', second = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
     await load(`<p data-paragraph-id="${first}">Bir metin</p><p data-paragraph-id="${second}">Son</p>`, 1, 'Bölüm');

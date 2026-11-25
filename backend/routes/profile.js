@@ -1,6 +1,9 @@
 import readerAccess from "../middlewares/readerAccess.js";
 import express from "express";
 import User from "../models/User.js";
+import CharacterProfile from "../models/CharacterProfile.js";
+import { CHARACTER_ACCOUNT } from "../config/accountTypes.js";
+import { characterWorkPopulation, publicCharacter } from "../services/publicCharacter.js";
 
 const router = express.Router();
 router.use(readerAccess);
@@ -9,7 +12,7 @@ router.use(readerAccess);
 router.get("/:id", async (req, res) => {
   try {
     const userDoc = await User.findById(req.params.id)
-      .select("_id kullaniciAdi avatarUrl bannerImage bio location website followers following createdAt");
+      .select("_id accountType kullaniciAdi avatarUrl bannerImage bio location website followers following createdAt");
 
     if (!userDoc) {
       return res.status(404).json({ message: "Kullanıcı bulunamadı." });
@@ -17,6 +20,13 @@ router.get("/:id", async (req, res) => {
 
     // ÖNEMLİ NOKTA: Mongoose dökümanını normal bir JavaScript objesine çeviriyoruz
     const profileData = userDoc.toObject();
+    if (profileData.accountType === CHARACTER_ACCOUNT) {
+      const character = await CharacterProfile.findOne({ user: userDoc._id }).select("characterName displayName work status")
+        .populate(characterWorkPopulation).lean();
+      if (character?.status === "archived") return res.status(404).json({ message: "Kullanıcı bulunamadı." });
+      profileData.fictionalCharacter = publicCharacter(character, userDoc.kullaniciAdi);
+    }
+    delete profileData.accountType;
 
     // Frontend yorulmasın (ve hata yapmasın) diye takipçi/takip sayılarını biz hesaplayıp objeye ekliyoruz
     profileData.followerCount = profileData.followers ? profileData.followers.length : 0;

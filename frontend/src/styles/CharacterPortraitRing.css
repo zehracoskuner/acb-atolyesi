@@ -1,0 +1,72 @@
+.character-portrait-ring,
+.character-portrait-sparkles {
+  --portrait-accent: #a34e32;
+}
+
+.character-portrait-ring {
+  --portrait-ring-gap: 2px;
+  --portrait-ring-edge: 5px;
+  box-shadow: 0 0 0 var(--portrait-ring-gap) #fff8e9, 0 0 0 var(--portrait-ring-edge) var(--portrait-accent);
+  border-radius: 50%;
+}
+
+.pf-root--character .character-portrait-ring {
+  --portrait-ring-gap: 3px;
+  --portrait-ring-edge: 7px;
+}
+
+.feed-card .character-portrait-ring {
+  --portrait-ring-gap: 1.5px;
+  --portrait-ring-edge: 4px;
+  margin-inline: 3px 2px;
+}
+
+.character-portrait-sparkles {
+  --portrait-star: 11px;
+  --portrait-star-small: 8px;
+  position: relative;
+}
+
+.character-portrait-sparkles::before,
+.character-portrait-sparkles::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  background: var(--portrait-accent);
+  clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%);
+}
+
+.character-portrait-sparkles::before {
+  top: 0;
+  right: 0;
+  width: var(--portrait-star);
+  height: var(--portrait-star);
+}
+
+.character-portrait-sparkles::after {
+  bottom: 0;
+  left: 0;
+  width: var(--portrait-star-small);
+  height: var(--portrait-star-small);
+}
+
+.pf-root--character .character-portrait-sparkles {
+  --portrait-star: 15px;
+  --portrait-star-small: 10px;
+}
+
+.feed-card .character-portrait-sparkles {
+  --portrait-star: 8px;
+  --portrait-star-small: 6px;
+  display: inline-flex;
+  flex: none;
+  border-radius: 50%;
+}
+
+.character-portrait-label {
+  display: block;
+  margin-top: 3px;
+  color: #86432e;
+  font: 600 .67rem/1.25 'DM Sans', sans-serif;
+}

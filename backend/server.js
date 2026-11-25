@@ -52,6 +52,8 @@ import beatsRoutes          from "./routes/beats.js";
 import notesRoutes          from "./routes/notes.js";
 import workNotesRoutes      from "./routes/workNotes.js";
 import uploadRoutes         from "./routes/upload.js";
+import characterApplications from "./routes/characterApplications.js";
+import { sweepCharacterImages } from "./services/characterApplicationImages.js";
 import publicRouter         from "./routes/public.js";
 import libraryRouter        from "./routes/library.js";
 import likesRouter          from "./routes/likes.js";
@@ -204,6 +206,7 @@ app.use("/api", (req, res, next) => req.path.startsWith("/auth/") ? next() : rea
 
 // ── Public (auth gerektirmez) ──
 app.use("/api/public", publicRouter);
+app.use("/api/character-applications", characterApplications);
 
 // ── Auth ──
 app.use("/api/auth", authRoutes);
@@ -308,7 +311,14 @@ const startServer = async () => {
         .then(async asset => { imageEvidenceVerified = Boolean(await readModerationImage(asset)); })
         .catch(error => console.error("Image evidence verification failed:", error.code || error.name));
     }
-    stopWorker = startSpotlightWorker();
+    const stopSpotlight = startSpotlightWorker();
+    let sweep;
+    const sweepTimer = setInterval(() => {
+      if (!sweep) sweep = sweepCharacterImages().catch(error => console.error("Character image cleanup:", error.name))
+        .finally(() => { sweep = undefined; });
+    }, 15 * 60_000);
+    sweepTimer.unref();
+    stopWorker = async () => { clearInterval(sweepTimer); await Promise.all([stopSpotlight(), sweep]); };
     console.log("📥 Veritabanı bağlantısı başarılı.");
 
     const server = app.listen(PORT, "0.0.0.0", () => {

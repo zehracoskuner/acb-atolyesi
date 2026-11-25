@@ -75,6 +75,19 @@ describe.skipIf(!process.env.MOBILE_READER_BROWSER)('reader interaction componen
   const load = async (query = '') => { await page.goto(`http://127.0.0.1:${process.env.MOBILE_READER_TEST_PORT || '5197'}/${query}#/read/w/c1?mode=start`); await page.frameLocator('iframe').locator('#like').waitFor().catch(async error => { throw new Error((await page.locator('body').innerText()).slice(0, 2500) + '\n' + error.message); }); if (!query.includes('guest=1')) await page.waitForFunction(() => document.querySelector('iframe')?.contentDocument?.getElementById('comments')?.textContent?.includes('(3)')); };
   const panel = async () => { await page.getByRole('button', { name: 'Bölüm yorumları', exact: true }).click(); await page.getByText('Ana yorum', { exact: true }).waitFor(); };
 
+  it('gives the text more room in focus mode and brings back the controls on a text tap', async () => {
+    await load();
+    const frame = page.locator('iframe');
+    const height = await frame.evaluate(el => el.getBoundingClientRect().height);
+    await page.getByRole('button', { name: 'Okuma menüsü' }).click();
+    await page.getByRole('button', { name: 'Odak görünümü', exact: true }).click();
+    // RN Web assumes a screen reader and reserves space for the accessible exit button.
+    await page.waitForFunction(previous => (document.querySelector('iframe')?.getBoundingClientRect().height ?? 0) > previous + 60, height);
+    await page.frameLocator('iframe').locator('#text .prose').first().click();
+    await page.getByRole('button', { name: 'Okuma menüsü' }).waitFor();
+    expect(await frame.evaluate(el => el.getBoundingClientRect().height)).toBeCloseTo(height, 0);
+  });
+
   it('serializes double likes, keeps failures unchanged and ignores a response from the previous chapter', async () => {
     checkDelay = 800; await load(); const surface = page.frameLocator('iframe');
     await surface.locator('#like').evaluate((el: HTMLButtonElement) => { el.click(); el.click(); });

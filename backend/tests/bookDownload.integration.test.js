@@ -26,6 +26,10 @@ describe.runIf(process.env.BOOK_DB_TEST === "1")("private book download with a r
     await mongoose.connect(replica.getUri());
     // Match server readiness: index creation must finish before snapshot reads.
     await Promise.all([Work.init(), Chapter.init(), AuthSession.init()]);
+    await User.create([
+      { _id: owner, email: "owner@book.test", birthYear: 1990, ...newTermsAcceptance() },
+      { _id: other, email: "other@book.test", birthYear: 1990, ...newTermsAcceptance() },
+    ]);
     const app = express(); app.use(express.json()); app.use("/api/works", worksRouter);
     server = app.listen(0, "127.0.0.1"); await once(server, "listening");
     base = `http://127.0.0.1:${server.address().port}/api/works`;
@@ -36,7 +40,6 @@ describe.runIf(process.env.BOOK_DB_TEST === "1")("private book download with a r
     if (previousSecret === undefined) delete process.env.JWT_SECRET; else process.env.JWT_SECRET = previousSecret;
   });
   beforeEach(async () => {
-    vi.spyOn(User, "findById").mockImplementation(id => ({ select: () => ({ lean: async () => ({ _id: id, profileComplete: true, role: "user", birthYear: 1990, ...newTermsAcceptance() }) }) }));
     await Chapter.deleteMany({}); await Work.deleteMany({});
     work = await Work.create({ user: owner, title: 'Çığ & Şüphe "Kitap"', description: "SECRET_DESCRIPTION", universe: { rules: "SECRET_RULE" } });
     chapters = await Chapter.create([

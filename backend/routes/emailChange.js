@@ -3,6 +3,7 @@ import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { createHash, createHmac, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import User from '../models/User.js';
+import { humanAccounts } from '../config/accountTypes.js';
 import EmailChange from '../models/EmailChange.js';
 import ensureAuth from '../middlewares/ensureAuth.js';
 import { getJwtSecret } from '../config/jwt.js';
@@ -26,7 +27,7 @@ async function confirm(pending) {
   const consumed = await EmailChange.findOneAndDelete({ _id: pending._id, requestId: pending.requestId,
     expiresAt: { $gt: new Date() }, attempts: { $lte: 5 } });
   if (!consumed) throw fail(400, 'Bu istek kullanılmış veya süresi dolmuş. Yeni kod iste.');
-  const account = await User.findById(consumed.user);
+  const account = await User.findOne({ _id: consumed.user, ...humanAccounts });
   if (!account || consumed.sessionFingerprint !== passwordFingerprint(account)) throw fail(409, 'Hesap güvenliği değişti. Yeniden giriş yapıp yeni kod iste.');
   const user = await User.findOneAndUpdate({ _id: consumed.user, email: consumed.from, sifreHash: account.sifreHash }, {
     $set: { email: consumed.to, emailVerified: true },

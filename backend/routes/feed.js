@@ -10,6 +10,7 @@ import { discoverWorks, discoverWriters } from "../services/discovery.js";
 import { readSpotlight } from "../services/spotlight.js";
 import { parseFeedQuery, readFeed, readLatestWork } from "../services/feed.js";
 import { logWorkPopulation } from '../services/logAccess.js';
+import { humanAccounts } from "../config/accountTypes.js";
 
 const router = Router();
 router.use(readerAccess);
@@ -28,7 +29,7 @@ router.get("/spotlight", async (_req, res) => {
 ═══════════════════════════════════════════ */
 router.get("/", ensureAuth, async (req, res) => {
   try {
-    return res.json(await readFeed({ ...parseFeedQuery(req.query), viewerId: req.user.id }));
+    return res.json(await readFeed({ ...parseFeedQuery(req.query), viewerId: req.user.id, blockedCharacters: req.user.blockedCharacters }));
   } catch (err) {
     if (err.status === 400) return res.status(400).json({ message: err.message });
     console.error("GET /feed hatası:", err);
@@ -76,13 +77,14 @@ router.get("/top-logs", async (req, res) => {
 
     const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
 
-    const logs = await Log.find({
+    const rows = await Log.find({
       visibility: "public",
       createdAt:  { $gt: since },
     })
-      .populate("author",      "_id kullaniciAdi avatarUrl")
+      .populate({ path: "author", select: "_id kullaniciAdi avatarUrl", match: humanAccounts })
       .populate(logWorkPopulation(null))
       .lean();
+    const logs = rows.filter(log => log.author);
 
     const logIds        = logs.map(l => l._id);
     const commentCounts = await LogComment.aggregate([

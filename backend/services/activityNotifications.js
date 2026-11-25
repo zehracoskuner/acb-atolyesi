@@ -1,9 +1,10 @@
 import User from '../models/User.js';
+import { humanAccounts, isHumanAccount } from '../config/accountTypes.js';
 import Notification from '../models/Notification.js';
 import { canReadMature } from './matureAccess.js';
 
 async function followers(author, session = null) {
-  return User.find({ following: author, _id: { $ne: author }, role: { $ne: 'banned' } })
+  return User.find({ ...humanAccounts, following: author, blockedCharacters: { $ne: author }, _id: { $ne: author }, role: { $ne: 'banned' } })
     .select('_id birthYear').session(session).lean();
 }
 
@@ -30,7 +31,8 @@ export async function notifyNewChapter(chapter, work, session) {
 }
 
 export async function notifyNewRegistration(user) {
-  const admins = await User.find({ role: 'admin', _id: { $ne: user._id } }).select('_id').lean();
+  if (!isHumanAccount(user)) return;
+  const admins = await User.find({ ...humanAccounts, role: 'admin', _id: { $ne: user._id } }).select('_id').lean();
   if (!admins.length) return;
   await Notification.insertMany(admins.map(admin => ({
     recipient: admin._id, sender: user._id, type: 'new_registration',

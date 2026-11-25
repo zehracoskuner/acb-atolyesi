@@ -146,7 +146,7 @@ it('follow state agrees across discovery, search and public profile; library men
 
 it('a writer lookup failure does not break independent book discovery', async () => {
   await book('Available story');
-  vi.spyOn(Log, 'find').mockImplementation(() => { throw new Error('isolated service failure'); });
+  vi.spyOn(Log, 'aggregate').mockImplementation(() => { throw new Error('isolated service failure'); });
   expect((await request('/feed/writers')).status).toBe(500);
   const works = await request('/works/discover?sort=updated'); expect(works.status).toBe(200); expect(works.body.items).toHaveLength(1);
 });

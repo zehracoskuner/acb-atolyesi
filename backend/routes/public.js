@@ -3,6 +3,10 @@ import express from "express";
 import mongoose from "mongoose";
 import Work from "../models/Work.js";
 import CharacterGuide from "../models/CharacterGuide.js";
+import CharacterProfile from "../models/CharacterProfile.js";
+import { readFeed } from "../services/feed.js";
+import { CHARACTER_ACCOUNT } from "../config/accountTypes.js";
+import { listPage, literalRegex } from "../services/discovery.js";
 import { publicCharacterGuide } from "./characterGuide.js";
 import Chapter from "../models/Chapter.js";
 import User from "../models/User.js";
@@ -12,10 +16,36 @@ import { getPublishedChapterIdsByWork } from "../services/publishedChapters.js";
 import { PUBLIC_WORK_FIELDS, serializePublicWork, serializePublicWorkCard } from "../services/publicWork.js";
 import ensureAuth, { optionalAuth } from "../middlewares/ensureAuth.js";
 import { readerPayload, readerPreviewPayload, previewLimit, stripChapterParagraphIds } from '../services/readerContent.js';
+import { characterWorkPopulation, publicCharacter, hasBlockedCharacter } from "../services/publicCharacter.js";
 
 const router = express.Router();
 router.use(readerAccess);
 router.use("/works/:id/character-guide", publicCharacterGuide);
+
+router.get("/characters-online/logs", async (req, res, next) => {
+  try {
+    const { page } = listPage(req.query);
+    const { items, hasMore } = await readFeed({ viewerId: req.user?.id, blockedCharacters: req.user?.blockedCharacters, scope: "characters", page });
+    res.json({ items, hasMore });
+  } catch (error) { next(error); }
+});
+
+router.get("/characters-online", async (req, res, next) => {
+  try {
+    const { page, limit } = listPage(req.query, 12);
+    const profiles = await CharacterProfile.find({ status: { $ne: "archived" }, user: { $nin: req.user?.blockedCharacters || [] } }).select("characterName displayName user work")
+      .populate({ path: "user", select: "kullaniciAdi avatarUrl", match: { accountType: CHARACTER_ACCOUNT } })
+      .populate({ path: "work", select: "title", match: { status: "published" } })
+      .sort({ _id: -1 }).skip((page - 1) * limit).limit(limit + 1).lean();
+    res.json({
+      items: profiles.slice(0, limit).filter(profile => profile.user).map(profile => ({
+        id: profile.user._id, name: profile.displayName || profile.characterName, username: profile.user.kullaniciAdi,
+        avatarUrl: profile.user.avatarUrl, work: profile.work,
+      })),
+      hasMore: profiles.length > limit,
+    });
+  } catch (error) { next(error); }
+});
 
 // The viewer identity comes from authentication, never from the request body.
 router.post("/works/:id/mature-acknowledgement", ensureAuth, async (req, res, next) => {
@@ -168,10 +198,11 @@ router.get("/profile/:id", optionalAuth, async (req, res) => {
     const { id } = req.params;
     const query = isValidId(id)
       ? { _id: id }
-      : { kullaniciAdi: { $regex: new RegExp(`^${id}$`, "i") } };
+      : { kullaniciAdi: { $regex: new RegExp(`^${literalRegex(id).source}$`, "i") } };
 
-    const user = await User.findOne(query).select(
-      "_id kullaniciAdi bio location website avatarUrl bannerImage followers following createdAt"
+    const fields = "_id accountType kullaniciAdi bio location website avatarUrl bannerImage followers following createdAt";
+    const user = await User.findOne(query).select(fields) || (
+      /^char_[a-f0-9]{24}$/i.test(id) && await User.findOne({ _id: id.slice(5), accountType: CHARACTER_ACCOUNT }).select(fields)
     );
 
     if (!user) return res.status(404).json({ message: "Kullanıcı bulunamadı." });
@@ -180,7 +211,13 @@ router.get("/profile/:id", optionalAuth, async (req, res) => {
       (id) => String(id) === req.user.id
     ) ?? false);
 
-    const workCount = await Work.countDocuments({ user: user._id, status: 'published', isAnonymous: { $ne: true } });
+    const isCharacter = user.accountType === CHARACTER_ACCOUNT;
+    const character = isCharacter && await CharacterProfile.findOne({ user: user._id }).select("characterName displayName work status")
+      .populate(characterWorkPopulation).lean();
+    if (character?.status === "archived") return res.status(404).json({ message: "Kullanıcı bulunamadı." });
+    const counts = isCharacter
+      ? { postCount: await Log.countDocuments({ author: user._id, visibility: "public" }) }
+      : { workCount: await Work.countDocuments({ user: user._id, status: "published", isAnonymous: { $ne: true } }) };
 
     return res.json({
       user: {
@@ -198,13 +235,64 @@ router.get("/profile/:id", optionalAuth, async (req, res) => {
         following:      user.following    ?? [],
         createdAt:      user.createdAt,
         isFollowedByMe,
-        workCount,
+        ...counts,
+        ...(isCharacter ? {
+          fictionalCharacter: publicCharacter(character, user.kullaniciAdi),
+          ...(hasBlockedCharacter(req.user, user._id) ? { isBlockedByMe: true } : {}),
+        } : {}),
       },
     });
   } catch (err) {
     console.error("GET /profile/:id hatası:", err);
     return res.status(500).json({ message: "Profil yüklenemedi." });
   }
+});
+
+router.get("/profile/:id/connections", async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const { type } = req.query;
+    if (!isValidId(id) || !["followers", "following", "blocked"].includes(type)) {
+      return res.status(400).json({ message: "Geçersiz takip listesi." });
+    }
+    if (type === "blocked" && req.user?.id !== id) return res.sendStatus(403);
+    const { page, limit } = listPage(req.query, 30);
+    const field = type === "blocked" ? "blockedCharacters" : type;
+    const rows = await User.aggregate([
+      { $match: { _id: new mongoose.Types.ObjectId(id) } },
+      { $project: { connections: "$" + field } },
+      { $unwind: { path: "$connections", includeArrayIndex: "position" } },
+      ...(type !== "blocked" ? [{ $match: { connections: { $nin: req.user?.blockedCharacters || [] } } }] : []),
+      { $lookup: { from: User.collection.name, localField: "connections", foreignField: "_id", as: "account",
+        pipeline: [{ $project: { kullaniciAdi: 1, avatarUrl: 1, accountType: 1 } }] } },
+      { $unwind: "$account" },
+      { $lookup: { from: CharacterProfile.collection.name, localField: "connections", foreignField: "user", as: "character",
+        pipeline: [{ $project: { status: 1, displayName: 1, characterName: 1 } }] } },
+      { $match: { "character.status": { $ne: "archived" } } },
+      { $sort: { position: 1 } }, { $skip: (page - 1) * limit }, { $limit: limit + 1 },
+      { $project: { account: 1, character: { $first: "$character" } } },
+    ]);
+    res.json({ items: rows.slice(0, limit).map(({ account, character }) => ({
+      _id: account._id, kullaniciAdi: account.kullaniciAdi, avatarUrl: account.avatarUrl,
+      ...(account.accountType === CHARACTER_ACCOUNT ? { fictionalCharacter: publicCharacter(character, account.kullaniciAdi) } : {}),
+    })), hasMore: rows.length > limit });
+  } catch (error) { next(error); }
+});
+
+router.put("/profile/:id/block", ensureAuth, async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const { blocked } = req.body || {};
+    if (!isValidId(id) || typeof blocked !== "boolean") {
+      return res.status(400).json({ message: "Geçersiz engelleme isteği." });
+    }
+    if (!await User.exists({ _id: id, accountType: CHARACTER_ACCOUNT })) {
+      return res.status(404).json({ message: "Karakter bulunamadı." });
+    }
+    await User.updateOne({ _id: req.user.id }, blocked
+      ? { $addToSet: { blockedCharacters: id } } : { $pull: { blockedCharacters: id } });
+    res.json({ blocked });
+  } catch (error) { next(error); }
 });
 
 /* ═══════════════════════════════════════════
@@ -215,7 +303,7 @@ router.get("/profile/:id/works", async (req, res) => {
     const { id } = req.params;
     const query = isValidId(id)
       ? { _id: id }
-      : { kullaniciAdi: { $regex: new RegExp(`^${id}$`, "i") } };
+      : { kullaniciAdi: { $regex: new RegExp(`^${literalRegex(id).source}$`, "i") } };
 
     const user = await User.findOne(query).select("_id");
     if (!user) return res.status(404).json({ message: "Kullanıcı bulunamadı." });
@@ -245,6 +333,12 @@ router.post("/profile/:id/follow", ensureAuth, async (req, res) => {
 
     const targetUser = await User.findById(req.params.id);
     if (!targetUser) return res.status(404).json({ message: "Kullanıcı bulunamadı." });
+    if (hasBlockedCharacter(req.user, targetUser._id)) {
+      return res.status(403).json({ message: "Takip etmek için karakterin engelini kaldırın." });
+    }
+    if (targetUser.accountType === CHARACTER_ACCOUNT && await CharacterProfile.exists({ user: targetUser._id, status: "archived" })) {
+      return res.status(404).json({ message: "Kullanıcı bulunamadı." });
+    }
 
     if (targetUser._id.toString() === String(requesterId))
       return res.status(400).json({ message: "Kendinizi takip edemezsiniz." });
@@ -296,6 +390,7 @@ router.get("/profile/:userId/logs", async (req, res) => {
     const { userId } = req.params;
     if (!isValidId(userId))
       return res.status(400).json({ message: "Geçersiz kullanıcı ID." });
+    if (hasBlockedCharacter(req.user, userId)) return res.json({ items: [] });
 
     const limit = Math.min(30, parseInt(req.query.limit) || 20);
     const page  = Math.max(1,  parseInt(req.query.page)  || 1);
@@ -309,7 +404,7 @@ router.get("/profile/:userId/logs", async (req, res) => {
       .lean();
 
     const { logCommentCounts } = await import("../services/logCommentCounts.js");
-    const counts = await logCommentCounts(logs);
+    const counts = await logCommentCounts(logs, req.user?.blockedCharacters);
     const items = logs.map((l) => ({
       _id:       l._id,
       commentCount: counts.get(String(l._id)) ?? 0,

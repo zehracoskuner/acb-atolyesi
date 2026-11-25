@@ -8,6 +8,7 @@ import TopBar from "../components/TopBar";
 import Footer from "../components/Footer";
 import { apiGet } from "../lib/api";
 import FeedComposer from "../components/feed/FeedComposer";
+import { Avatar as CharacterAvatar } from "../components/feed/FeedCards";
 import { CommentSection } from "../components/LogTab";
 import "../styles/LogTab.css";
 
@@ -96,6 +97,8 @@ function LogCard({ item }) {
   const [deleted, setDeleted] = useState(false);
   const { user } = useSession();
   const isOwn = !!user && String(user._id || user.id) === String(item.author?._id || item.author);
+  const characterName = item.author?.displayName;
+  const authorName = characterName || item.author?.kullaniciAdi || "Atölyeden bir yazar";
   const { liked, likeCount, busy: liking, error: likeError, toggle } = useLike({
     path: `/logs/${item._id}/like`, initialLiked: item.likedByMe, initialCount: item.likeCount,
   });
@@ -113,11 +116,13 @@ function LogCard({ item }) {
         <button
           style={c.authorBtn}
           onClick={() => navigate(`/profile/${item.author._id}`)}
-          aria-label={`${item.author?.kullaniciAdi} profiline git`}
+          disabled={!item.author?._id}
+          aria-label={`${authorName} profiline git`}
         >
-          <Avatar user={item.author} />
+          {characterName ? <CharacterAvatar user={item.author} fictional /> : <Avatar user={item.author} />}
           <div>
-            <span style={c.authorName}>{item.author?.kullaniciAdi}</span>
+            <span style={c.authorName}>{authorName}</span>
+            {characterName && <small className="character-portrait-label">Kurgusal karakter</small>}
             <span style={c.cardTime}>{timeAgo(item.createdAt)}</span>
           </div>
         </button>
@@ -372,29 +377,28 @@ export default function Feed() {
   const feedRequestRef = useRef(0);
   const [items,       setItems]       = useState([]);
   const [loading,     setLoading]     = useState(true);
-  const [hasMore,     setHasMore]     = useState(false);
-  const [page,        setPage]        = useState(1);
-  const [isEmpty,     setIsEmpty]     = useState(false);
+  const [cursor,      setCursor]      = useState(null);
   const [discover,    setDiscover]    = useState({ works: [], writers: [] });
   const [discLoading, setDiscLoading] = useState(true);
 
   useEffect(() => {
     document.title = "Akış · ACB Atölyesi";
     loadDiscover();
-    if (isLoggedIn) loadFeed(1, true);
+    if (isLoggedIn) loadFeed();
     else setLoading(false);
   }, [isLoggedIn]);
 
-  async function loadFeed(p = 1, reset = false) {
+  async function loadFeed(after = null) {
     const requestId = ++feedRequestRef.current;
     try {
       setLoading(true);
-      const res = await apiGet(`/feed?page=${p}`);
+      const res = await apiGet(after ? `/feed?cursor=${encodeURIComponent(after)}` : "/feed");
       if (requestId !== feedRequestRef.current) return;
-      setItems(prev => reset ? res.items : [...prev, ...res.items]);
-      setHasMore(res.hasMore);
-      setIsEmpty(res.isEmpty);
-      setPage(p);
+      setItems(prev => {
+        const next = after ? [...prev, ...res.items] : res.items;
+        return [...new Map(next.map(item => [`${item.type}-${item._id}`, item])).values()];
+      });
+      setCursor(res.nextCursor);
     } catch {
       // TODO: kullanıcıya hata bildirimi ekle (toast)
     } finally {
@@ -429,11 +433,11 @@ export default function Feed() {
         {/* ── Sol: Feed ── */}
         <section style={layout.feed}>
           <h2 style={layout.feedTitle}>Akış</h2>
-          <FeedComposer onPost={() => loadFeed(1, true)} />
+          <FeedComposer onPost={() => loadFeed()} />
 
           {loading && items.length === 0 ? (
             <div style={c.loadingWrap}><div style={c.spinner} /></div>
-          ) : isEmpty || items.length === 0 ? (
+          ) : items.length === 0 ? (
             <EmptyFeed />
           ) : (
             <>
@@ -444,10 +448,10 @@ export default function Feed() {
                     : <ChapterCard key={`ch-${item._id}`}  item={item} />
                 )}
               </div>
-              {hasMore && (
+              {cursor && (
                 <button
                   style={c.loadMore}
-                  onClick={() => loadFeed(page + 1)}
+                  onClick={() => loadFeed(cursor)}
                   disabled={loading}
                   aria-label="Daha fazla içerik yükle"
                 >

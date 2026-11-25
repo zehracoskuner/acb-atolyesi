@@ -3,7 +3,8 @@ import { useFocusEffect } from 'expo-router';
 import { api } from './api';
 import { subscribeCommunity } from './communityStore';
 
-export interface ExplorePage<T> { items: T[]; pagination?: { page: number; total: number; totalPages: number } }
+type Pagination = { page: number; total: number; totalPages: number };
+export interface ExplorePage<T> { items: T[]; pagination?: Pagination; characters?: T[]; characterPagination?: Pagination }
 type State<T> = { key: string | null; items: T[]; pages: number; hasMore: boolean; loading: boolean; error: unknown };
 
 // Each resource owns its generation, error and pages. Invalidate immediately on
@@ -29,9 +30,10 @@ export function useExploreData<T>(path: string | null, delay = 0, account = '') 
       if (generation.current !== token) return;
       const lastPage = page + count - 1;
       const last = responses[responses.length - 1];
-      const items = [...(append ? previous?.items || [] : []), ...responses.flatMap(r => r.items)];
+      const items = [...(append ? previous?.items || [] : []), ...responses.flatMap(r => [...r.items, ...(r.characters || [])])];
       const unique = [...new Map(items.map(item => [(item as { _id: string })._id, item])).values()];
-      setState({ key, items: unique, pages: lastPage, hasMore: lastPage < (last?.pagination?.totalPages || 1), loading: false, error: null });
+      const totalPages = Math.max(last?.pagination?.totalPages || 1, last?.characterPagination?.totalPages || 1);
+      setState({ key, items: unique, pages: lastPage, hasMore: lastPage < totalPages, loading: false, error: null });
     } catch (error) {
       if (generation.current === token) setState(s => ({ ...s, loading: false, error }));
     } finally { if (generation.current === token) busy.current = false; }

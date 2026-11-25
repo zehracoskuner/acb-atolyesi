@@ -12,6 +12,10 @@ import WorkshopFeed from "../components/feed/WorkshopFeed";
 import { Avatar } from "../components/feed/FeedCards";
 import { timeAgo } from "../components/feed/feedPresentation";
 import useSpotlight from "../hooks/useSpotlight";
+import CharactersOnlineTab from "../components/CharactersOnlineTab";
+import { EXPLORE_PATH } from "../lib/routes";
+
+const exploreTabs = [["explore", "Keşfet"], ["feed", "Akış"], ["characters", "Karakterler Çevrimiçi"]];
 
 function WorkCover({ work }) {
   const [failedSource, setFailedSource] = useState(null);
@@ -131,6 +135,27 @@ function ResultState({ title, children, action, label }) {
   return <div className="explore-state" role="status"><BookOpen size={28} aria-hidden="true" /><h3>{title}</h3>{children && <p>{children}</p>}{action && <button className="explore-button" onClick={action}>{label}</button>}</div>;
 }
 
+function AccountResults({ items }) {
+  return <div className="explore-writers">{items.map(user => {
+    const character = user.fictionalCharacter;
+    return <Link to={`/profile/${user._id}`} className="explore-writer" key={user._id}>
+      <Avatar user={character ? { ...user, displayName: character.name } : user} size={42} fictional={!!character} />
+      <div className="explore-writer-details">
+        <h3>{character?.name || user.kullaniciAdi || user.username}</h3>
+        {character ? <>
+          <p>@{user.kullaniciAdi}</p>
+          <small className="character-portrait-label">Kurgusal karakter</small>
+          {character.work && <p>{character.work.title}</p>}
+        </> : user.bio && <p>{user.bio}</p>}
+      </div>
+      <ArrowRight size={18} aria-hidden="true" />
+    </Link>;
+  })}</div>;
+}
+
+const searchTabs = [["all", "Tümü"], ["works", "Eserler"], ["users", "Kişiler"], ["characters", "Karakterler"]];
+const emptyResults = { works: [], users: [], characters: [], loading: true, errors: {} };
+
 export default function ExplorePage() {
   const { status, requireMember } = useMembership();
   const isLoggedIn = status === "authenticated";
@@ -141,11 +166,33 @@ export default function ExplorePage() {
   const [genreRetry, setGenreRetry] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const [params, setParams] = useSearchParams();
-  const mode = params.get("view") === "feed" ? "feed" : "explore";
-  const setMode = value => setParams(prev => { const next = new URLSearchParams(prev); if (value === "feed") next.set("view", "feed"); else next.delete("view"); return next; }, { replace: true });
-  const [searchTab, setSearchTab] = useState("works");
+  const view = params.get("view");
+  const mode = view === "characters" || (view === "feed" && isLoggedIn) ? view : "explore";
+  function setMode(value) {
+    if (value === "feed" && !isLoggedIn) return requireMember(`${EXPLORE_PATH}?view=feed`);
+    if (value !== "explore") setQuery("");
+    setParams(previous => {
+      const next = new URLSearchParams(previous);
+      if (value === "explore") next.delete("view");
+      else next.set("view", value);
+      next.delete("application");
+      return next;
+    });
+  }
+  const showApplications = params.get("application") === "1";
+  function toggleApplications() {
+    if (!isLoggedIn) return requireMember(`${EXPLORE_PATH}?view=characters&application=1`);
+    setParams(previous => {
+      const next = new URLSearchParams(previous);
+      if (showApplications) next.delete("application");
+      else next.set("application", "1");
+      return next;
+    });
+  }
+  const [searchTab, setSearchTab] = useState("all");
   const [retry, setRetry] = useState(0);
-  const [results, setResults] = useState({ works: [], users: [], loading: true, errors: {} });
+  const [results, setResults] = useState(emptyResults);
+  const searchRevision = useRef(0);
   const dailyWork = useSpotlight();
   const [voices, setVoices] = useState([]);
   const searchRef = useRef(null);
@@ -174,8 +221,10 @@ export default function ExplorePage() {
 
   // Ignore late responses when the query/filter changes or the page unmounts.
   useEffect(() => {
+    const revision = ++searchRevision.current;
     let current = true;
-    setResults({ works: [], users: [], loading: true, errors: {} });
+    if (mode === "characters" || (mode === "feed" && !searching)) return;
+    setResults(emptyResults);
     const timer = setTimeout(async () => {
       if (!searching) {
         try {
@@ -183,62 +232,109 @@ export default function ExplorePage() {
           if (genre !== "all") params.set("genres", genre);
           const res = await apiGet(`/feed/discover?${params}`);
           if (current) {
-            setResults({ works: res.works || [], users: res.writers || [], loading: false, errors: {} });
+            setResults({ ...emptyResults, works: res.works || [], loading: false });
           }
         } catch {
-          if (current) setResults({ works: [], users: [], loading: false, errors: { works: true } });
+          if (current) setResults({ ...emptyResults, loading: false, errors: { works: true } });
         }
       } else {
         const params = new URLSearchParams({ q: term });
         if (genre !== "all") params.set("genre", genre);
-        const [works, users] = await Promise.allSettled([apiGet(`/search/works?${params}`), apiGet(`/search/users?q=${encodeURIComponent(term)}`)]);
-        if (current) setResults({ works: works.status === "fulfilled" ? works.value.items || [] : [], users: users.status === "fulfilled" ? users.value.items || [] : [], loading: false, errors: { works: works.status === "rejected", users: users.status === "rejected" } });
+        const [works, accounts] = await Promise.allSettled([
+          apiGet(`/search/works?${params}`),
+          apiGet(`/search/users?q=${encodeURIComponent(term)}&scope=all`),
+        ]);
+        if (current) setResults({
+          works: works.value?.items || [], users: accounts.value?.items || [], characters: accounts.value?.characters || [], loading: false,
+          characterPagination: accounts.value?.characterPagination,
+          errors: { works: works.status === "rejected", users: accounts.status === "rejected", characters: accounts.status === "rejected" },
+        });
       }
     }, searching ? 350 : 0);
-    return () => { current = false; clearTimeout(timer); };
-  }, [term, genre, searching, retry]);
+    return () => {
+      current = false;
+      if (searchRevision.current === revision) searchRevision.current++;
+      clearTimeout(timer);
+    };
+  }, [term, genre, searching, retry, mode]);
+
+  async function loadMoreCharacters() {
+    const revision = searchRevision.current;
+    const page = results.characterPagination.page + 1;
+    setResults(current => ({ ...current, loadingCharacters: true, characterPageError: false }));
+    try {
+      const response = await apiGet(`/search/users?scope=characters&q=${encodeURIComponent(term)}&page=${page}`);
+      if (searchRevision.current !== revision) return;
+      setResults(current => {
+        const characters = new Map([...current.characters, ...response.items].map(item => [item._id, item]));
+        return { ...current, characters: [...characters.values()], characterPagination: response.pagination, loadingCharacters: false };
+      });
+    } catch {
+      if (searchRevision.current === revision) setResults(current => ({ ...current, loadingCharacters: false, characterPageError: true }));
+    }
+  }
 
   function clearFilters() { setQuery(""); setGenre("all"); searchRef.current?.focus(); }
   function discover() { setMode("explore"); listRef.current?.scrollIntoView({ block: "start" }); listRef.current?.focus(); }
   const visibleGenres = expanded ? genres : genres.slice(0, 5);
   const selectedHidden = !expanded && genre !== "all" && !visibleGenres.some(g => g.genre === genre);
-  const showingUsers = searching && searchTab === "users";
-  const error = results.errors[showingUsers ? "users" : "works"];
-  const worksVisible = searching || mode === "explore" || !isLoggedIn;
+  const worksVisible = mode !== "characters" && (searching || mode === "explore");
   const editorial = !searching && genre === "all";
+  const selectedResults = searchTabs.slice(1).filter(([value]) => searchTab === "all" || searchTab === value);
+  const hasSearchResults = selectedResults.some(([value]) => results[value].length || results.errors[value]);
+  const moreCharacters = results.characterPagination && results.characterPagination.page < results.characterPagination.totalPages;
+  const workGrid = <div className="explore-work-grid explore-results-grid">{results.works.map(work => <ExploreWorkCard key={work._id} work={work} />)}</div>;
+  const retryResults = () => setRetry(value => value + 1);
 
   return <div className={`explore-page${status === "guest" ? " explore-page-guest" : ""}`}>
     <TopBar />
     <main className="explore-shell" data-tour={!results.loading ? "tour-page-ready" : undefined}>
-      <SpotlightHero work={dailyWork} isLoggedIn={isLoggedIn} onDiscover={discover} onJoin={() => requireMember()} showJoin={status === "guest"} />
+      {mode !== "characters" && <SpotlightHero work={dailyWork} isLoggedIn={isLoggedIn} onDiscover={discover} onJoin={() => requireMember()} showJoin={status === "guest"} />}
 
       <section className="explore-catalog" id="explore-works" ref={listRef} tabIndex={-1} aria-labelledby="explore-list-title">
         <div className="explore-catalog-head">
-          <div><p className="explore-eyebrow"></p><h2 id="explore-list-title">Hikâyeler seni bekliyor</h2></div>
-          <div className="explore-search"><Search size={20} aria-hidden="true" /><input ref={searchRef} type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Eser, yazar veya tür ara…" aria-label="Eser, yazar veya tür ara" aria-describedby="explore-search-help" />{query && <button onClick={() => { setQuery(""); searchRef.current?.focus(); }} aria-label="Aramayı temizle"><X size={18} aria-hidden="true" /></button>}</div>
+          <div><h2 id="explore-list-title">{mode === "characters" ? <>Karakterler Çevrimiçi <span className="explore-beta">Beta</span></> : "Hikâyeler seni bekliyor"}</h2></div>
+          {mode !== "characters" && <div className="explore-search"><Search size={20} aria-hidden="true" /><input ref={searchRef} type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Eser, kişi veya karakter ara…" aria-label="Eser, kişi veya karakter ara" aria-describedby="explore-search-help" />{query && <button onClick={() => { setQuery(""); searchRef.current?.focus(); }} aria-label="Aramayı temizle"><X size={18} aria-hidden="true" /></button>}</div>}
         </div>
-        <p className="explore-search-help" id="explore-search-help">{term.length === 1 ? "Aramak için en az 2 karakter yaz." : "Bir hikâye bul veya merak ettiğin türü seç."}</p>
-        <div hidden={!worksVisible} className="explore-filters" role="group" aria-label="Tür filtresi" data-tour="kesfet-filtre">
+        <div className="explore-tabs" role="group" aria-label="İçerik görünümü">
+          {exploreTabs.map(([value, label]) => <button type="button" key={value} aria-pressed={mode === value} onClick={() => setMode(value)}>{label}{value === "characters" && <> <span className="explore-beta">Beta</span></>}</button>)}
+        </div>
+        {mode !== "characters" && <p className="explore-search-help" id="explore-search-help">{term.length === 1 ? "Aramak için en az 2 karakter yaz." : "Bir hikâye bul veya merak ettiğin türü seç."}</p>}
+        {worksVisible && (!searching || searchTab === "all" || searchTab === "works") && <div className="explore-filters" role="group" aria-label="Tür filtresi" data-tour="kesfet-filtre">
           <button aria-pressed={genre === "all"} onClick={() => setGenre("all")}>Tümü</button>
           {visibleGenres.map(g => <button key={g.genre} aria-pressed={genre === g.genre} onClick={() => setGenre(genre === g.genre ? "all" : g.genre)}>{g.genre}</button>)}
           {selectedHidden && <button aria-pressed="true" onClick={() => setGenre("all")}>{genre} <X size={13} aria-hidden="true" /></button>}
           {genres.length > 5 && <button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? "Daha az tür" : `Diğer türler (${genres.length - 5})`}</button>}
           {genreError && <button onClick={() => setGenreRetry(v => v + 1)}>Türler yüklenemedi · Tekrar dene</button>}
-        </div>
+        </div>}
         {worksVisible && (query || genre !== "all") && <div className="explore-filter-summary"><span>{genre !== "all" ? `Tür: ${genre}` : "Tüm türler"}{searching ? ` · “${term}”` : ""}</span><button onClick={clearFilters}>Arama ve filtreleri temizle <X size={14} aria-hidden="true" /></button></div>}
 
-        {(searching || isLoggedIn) && <div className="explore-tabs" role="group" aria-label={searching ? "Arama sonuç türü" : "İçerik görünümü"}>
-          {(searching ? [["works", "Eserler"], ["users", "Yazarlar"]] : [["explore", "Keşfet"], ["feed", "Akış"]]).map(([value, label]) => <button key={value} aria-pressed={(searching ? searchTab : mode) === value} onClick={() => searching ? setSearchTab(value) : setMode(value)}>{label}</button>)}
+        {searching && worksVisible && <div className="explore-tabs" role="group" aria-label="Arama sonuç türü">
+          {searchTabs.map(([value, label]) => <button type="button" key={value} aria-pressed={searchTab === value} onClick={() => setSearchTab(value)}>{label}</button>)}
         </div>}
-        {worksVisible ? <div aria-busy={results.loading}>
-          {results.loading ? <ResultState title="Hikâyeler yükleniyor…" /> : error ? <ResultState title="Şu an sonuçları getiremiyoruz." action={() => setRetry(v => v + 1)} label="Yeniden dene">Bir bağlantı sorunu oluştu. Lütfen yeniden dene.</ResultState> : showingUsers ? <>
-            {genre !== "all" && <p className="explore-search-help">Tür seçimi eserleri filtreler; yazarlar adına göre aranır.</p>}
-            {results.users.length ? <div className="explore-writers">{results.users.map(user => <Link to={`/profile/${user._id}`} className="explore-writer" key={user._id}><Avatar user={user} size={42} /><div><h3>{user.kullaniciAdi || user.username}</h3>{user.bio && <p>{user.bio}</p>}</div><ArrowRight size={18} aria-hidden="true" /></Link>)}</div> : <ResultState title="Yazar bulunamadı." action={clearFilters} label="Arama ve filtreleri temizle">Başka bir adla aramayı deneyebilirsin.</ResultState>}
-          </> : results.works.length ? editorial ? <DiscoveryShelf works={results.works} voices={voices} /> : <div className="explore-work-grid explore-results-grid">{results.works.map(work => <ExploreWorkCard key={work._id} work={work} />)}</div> : <ResultState title={searching || genre !== "all" ? "Bu seçimle eşleşen eser yok." : "Henüz yayınlanmış eser yok."} action={searching || genre !== "all" ? clearFilters : undefined} label="Arama ve filtreleri temizle">{searching || genre !== "all" ? "Başka bir tür veya arama sözcüğü deneyebilirsin." : "Yeni hikâyeler yayınlandığında burada yerlerini alacak."}</ResultState>}
+        {mode === "characters" ? <CharactersOnlineTab canApply={isLoggedIn} showApplications={showApplications} onApplications={toggleApplications} /> : worksVisible ? <div aria-busy={results.loading}>
+          {results.loading ? <ResultState title={searching ? "Arama sonuçları yükleniyor…" : "Hikâyeler yükleniyor…"} />
+            : searching ? hasSearchResults ? selectedResults.map(([value, label]) => {
+              if (!results[value].length && !results.errors[value]) return null;
+              return <div className="explore-result-group" key={value}>
+                {searchTab === "all" && <h3>{label}</h3>}
+                {results.errors[value] ? <ResultState title="Şu an sonuçları getiremiyoruz." action={retryResults} label="Yeniden dene" />
+                  : value === "works" ? workGrid : <AccountResults items={results[value]} />}
+                {value === "characters" && moreCharacters && <div className="explore-result-more">
+                  {results.characterPageError && <p role="alert">Diğer karakterler yüklenemedi.</p>}
+                  <button type="button" className="explore-button" disabled={results.loadingCharacters} onClick={loadMoreCharacters}>
+                    {results.loadingCharacters ? "Yükleniyor…" : results.characterPageError ? "Yeniden dene" : "Daha fazla karakter"}
+                  </button>
+                </div>}
+              </div>;
+            }) : <ResultState title="Aramana uygun sonuç bulunamadı." action={clearFilters} label="Arama ve filtreleri temizle">Başka bir arama sözcüğü deneyebilirsin.</ResultState>
+            : results.errors.works ? <ResultState title="Şu an sonuçları getiremiyoruz." action={retryResults} label="Yeniden dene">Bir bağlantı sorunu oluştu. Lütfen yeniden dene.</ResultState>
+            : results.works.length ? editorial ? <DiscoveryShelf works={results.works} voices={voices} /> : workGrid
+            : <ResultState title={editorial ? "Henüz yayınlanmış eser yok." : "Bu seçimle eşleşen eser yok."} action={editorial ? undefined : clearFilters} label="Arama ve filtreleri temizle">{editorial ? "Yeni hikâyeler yayınlandığında burada yerlerini alacak." : "Başka bir tür veya arama sözcüğü deneyebilirsin."}</ResultState>}
         </div> : <WorkshopFeed onDiscover={() => { setMode("explore"); searchRef.current?.focus(); }} />}
       </section>
 
-      <section className="explore-workshop" aria-labelledby="explore-workshop-title"><PenLine size={28} aria-hidden="true" /><div><p className="explore-eyebrow">{status === "guest" ? "OKURLARA VE YAZARLARA AÇIK" : ""}</p><h2 id="explore-workshop-title">Kendi sesinle yaz. Gelişimini gör.</h2><p>{status === "guest" ? "Yeni hikâyeler keşfet, sevdiğin kalemlerin yolculuğuna eşlik et. Yazmak istersen bölümlerini, evren ve karakter notlarını bir arada tut; AI geri bildirimiyle metnine kendi sesini koruyarak yeniden bak." : "Bölümlerini yaz, evren ve karakter notlarını bir arada tut. AI geri bildirimiyle metnine yeniden bak; hangi önerilerin sesine uyacağına sen karar ver."}</p></div>{isLoggedIn ? <Link className="explore-button" to="/studio">Atölyeme git <ArrowRight size={16} aria-hidden="true" /></Link> : status === "guest" && <button className="explore-button" onClick={() => requireMember("/studio")}>Atölyeye katıl</button>}</section>
+      {mode !== "characters" && <section className="explore-workshop" aria-labelledby="explore-workshop-title"><PenLine size={28} aria-hidden="true" /><div><p className="explore-eyebrow">{status === "guest" ? "OKURLARA VE YAZARLARA AÇIK" : ""}</p><h2 id="explore-workshop-title">Kendi sesinle yaz. Gelişimini gör.</h2><p>{status === "guest" ? "Yeni hikâyeler keşfet, sevdiğin kalemlerin yolculuğuna eşlik et. Yazmak istersen bölümlerini, evren ve karakter notlarını bir arada tut; AI geri bildirimiyle metnine kendi sesini koruyarak yeniden bak." : "Bölümlerini yaz, evren ve karakter notlarını bir arada tut. AI geri bildirimiyle metnine yeniden bak; hangi önerilerin sesine uyacağına sen karar ver."}</p></div>{isLoggedIn ? <Link className="explore-button" to="/studio">Atölyeme git <ArrowRight size={16} aria-hidden="true" /></Link> : status === "guest" && <button className="explore-button" onClick={() => requireMember("/studio")}>Atölyeye katıl</button>}</section>}
     </main>
     {status === "guest" ? <footer className="explore-guest-footer"><Footer /></footer> : <Footer />}
   </div>;

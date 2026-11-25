@@ -1,11 +1,12 @@
 import type { Chapter } from './types';
+import type { EditorPosition } from './editorDocument';
 const copyDraft = (draft: Draft): Draft => JSON.parse(JSON.stringify(draft));
 export interface Draft {
   chapterId: string; workId: string; userId: string; title: string; content: string;
   baseRevision: number; baseContent: string; baseTitle: string; dirty: boolean; editedAt: number;
   eligibleWordDelta: number; conflict?: Chapter;
   status?: string; reviewStatus?: string; hasUnpublishedChanges?: boolean; reviewNote?: string; order?: number;
-  position?: { scroll: number; start?: number; end?: number };
+  position?: EditorPosition;
 }
 export interface DraftStorage { read(key: string): Promise<Draft | null>; write(key: string, draft: Draft): Promise<void> }
 export const draftKey = (userId: string, chapterId: string, workId?: string) => `draft:${userId}:${workId ? `${workId}:` : ''}${chapterId}`;
@@ -57,7 +58,11 @@ export class DraftEngine {
   }
   async persist() { let pending: Promise<void>; do { pending = this.disk; await pending; } while (pending !== this.disk); }
   retryPersist() { return this.commit(this.draft); }
-  rememberPosition(position: Draft['position']) { return this.commit({ ...this.draft, position }); }
+  rememberPosition(position: EditorPosition) {
+    const current = this.draft.position;
+    if (current?.scroll === position.scroll && current.start === position.start && current.end === position.end && JSON.stringify(current.points) === JSON.stringify(position.points)) return this.disk;
+    return this.commit({ ...this.draft, position });
+  }
   async refreshRemote(remote: Chapter) {
     if (this.inFlight) await this.inFlight.catch(() => {});
     if (remote.revision < this.draft.baseRevision) return;

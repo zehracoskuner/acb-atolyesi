@@ -5,11 +5,11 @@ import { router } from 'expo-router';
 import { api } from '../api';
 import { useSession } from '../session';
 import { useResource } from '../useResource';
-import type { Work, FeedItem } from '../types';
+import type { Work, FeedItem, FictionalCharacter } from '../types';
 import { JournalCard } from './CommunityCards';
 import { Avatar, Button, ErrorBox, fonts, IconButton, Loading, Page, TextAction, Title, useAction, useUI } from '../ui';
 
-export interface ExploreWriter { _id: string; kullaniciAdi: string; avatarUrl?: string; bio?: string; isFollowedByMe?: boolean }
+export interface ExploreWriter { _id: string; kullaniciAdi: string; avatarUrl?: string; bio?: string; isFollowedByMe?: boolean; fictionalCharacter?: FictionalCharacter }
 
 export function ExploreJournal({ log }: { log: FeedItem }) {
   return <JournalCard item={{ ...log, type: 'log' }} preview/>;
@@ -44,9 +44,17 @@ export function WriterCard({ writer, onChanged }: { writer: ExploreWriter; onCha
   const { styles, colors } = useUI(); const { user } = useSession(); const action = useAction();
   const [confirmed, setConfirmed] = useState<{ source: ExploreWriter; followed: boolean }>();
   const followed = confirmed?.source === writer ? confirmed.followed : writer.isFollowedByMe;
+  const character = writer.fictionalCharacter;
+  const name = character?.name || writer.kullaniciAdi;
   return <View style={{ paddingVertical: 16, gap: 10, borderBottomWidth: 1, borderColor: colors.line }}>
-    <Pressable accessibilityRole="button" accessibilityLabel={`${writer.kullaniciAdi}, yazar profilini aç`} onPress={() => router.push(`/profile/${writer._id}`)} style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}><Avatar name={writer.kullaniciAdi} uri={writer.avatarUrl} size={44}/><Text style={[styles.text, { flex: 1, fontFamily: fonts.medium }]}>{writer.kullaniciAdi}</Text></Pressable>
-    {!!writer.bio && <Text style={styles.muted} numberOfLines={3}>{writer.bio}</Text>}
+    <Pressable accessibilityRole="button" accessibilityLabel={character ? `${name}, kurgusal karakter profilini aç` : `${name}, yazar profilini aç`} onPress={() => router.push(`/profile/${writer._id}`)} style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+      <Avatar name={name} uri={writer.avatarUrl} size={44}/>
+      <View style={{ flex: 1 }}><Text style={[styles.text, { fontFamily: fonts.medium }]}>{name}</Text>
+        {character && <Text style={styles.muted}>@{writer.kullaniciAdi} · Kurgusal karakter</Text>}
+        {character?.work && <Text style={styles.muted}>{character.work.title}</Text>}
+      </View>
+    </Pressable>
+    {!character && !!writer.bio && <Text style={styles.muted} numberOfLines={3}>{writer.bio}</Text>}
     {writer._id !== user?._id && <Button secondary busy={action.busy} title={followed ? 'Takibi bırak' : 'Takip et'} onPress={() => !user ? router.push('/auth/login') : action.run(async () => {
       const response = await api<{ following: boolean }>(`/public/profile/${writer._id}/follow`, 'POST', {});
       setConfirmed({ source: writer, followed: response.following }); onChanged();

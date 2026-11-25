@@ -3,8 +3,10 @@ import Subscription from '../models/WebPushSubscription.js';
 import Delivery from '../models/WebPushDelivery.js';
 import Notification from '../models/Notification.js';
 import User from '../models/User.js';
+import { humanAccounts } from '../config/accountTypes.js';
 import AuthSession from '../models/AuthSession.js';
 import { passwordFingerprint } from './authSession.js';
+import { hasBlockedCharacter } from './publicCharacter.js';
 
 export function webPushConfig() {
   const { WEB_PUSH_PUBLIC_KEY: publicKey, WEB_PUSH_PRIVATE_KEY: privateKey, WEB_PUSH_SUBJECT: subject } = process.env;
@@ -31,10 +33,17 @@ export function validateSubscription(value) {
   return { endpoint: value.endpoint, keys: { p256dh: value.keys.p256dh, auth: value.keys.auth } };
 }
 
+async function subscriptionAccount(sub) {
+  if (!sub) return null;
+  const user = await User.findOne({ _id: sub.user, ...humanAccounts, role: { $ne: 'banned' } })
+    .select('sifreHash +blockedCharacters').lean();
+  if (user && await AuthSession.exists({ tokenHash: sub.sessionHash, user: sub.user,
+    expiresAt: { $gt: new Date() }, passwordFingerprint: passwordFingerprint(user) })) return user;
+  return null;
+}
+
 export async function activeSubscription(sub) {
-  const user = await User.findOne({ _id: sub.user, role: { $ne: 'banned' } }).select('sifreHash').lean();
-  return !!user && !!await AuthSession.exists({ tokenHash: sub.sessionHash, user: sub.user,
-    expiresAt: { $gt: new Date() }, passwordFingerprint: passwordFingerprint(user) });
+  return !!await subscriptionAccount(sub);
 }
 export async function removeSubscription(id) {
   await Subscription.deleteOne({ _id: id });
@@ -50,11 +59,13 @@ export async function drainWebPush() {
   const vapidDetails = webPushConfig();
   if (!vapidDetails) throw new Error('Web Push yapılandırması eksik.');
   for await (const sub of Subscription.find().cursor()) {
-    if (!await activeSubscription(sub)) { await removeSubscription(sub._id); continue; }
+    const account = await subscriptionAccount(sub);
+    if (!account) { await removeSubscription(sub._id); continue; }
     const until = new Date();
     const from = new Date(Math.max(+sub.registeredAt, +(sub.scanAt || sub.registeredAt) - 300000));
     // Cursor avoids dropping notifications when a recipient has more than one batch.
-    for await (const n of Notification.find({ recipient: sub.user, createdAt: { $gte: from, $lte: until } }).select('_id').cursor()) {
+    for await (const n of Notification.find({ recipient: sub.user, createdAt: { $gte: from, $lte: until },
+      sender: { $nin: account.blockedCharacters || [] } }).select('_id').cursor()) {
       await Delivery.updateOne({ subscription: sub._id, notification: n._id }, { $setOnInsert: { state: 'queued' } }, { upsert: true });
     }
     await Subscription.updateOne({ _id: sub._id, sessionHash: sub.sessionHash }, { $set: { scanAt: until } });
@@ -63,14 +74,17 @@ export async function drainWebPush() {
     $or: [{ attemptedAt: null }, { attemptedAt: { $lt: new Date(Date.now() - 60000) } }] }).limit(100);
   for (const delivery of pending) {
     const sub = await Subscription.findById(delivery.subscription);
-    if (!sub || !await activeSubscription(sub)) {
+    const account = await subscriptionAccount(sub);
+    if (!account) {
       if (sub) await removeSubscription(sub._id);
       else await Delivery.deleteOne({ _id: delivery._id });
       continue;
     }
     const notification = await Notification.findOne({ _id: delivery.notification, recipient: sub.user,
       read: false, createdAt: { $gte: sub.registeredAt } }).lean();
-    if (!notification) { delivery.state = 'failed'; delivery.error = 'Notification unavailable or read'; await delivery.save(); continue; }
+    if (!notification || hasBlockedCharacter(account, notification.sender)) {
+      delivery.state = 'failed'; delivery.error = 'Notification unavailable or read'; await delivery.save(); continue;
+    }
     delivery.attempts += 1; delivery.attemptedAt = new Date(); await delivery.save();
     try {
       const subscription = validateSubscription(sub.toObject());

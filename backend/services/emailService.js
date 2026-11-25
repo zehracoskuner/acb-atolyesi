@@ -2,6 +2,7 @@
 import { Resend } from "resend";
 import nodemailer from "nodemailer";
 import User       from "../models/User.js";
+import { humanAccounts } from "../config/accountTypes.js";
 import { mobileLink } from './mobileLinks.js';
 
 let resend;
@@ -97,7 +98,7 @@ export async function sendMail({ to, subject, html, text }) {
 ════════════════════════════════════════════ */
 export async function sendStaffMail({ subject, html, urgency = "normal" }) {
   try {
-    const staff = await User.find({ role: { $in: ["admin", "moderator"] } })
+    const staff = await User.find({ ...humanAccounts, role: { $in: ["admin", "moderator"] } })
       .select("email")
       .lean();
 
@@ -123,7 +124,7 @@ export async function sendStaffMail({ subject, html, urgency = "normal" }) {
 ════════════════════════════════════════════ */
 export async function sendAdminMail({ subject, html }) {
   try {
-    const admins = await User.find({ role: "admin" })
+    const admins = await User.find({ ...humanAccounts, role: "admin" })
       .select("email")
       .lean();
 

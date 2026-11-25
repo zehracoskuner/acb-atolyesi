@@ -9,7 +9,7 @@ export const getNotifications = async (req, res) => {
     const limit  = parseInt(req.query.limit) || 30;
     // TTL deletion runs asynchronously; expired items must already be absent
     // from both clients' inbox and unread count while MongoDB catches up.
-    const active = { recipient: userId, createdAt: { $gt: notificationCutoff() } };
+    const active = { recipient: userId, createdAt: { $gt: notificationCutoff() }, sender: { $nin: req.user.blockedCharacters || [] } };
 
     const [notifications, unreadCount] = await Promise.all([
       Notification.find(active)

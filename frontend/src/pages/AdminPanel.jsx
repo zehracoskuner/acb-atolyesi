@@ -2,6 +2,7 @@ import ContentModerationPanel from "../components/ContentModerationPanel";
 import ChapterMedia from "../components/ChapterMedia";
 import ReportCase from "../components/ReportCase";
 import AdminFeedback from "../components/AdminFeedback";
+import AdminCharactersOnline from "../components/AdminCharactersOnline";
 // src/pages/AdminPanel.jsx
 import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
@@ -42,6 +43,7 @@ const CSS = `
   .adm-page-title{font-family:'Cormorant Garamond',serif;font-size:1.45rem;font-weight:300;font-style:italic;color:var(--adm-ink);}
   .adm-topbar-meta{font-size:.7rem;color:var(--adm-ink-ghost);}
   .adm-content{padding:2rem;}
+  .adm-mobile-nav{display:none;}
   .adm-stat-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:1rem;margin-bottom:1.8rem;}
   .adm-stat-card{background:var(--adm-surface2);border:1px solid var(--adm-border);border-radius:6px;padding:1.2rem 1.3rem;transition:border-color var(--adm-t),transform var(--adm-t);cursor:default;}
   .adm-stat-card:hover{border-color:var(--adm-border-hi);transform:translateY(-1px);}
@@ -154,6 +156,7 @@ const CSS = `
 
   @media(max-width:768px){
     .adm-sidebar{display:none;}
+    .adm-mobile-nav{display:block;width:100%;margin-bottom:1rem;}
     .adm-pending-grid,.adm-chart-grid,.adm-rdetail-grid{grid-template-columns:1fr;}
     .adm-content{padding:1.2rem;}
   }
@@ -1538,6 +1541,7 @@ const NAV_ITEMS = [
   { id:"feedback", icon:"✉", label:"Öneri veya şikâyetler", section:"Diğer başvurular", badgeKey:"feedback" },
   { id:"review", icon:"◎", label:"Yayın onayı bekleyenler", section:"İçerik yönetimi", badgeKey:"reviewQueue", badgeColor:"orange" },
   { id:"stories", icon:"◉", label:"Eserler", section:"İçerik yönetimi" },
+  { id:"characters-online", icon:"✦", label:"Karakterler Çevrimiçi", section:"İçerik yönetimi" },
   { id:"users", icon:"♙", label:"Kullanıcılar", section:"Yönetim" },
   { id:"dashboard", icon:"◈", label:"Genel bakış", section:"Yönetim" },
 ];
@@ -1607,6 +1611,20 @@ export default function AdminPanel() {
           </span>
         </div>
         <div className="adm-content">
+          <select
+            aria-label="Yönetim paneli bölümü"
+            className="adm-filter-select adm-mobile-nav"
+            value={page}
+            onChange={event => setPage(event.target.value)}
+          >
+            {sections.map(section => (
+              <optgroup key={section} label={section}>
+                {NAV_ITEMS.filter(item => item.section === section).map(item => (
+                  <option key={item.id} value={item.id}>{item.label}</option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
           {page==="dashboard" && <Dashboard stats={stats} loading={statsLoading} onNav={setPage} />}
           {page==="review"    && <ReviewQueue onRefresh={refetchStats} />}
           {page==="copyright" && <Reports key="copyright" category="copyright" title="Telif hakkı başvuruları" onRefresh={refetchStats} />}
@@ -1614,6 +1632,7 @@ export default function AdminPanel() {
           {page==="reports" && <Reports key="other" category="other" title="Diğer bildirimler" onRefresh={refetchStats} />}
           {page==="feedback" && <AdminFeedback onRefresh={refetchStats} />}
           {page==="stories"   && <Stories />}
+          {page==="characters-online" && <AdminCharactersOnline />}
           {page==="users"     && <Users />}
         </div>
       </main>

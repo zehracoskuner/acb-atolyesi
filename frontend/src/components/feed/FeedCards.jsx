@@ -4,6 +4,7 @@ import { logCommentThreads } from "../logCommentThreads";
 import LogReplyMention from "../LogReplyMention";
 import "../../styles/LogReplies.css";
 import "../../styles/FeedCards.css";
+import "../../styles/CharacterPortraitRing.css";
 import { useLike } from "../../hooks/useLike";
 import { useEffect, useState, useRef } from "react";
 import { Link } from "react-router-dom";
@@ -15,23 +16,19 @@ import { BookCover } from "./WriterShelf";
 import { timeAgo } from "./feedPresentation";
 
 /* ─── Yardımcılar ─── */
-export function Avatar({ user, size = 36 }) {
-  const name = user?.kullaniciAdi || user?.username || "?";
+export function Avatar({ user, size = 36, fictional = false }) {
+  const name = user?.displayName || user?.kullaniciAdi || user?.username || "?";
   const init = name[0].toUpperCase();
-  if (user?.avatarUrl) {
-    return (
-      <img src={user.avatarUrl} alt={name}
+  const avatar = user?.avatarUrl
+    ? <img src={user.avatarUrl} alt={name}
         style={{ width: size, height: size, borderRadius: "50%", objectFit: "cover", flexShrink: 0 }} />
-    );
-  }
-  return (
-    <div style={{
+    : <div style={{
       width: size, height: size, borderRadius: "50%", background: "#e8e2d8",
       display: "flex", alignItems: "center", justifyContent: "center",
       fontFamily: "'Playfair Display', serif", fontSize: size * 0.38,
       fontWeight: 700, color: "#7a6e5f", flexShrink: 0,
-    }}>{init}</div>
-  );
+    }}>{init}</div>;
+  return fictional ? <div className="character-portrait-ring character-portrait-sparkles">{avatar}</div> : avatar;
 }
 
 /* ── Akış yorumları ── */
@@ -164,8 +161,11 @@ export function InlineComments({ logId, isLoggedIn, onCountChange, logAuthorId }
 }
 
 function AuthorLine({ item, shelf }) {
-  const name = item.author?.kullaniciAdi || "Atölyeden bir yazar";
-  const identity = <><Avatar user={item.author} size={34} /><span><strong>{name}</strong><time dateTime={item.createdAt}>{timeAgo(item.createdAt)}</time></span></>;
+  const name = item.author?.displayName || item.author?.kullaniciAdi || "Atölyeden bir yazar";
+  const fictional = Boolean(item.author?.displayName);
+  const identity = <><Avatar user={item.author} size={34} fictional={fictional} /><span><strong>{name}</strong>
+    {fictional && <small className="character-portrait-label">Kurgusal karakter</small>}
+    <time dateTime={item.createdAt}>{timeAgo(item.createdAt)}</time></span></>;
   return <header className="feed-card-header">
     {item.author?._id ? <Link className="feed-author" to={`/profile/${item.author._id}`}>{identity}</Link> : <span className="feed-author">{identity}</span>}
     <div className="feed-header-meta">

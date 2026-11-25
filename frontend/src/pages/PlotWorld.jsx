@@ -2,7 +2,10 @@ import { PLOTWORLD_SCENE_AI_ENABLED, PLOTWORLD_DRAW_ENABLED } from "../../../sha
 import {
   useState, useEffect, useCallback, useRef, useMemo, useReducer, lazy, Suspense,
 } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { Link, useParams, useNavigate } from "react-router-dom";
+import {
+  ArrowLeft, ChartNoAxesCombined, Map, PanelLeft, PencilLine, Plus, Search, SlidersHorizontal, Workflow, X,
+} from "lucide-react";
 import {
   ReactFlow, Background, BackgroundVariant, Controls, MiniMap,
   addEdge, useNodesState, useEdgesState, MarkerType, Panel,
@@ -51,12 +54,20 @@ const SIDE_TABS = [
 ];
 
 const MAIN_TABS = [
-  { key: "plot", label: "Sahne Panosu" },
-  { key: "draw", label: "Çizim Alanı" },
-  { key: "arc",  label: "Karakter Arkı" },
+  { key: "plot", label: "Sahne Panosu", icon: <Map size={16} aria-hidden="true" /> },
+  { key: "draw", label: "Çizim Alanı", icon: <PencilLine size={16} aria-hidden="true" /> },
+  { key: "arc",  label: "Karakter Arkı", icon: <ChartNoAxesCombined size={16} aria-hidden="true" /> },
 ];
 
 const WORLD_CAT_BY_TAB = { rules: "rules", notes: "notes" };
+const COMPACT_VIEWPORT = "(max-width: 760px)";
+const FLOW_LABELS = {
+  "node.a11yDescription.keyboardDisabled": "Sahneyi açmak için Enter veya Boşluk tuşuna bas. Seçili sahneyi ok tuşlarıyla taşıyabilir, Escape tuşuyla kapatabilirsin.",
+  "controls.ariaLabel": "Pano kontrolleri",
+  "controls.zoomIn.ariaLabel": "Yakınlaştır",
+  "controls.zoomOut.ariaLabel": "Uzaklaştır",
+  "controls.fitView.ariaLabel": "Panoyu ekrana sığdır",
+};
 
 /* ─── Toast Reducer ─────────────────────────────────────── */
 const toastReducer = (state, action) => {
@@ -137,10 +148,12 @@ function CharacterItem({ char, index, isActive, sceneCount, isDraggable, onOpen 
         e.dataTransfer.effectAllowed = "copy";
       }}
     >
-      <span className="pw-sdot" style={{ background: color }} />
+      <span className="pw-character-avatar" style={{ "--character-color": color }} aria-hidden="true">
+        {char.name?.trim().slice(0, 1).toLocaleUpperCase("tr")}
+      </span>
       <div className="pw-sitem-body">
         <div className="pw-sname">{char.name}</div>
-        <div className="pw-ssub">{char.role || "—"}</div>
+        {char.role && <div className="pw-ssub">{char.role}</div>}
       </div>
       <span className="pw-sitem-count" aria-label={`${sceneCount} sahne`}>
         {sceneCount || ""}
@@ -192,7 +205,7 @@ function WorldEntryItem({ item, dotColor, onDelete, onOpen }) {
 function SceneSearch({ value, onChange }) {
   return (
     <div className="pw-search">
-      <span className="pw-search-icon" aria-hidden="true">⌕</span>
+      <Search className="pw-search-icon" size={16} aria-hidden="true" />
       <input
         type="search"
         placeholder="Sahne ara…"
@@ -207,7 +220,7 @@ function SceneSearch({ value, onChange }) {
           aria-label="Aramayı temizle"
           onClick={() => onChange("")}
         >
-          ×
+          <X size={15} aria-hidden="true" />
         </button>
       )}
     </div>
@@ -234,6 +247,7 @@ export default function PlotWorldPage() {
   /* —— ReactFlow —— */
   const [nodes, setNodes, onNodesChange] = useNodesState([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState([]);
+  const flowRef = useRef(null);
 
   /* —— Yapı —— */
   const [structure,          setStructure]          = useState(null);
@@ -243,15 +257,58 @@ export default function PlotWorldPage() {
   /* —— UI —— */
   const [activeMain,   setActiveMain]   = useState("plot");
   const [sideTab,      setSideTab]      = useState("characters");
+  const [compact, setCompact] = useState(() => window.matchMedia(COMPACT_VIEWPORT).matches);
+  const [sidebarOverride, setSidebarOverride] = useState(null);
+  const sidebarOpen = sidebarOverride ?? !compact;
+  const sidebarToggleRef = useRef(null);
+  const sidebarCloseRef = useRef(null);
+  const sceneFocusRef = useRef(null);
+  const detailCloseRef = useRef(null);
   const [selectedNode, setSelectedNode] = useState(null);
   const [modal,        setModal]        = useState(null);
   const [saving,       setSaving]       = useState(false);
   const [pendingEdge,  setPendingEdge]  = useState(null); 
 
+  useEffect(() => {
+    const viewport = window.matchMedia(COMPACT_VIEWPORT);
+    function updateViewport(event) {
+      setCompact(event.matches);
+      setSidebarOverride(null);
+    }
+    viewport.addEventListener("change", updateViewport);
+    return () => viewport.removeEventListener("change", updateViewport);
+  }, []);
+
+  useEffect(() => {
+    if (compact && sidebarOpen) sidebarCloseRef.current?.focus();
+  }, [compact, sidebarOpen]);
+
+  function closeSidebar() {
+    setSidebarOverride(false);
+    requestAnimationFrame(() => sidebarToggleRef.current?.focus());
+  }
+
+  function closeDetail() {
+    const origin = sceneFocusRef.current;
+    sceneFocusRef.current = null;
+    setSelectedNode(null);
+    origin?.focus();
+  }
+
   /* —— Filtreler —— */
   const [filterCharId, setFilterCharId] = useState(null);
   const [filterActId,  setFilterActId]  = useState(null);
   const [sceneSearch,  setSceneSearch]  = useState("");
+
+  useEffect(() => {
+    if (!compact || activeMain !== "plot" || !(filterActId || filterCharId || sceneSearch)) return;
+    const timer = setTimeout(() => {
+      const flow = flowRef.current;
+      const matches = flow?.getNodes().filter(node => !node.data.dimmed);
+      if (matches?.length) flow.fitView({ nodes: matches, maxZoom: 1, padding: 0.2 });
+    }, sceneSearch ? 150 : 0);
+    return () => clearTimeout(timer);
+  }, [compact, activeMain, filterActId, filterCharId, sceneSearch]);
 
   /* —— Butterfly —— */
   const [butterflyNode, setButterflyNode] = useState(null);
@@ -296,7 +353,8 @@ export default function PlotWorldPage() {
         if (connecting)        { stopConnect();      return; }
         if (modal)             { !saving && setModal(null); return; }
         if (butterflyNode)     { setButterflyNode(null); return; }
-        if (selectedNode)      { setSelectedNode(null); return; }
+        if (compact && sidebarOpen) { closeSidebar(); return; }
+        if (selectedNode)      { closeDetail(); return; }
         if (filterCharId || filterActId) {
           setFilterCharId(null);
           setFilterActId(null);
@@ -316,7 +374,7 @@ export default function PlotWorldPage() {
     }
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [connecting, modal, saving, butterflyNode, selectedNode,
+  }, [connecting, modal, saving, butterflyNode, compact, sidebarOpen, selectedNode,
       filterCharId, filterActId, activeMain, actOrder]);
 
   /* ══════════════════════════════════════════════════════
@@ -410,33 +468,12 @@ useEffect(() => {
   };
 }); // dependency array YOK
 
-  /* ══════════════════════════════════════════════════════
-     STABLE CALLBACKS (node action'ları için)
-     — displayNodes'ta closure yerine useCallback + nodeId
-  ══════════════════════════════════════════════════════ */
-  const handleEditRequest = useCallback((nodeId) => {
-    setNodes(prev => {
-      const n = prev.find(x => x.id === nodeId);
-      if (n) setModal(createEditModal(n));
-      return prev;
-    });
-  }, [setNodes]);
-
-  const handleButterflyRequest = useCallback((nodeId) => {
-    setNodes(prev => {
-      const n = prev.find(x => x.id === nodeId);
-      if (n) setButterflyNode(n);
-      return prev;
-    });
-  }, [setNodes]);
-
   const startConnectFrom = useCallback((nodeId) => {
     setConnectFrom(nodeId);
     setConnecting(true);
     connectingRef.current = true;
     setSelectedNode(null);
   }, []);
-  const handleConnectRequest = startConnectFrom;
 
   const handleDeleteSceneById = useCallback(async (nodeId) => {
     // Optimistic update
@@ -458,9 +495,8 @@ useEffect(() => {
   }, [workId, nodes, edges, toast, setNodes, setEdges]);
 
   /* ══════════════════════════════════════════════════════
-     DISPLAY NODES — filtre + stabil callback referansları
+     DISPLAY NODES — filtreler ve perde görünümü
   ══════════════════════════════════════════════════════ */
-  // PlotWorldPage.jsx — displayNodes useMemo'yu bununla değiştir
 
 const displayNodes = useMemo(() => {
   const searchLower = sceneSearch.toLowerCase();
@@ -479,23 +515,17 @@ const displayNodes = useMemo(() => {
 
     return {
       ...n,
+      ariaLabel: n.data.label,
       data: {
         ...n.data,
         actColor,
         actLabel,
         dimmed:      !visible,
         highlighted: visible && (!!filterActId || !!filterCharId || !!sceneSearch),
-        onEdit:      () => handleEditRequest(n.id),
-        onConnect:   () => handleConnectRequest(n.id),
-        onButterfly: () => handleButterflyRequest(n.id),
-        onDelete:    () => handleDeleteSceneById(n.id),
       },
     };
   });
-}, [
-  nodes, filterCharId, filterActId, sceneSearch, actMeta,
-  handleEditRequest, handleConnectRequest, handleButterflyRequest, handleDeleteSceneById,
-]);
+}, [nodes, filterCharId, filterActId, sceneSearch, actMeta]);
 
   /* ══════════════════════════════════════════════════════
      REACT FLOW HANDLERS
@@ -522,7 +552,7 @@ const onConnect = useCallback(({ source, target }) => {
     });
   }, [handleDeleteSceneById]);
 
-const onNodeClick = useCallback((_, node) => {
+const onNodeClick = useCallback((event, node) => {
   if (node.type !== "sceneNode") return;
 
   if (connectingRef.current && connectFrom && connectFrom !== node.id) {
@@ -536,6 +566,8 @@ const onNodeClick = useCallback((_, node) => {
     .map(id => characterMap[id]?.name)
     .filter(Boolean);
 
+  const fromKeyboard = event.type === "keydown";
+  sceneFocusRef.current = compact || fromKeyboard ? event.target.closest(".react-flow__node") : null;
   setSelectedNode({
     ...rawNode,
     data: {
@@ -543,7 +575,17 @@ const onNodeClick = useCallback((_, node) => {
       chars: resolvedChars,
     },
   });
-}, [connectFrom, onConnect, nodes, characterMap]);  
+  if (compact || fromKeyboard) requestAnimationFrame(() => detailCloseRef.current?.focus());
+}, [compact, connectFrom, onConnect, nodes, characterMap]);
+
+  function handleBoardKeyDown(event) {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    if (!event.target.matches(".react-flow__node")) return;
+    const node = displayNodes.find(scene => scene.id === event.target.dataset.id);
+    if (!node || node.data.dimmed) return;
+    event.preventDefault();
+    onNodeClick(event, node);
+  }
 
   const onNodeDragStop = useCallback(async (_, node) => {
     if (node.type !== "sceneNode") return;
@@ -924,21 +966,90 @@ const onNodeClick = useCallback((_, node) => {
       {/* ─── TOAST ─── */}
       <Toast toasts={toasts} dispatch={dispatchToast} />
 
-      {/* ─── SOL PANEL ─── */}
-      <aside className="pw-sidebar" aria-label="Yan panel">
+      <header className="pw-header" inert={compact && sidebarOpen}>
+        <div className="pw-identity">
+          <Link to={`/work/${workId}`} className="pw-icon-btn pw-back" aria-label="Eser atölyesine dön" title="Eser atölyesine dön">
+            <ArrowLeft size={19} aria-hidden="true" />
+          </Link>
+          <span className="pw-mark" aria-hidden="true"><Workflow size={22} /></span>
+          <div className="pw-identity-text">
+            <span className="pw-product-name">PlotWorld</span>
+            <h1 className="pw-work-title" title={workTitle || world?.title}>{workTitle || world?.title || "Hikâye Evreni"}</h1>
+          </div>
+        </div>
+
+        <nav className="pw-tabbar" role="tablist" aria-label="Ana görünüm sekmeleri">
+          {MAIN_TABS.filter(tab => tab.key !== "draw" || PLOTWORLD_DRAW_ENABLED).map(({ key, label, icon }) => (
+            <button
+              key={key}
+              role="tab"
+              aria-selected={activeMain === key}
+              className={`pw-mtab ${activeMain === key ? "pw-mtab--active" : ""}`}
+              onClick={() => setActiveMain(key)}
+              data-tour={key === "plot" ? "plotworld-board-tab" : key === "arc" ? "plotworld-ark-btn" : undefined}
+            >
+              {icon}
+              {label}
+            </button>
+          ))}
+        </nav>
+
+        {activeMain === "plot" && <SceneSearch value={sceneSearch} onChange={setSceneSearch} />}
+
+        <div className="pw-header-actions">
+          {PLOTWORLD_SCENE_AI_ENABLED && activeMain === "plot" && <button
+            className={`pw-mtab pw-mtab--ai ${showGapPanel ? "pw-mtab--ai-active" : ""}`}
+            data-tour="plotworld-ai-btn"
+            aria-pressed={showGapPanel}
+            aria-label="AI Analiz"
+            onClick={() => setShowGapPanel(prev => !prev)}
+          >
+            {showGapPanel ? "× Kapat" : "✦ AI Analiz"}
+          </button>}
+          <button
+            className="pw-icon-btn pw-sidebar-toggle"
+            ref={sidebarToggleRef}
+            data-tour="plotworld-world-tabs"
+            aria-label="Hikâye evreni paneli"
+            aria-controls="pw-world-panel"
+            aria-expanded={sidebarOpen}
+            title="Hikâye evreni paneli"
+            onClick={() => setSidebarOverride(!sidebarOpen)}
+          >
+            <PanelLeft size={19} aria-hidden="true" />
+          </button>
+          <button
+            className="pw-mtab pw-mtab--action"
+            data-tour="plotworld-sahne-ekle"
+            aria-label="Yeni sahne ekle (Ctrl+Enter)"
+            onClick={() => setModal(createAddModal(filterActId || actOrder[0]))}
+          >
+            <Plus size={18} aria-hidden="true" /> Yeni sahne
+          </button>
+        </div>
+      </header>
+
+      <div className="pw-workspace">
+      {compact && sidebarOpen && (
+        <button type="button" className="pw-sheet-backdrop" tabIndex={-1} aria-label="Hikâye evreni panelini kapat" onClick={closeSidebar} />
+      )}
+      <aside
+        className="pw-sidebar"
+        id="pw-world-panel"
+        hidden={!sidebarOpen}
+        role={compact ? "dialog" : undefined}
+        aria-modal={compact && sidebarOpen ? true : undefined}
+        aria-labelledby="pw-world-panel-title"
+      >
 
         <div className="pw-sidebar-header">
-          <div className="pw-world-eyebrow">Olay Örgüsü · Dünya</div>
-          {workTitle && (
-            <div className="pw-work-title">{workTitle}</div>
-          )}
-          <div className="pw-world-title"
-          data-tour="plotworld-baslik">{world?.title || "Hikaye Evreni"}</div>
+          <div className="pw-sidebar-heading">
+            <h2 className="pw-world-title" id="pw-world-panel-title" data-tour="plotworld-baslik">{world?.title || "Hikâye Evreni"}</h2>
+            {compact && <button ref={sidebarCloseRef} className="pw-icon-btn" aria-label="Evren panelini kapat" onClick={closeSidebar}>
+              <X size={19} aria-hidden="true" />
+            </button>}
+          </div>
           <div className="pw-world-stats">
-            <span className="pw-stat">
-              <span className="pw-stat-n">{nodes.length}</span> sahne
-            </span>
-            <span className="pw-stat-sep">·</span>
             <span className="pw-stat">
               <span className="pw-stat-n">{characters.length}</span> karakter
             </span>
@@ -953,44 +1064,8 @@ const onNodeClick = useCallback((_, node) => {
           </div>
         </div>
 
-        {/* Perde filtre sekmeleri */}
-        <nav className="pw-act-tabs" 
-        data-tour="plotworld-perde-yapi"
-        aria-label="Perde filtresi">
-          <button
-            className={`pw-act-tab ${!filterActId ? "pw-act-tab--all" : ""}`}
-            aria-pressed={!filterActId}
-            onClick={() => { setFilterActId(null); setSelectedNode(null); }}
-          >
-            Tümü
-          </button>
-          {actOrder.map(actId => {
-            const meta     = actMeta[actId] || {};
-            const isActive = filterActId === actId;
-            return (
-              <button
-                key={actId}
-                className={`pw-act-tab ${isActive ? "pw-act-tab--active" : ""}`}
-                aria-pressed={isActive}
-                style={isActive ? { borderBottomColor: meta.color, color: meta.color } : {}}
-                onClick={() => toggleActFilter(actId)}
-              >
-                <span
-                  className="pw-act-tab-dot"
-                  style={{ background: meta.color }}
-                  aria-hidden="true"
-                />
-                {meta.label}
-                <span className="pw-act-tab-cnt" aria-label={`${actSceneCount(actId)} sahne`}>
-                  {actSceneCount(actId)}
-                </span>
-              </button>
-            );
-          })}
-        </nav>
-
         {/* İçerik sekmeleri */}
-        <nav data-tour="plotworld-world-tabs" className="pw-stabs" role="tablist" aria-label="Sidebar sekmeleri">
+        <nav className="pw-stabs" role="tablist" aria-label="Hikâye evreni sekmeleri">
           {SIDE_TABS.map(({ key, label }) => (
             <button
               key={key}
@@ -1005,83 +1080,54 @@ const onNodeClick = useCallback((_, node) => {
         </nav>
 
         <div className="pw-sidebar-body" role="tabpanel">
-          {sideTab !== "characters" && <details className="pw-help"><summary>Hikâyenin dünyası için küçük bir not</summary><p>Hikâyenin dünyasını senden iyi kimse bilmiyor. Evrenin ve karakterlerin hakkında dilediğin kadar not bırakabilirsin.</p></details>}
           {renderSideContent()}
         </div>
 
-        {/* Footer butonları */}
-        {sideTab === "characters" && (
-          <>
-            <button
-              className="pw-structure-btn"
-              aria-label="Perde yapısını düzenle"
-              onClick={() => setShowStructureModal(true)}
-            >
-              ◈ {STRUCTURE_TEMPLATES[structure?.templateId]?.label || "Perde Yapısı"}
-            </button>
-            <button
-              className="pw-add-btn"
-              onClick={() => navigate(`/work/${workId}/characters`)}
-            >
-              + Karakter ekle
-            </button>
-          </>
-        )}
-
-        {sideTab !== "characters" && (
+        <div className="pw-sidebar-footer">
           <button
             className="pw-add-btn"
-            onClick={() => setModal(createEntryModal(WORLD_CAT_BY_TAB[sideTab]))}
+            onClick={() => sideTab === "characters"
+              ? navigate(`/work/${workId}/characters`)
+              : setModal(createEntryModal(WORLD_CAT_BY_TAB[sideTab]))}
           >
-            {sideTab === "rules" ? "+ Evren bilgisi ekle" : "+ Not ekle"}
+            <Plus size={16} aria-hidden="true" />
+            {sideTab === "characters" ? "Karakter ekle" : sideTab === "rules" ? "Evren bilgisi ekle" : "Not ekle"}
           </button>
-        )}
-
-        {/* Gösterge */}
+        </div>
       </aside>
 
-      {/* ─── SAĞ ALAN ─── */}
-      <div className="pw-main">
-
-        {/* Tab bar */}
-        <nav className="pw-tabbar" role="tablist" aria-label="Ana görünüm sekmeleri">
-          {MAIN_TABS.filter(tab => tab.key !== "draw" || PLOTWORLD_DRAW_ENABLED).map(({ key, label }) => (
+      <main className="pw-main" inert={compact && sidebarOpen}>
+        {activeMain === "plot" && <div className="pw-board-toolbar">
+          <nav className="pw-act-tabs" data-tour="plotworld-perde-yapi" aria-label="Perde filtresi">
             <button
-              key={key}
-              role="tab"
-              aria-selected={activeMain === key}
-              className={`pw-mtab ${activeMain === key ? "pw-mtab--active" : ""}`}
-              onClick={() => setActiveMain(key)}
-              data-tour={key === "plot" ? "plotworld-board-tab" : key === "arc" ? "plotworld-ark-btn" : undefined}
+              className="pw-act-tab"
+              aria-pressed={!filterActId}
+              onClick={() => { setFilterActId(null); setSelectedNode(null); }}
             >
-              {label}
+              {compact ? "Tümü" : "Tüm perdeler"}
+              <span className="pw-act-tab-cnt" aria-label={`${nodes.length} sahne`}>{nodes.length}</span>
             </button>
-          ))}
-
-          {PLOTWORLD_SCENE_AI_ENABLED && (<button
-            className={`pw-mtab pw-mtab--ai ${showGapPanel ? "pw-mtab--ai-active" : ""}`}
-            data-tour="plotworld-ai-btn"
-            aria-pressed={showGapPanel}
-            aria-label="AI Analiz"
-            onClick={() => setShowGapPanel(prev => !prev)}
-          >
-            {showGapPanel ? "× Kapat" : "✦ AI Analiz"}
-          </button>)}
-
-          {/* Arama — sadece plot board'da */}
-          {activeMain === "plot" && (
-            <SceneSearch value={sceneSearch} onChange={setSceneSearch} />
-          )}
-
+            {actOrder.map(actId => {
+              const meta = actMeta[actId] || {};
+              const count = actSceneCount(actId);
+              return (
+                <button key={actId} className="pw-act-tab" aria-pressed={filterActId === actId} onClick={() => toggleActFilter(actId)}>
+                  <span className="pw-act-tab-dot" style={{ background: meta.color }} aria-hidden="true" />
+                  {meta.label}
+                  <span className="pw-act-tab-cnt" aria-label={`${count} sahne`}>{count}</span>
+                </button>
+              );
+            })}
+          </nav>
           <button
-            className="pw-mtab pw-mtab--action"
-            data-tour="plotworld-sahne-ekle"
-            aria-label="Yeni sahne ekle (Ctrl+Enter)"
-            onClick={() => setModal(createAddModal(filterActId || actOrder[0]))}
+            className="pw-icon-btn pw-structure-trigger"
+            aria-label="Perde yapısını düzenle"
+            title="Perde yapısını düzenle"
+            onClick={() => setShowStructureModal(true)}
           >
-            + Sahne
+            <SlidersHorizontal size={17} aria-hidden="true" /> <span>Perde yapısı</span>
           </button>
-        </nav>
+        </div>}
 
         {/* AI Analiz Paneli */}
         {PLOTWORLD_SCENE_AI_ENABLED && showGapPanel && activeMain === "plot" && (
@@ -1158,12 +1204,15 @@ const onNodeClick = useCallback((_, node) => {
           <div
             className={`pw-canvas ${connecting ? "pw-canvas--connecting" : ""}`}
             aria-label="Sahne Panosu"
+            onKeyDown={handleBoardKeyDown}
           >
             <ReactFlow
               proOptions={{ hideAttribution: true }}
+              ariaLabelConfig={FLOW_LABELS}
               nodes={displayNodes}
               edges={edges}
               edgeTypes={EDGE_TYPES_MAP}
+              onInit={flow => { flowRef.current = flow; }}
               onNodesChange={onNodesChange}
               onNodeDragStop={onNodeDragStop}
               onEdgesChange={onEdgesChange}
@@ -1176,19 +1225,22 @@ const onNodeClick = useCallback((_, node) => {
               snapToGrid
               snapGrid={[20, 20]}
               fitView
-              fitViewOptions={{ padding: 0.3 }}
+              fitViewOptions={compact && nodes.length > 0
+                ? { nodes: [{ id: nodes[0].id }], maxZoom: 1, padding: { top: "16px", bottom: "68%", x: "10%" } }
+                : { maxZoom: 1.15, padding: 0.22 }}
+              minZoom={0.2}
               deleteKeyCode="Delete"
               style={{ background: "var(--pw-bg)" }}
               aria-label={`Sahne Panosu — ${nodes.length} sahne`}
             >
               <Background
                 variant={BackgroundVariant.Dots}
-                gap={22}
-                size={1}
-                color="#dbd3c6"
+                gap={24}
+                size={1.15}
+                color="#d9d2c7"
               />
               <Controls showInteractive={false} />
-              <MiniMap
+              {!compact && <MiniMap
                 nodeColor={n => {
                   if (n.data?.isAlternative) return "#ca8a04";
                   return actMeta[n.data?.act]?.color || "#888";
@@ -1196,7 +1248,7 @@ const onNodeClick = useCallback((_, node) => {
                 maskColor="var(--pw-mask)"
                 style={{ background: "var(--pw-surface)" }}
                 aria-label="Küçük harita"
-              />
+              />}
 
               {/* Bağlantı modu banner */}
               {connecting && (
@@ -1211,19 +1263,18 @@ const onNodeClick = useCallback((_, node) => {
 
               {/* Boş durum */}
               {nodes.length === 0 && !loading && (
-                <Panel position="top-center">
+                <Panel position="top-center" className="pw-empty-position">
                   <div className="pw-empty-state" aria-label="Boş plot board">
-                    <div className="pw-empty-icon" aria-hidden="true">🗺️</div>
-                    <div className="pw-empty-title">Harita henüz boş</div>
+                    <div className="pw-empty-icon" aria-hidden="true"><Map size={25} /></div>
+                    <div className="pw-empty-title">İlk sahneni ekle</div>
                     <div className="pw-empty-sub">
-                      "+ Sahne" ile veya <kbd>Ctrl</kbd>+<kbd>Enter</kbd> ile ilk sahneyi ekle.
+                      Sahnelerini bu panoda yerleştirip birbirine bağlayabilirsin.
                     </div>
                     <button
                       className="pw-btn pw-btn--primary"
-                      style={{ marginTop: 12 }}
                       onClick={() => setModal(createAddModal(actOrder[0]))}
                     >
-                      + İlk Sahneyi Ekle
+                      <Plus size={17} aria-hidden="true" /> Yeni sahne
                     </button>
                   </div>
                 </Panel>
@@ -1233,10 +1284,12 @@ const onNodeClick = useCallback((_, node) => {
             {/* Detail Panel */}
             {selectedNode && !connecting && (
               <DetailPanel
+                key={selectedNode.id}
                 node={selectedNode}
                 counts={connCounts(selectedNode.id)}
-                actMeta={actMeta} 
-                onClose={() => setSelectedNode(null)}
+                actMeta={actMeta}
+                closeRef={detailCloseRef}
+                onClose={closeDetail}
                 onConnect={() => startConnectFrom(selectedNode.id)}
                 onEdit={() => setModal(createEditModal(selectedNode))}
                 onDelete={() => handleDeleteSceneById(selectedNode.id)}
@@ -1272,6 +1325,7 @@ const onNodeClick = useCallback((_, node) => {
           />
           </div>
         )}
+      </main>
       </div>
 
       {/* ─── MODALLER ─── */}
@@ -1296,7 +1350,10 @@ const onNodeClick = useCallback((_, node) => {
         <WorldEntryModal
           category={modal.category}
           initial={modal.entry}
-          onFilter={modal.category === "characters" ? () => toggleCharFilter(String(modal.entry._id)) : undefined}
+          onFilter={modal.category === "characters" ? () => {
+            toggleCharFilter(String(modal.entry._id));
+            if (compact) closeSidebar();
+          } : undefined}
           onManage={modal.category === "characters" ? () => navigate(`/work/${workId}/characters`) : undefined}
           onClose={() => setModal(null)}
           onSave={handleSaveEntry}
