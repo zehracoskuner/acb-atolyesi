@@ -10,6 +10,9 @@ const { default: adminReports } = await import('../routes/adminReports.js');
 const { default: adminRouter } = await import('../routes/admin.js');
 import requireRole from '../middlewares/requireRole.js';
 import Comment from '../models/Comment.js';
+import Log from '../models/Log.js';
+import LogComment from '../models/LogComment.js';
+import User from '../models/User.js';
 import Report from '../models/Report.js';
 import Work from '../models/Work.js';
 import Chapter from '../models/Chapter.js';
@@ -122,6 +125,36 @@ describe('Report HTTP workflow with isolated MongoDB', () => {
     expect((await Report.findById(copyright._id)).status).toBe('pending');
     expect((await Report.findById(spam._id)).status).toBe('resolved');
     expect((await Comment.findById(comment._id)).isDeleted).toBe(true);
+  });
+  it('rejects character profile images and character-authored journal comments and replies', async () => {
+    const character = await User.create({ accountType: 'character', kullaniciAdi: 'kurgu',
+      avatarUrl: 'https://example.test/avatar.jpg', bannerImage: 'https://example.test/banner.jpg' });
+    const human = await User.create({ email: 'reader@example.test', kullaniciAdi: 'okur' });
+    const log = await Log.create({ author: character._id, content: 'Günlük' });
+    const [humanComment, characterComment] = await LogComment.create([
+      { author: human._id, log: log._id, content: 'Okur yorumu' },
+      { author: character._id, log: log._id, content: 'Karakter yorumu' },
+    ]);
+    const [characterReply, humanReply] = await LogComment.create([
+      { author: character._id, log: log._id, parentId: humanComment._id, content: 'Karakter yanıtı' },
+      { author: human._id, log: log._id, parentId: characterComment._id, content: 'Okur yanıtı' },
+    ]);
+    const submit = (targetType, targetId) => request('/reports', { method: 'POST',
+      body: { targetType, targetId, reason: 'spam', accountType: 'human' } });
+    for (const type of ['avatar', 'banner']) expect((await submit(type, character._id)).status).toBe(403);
+    for (const target of [characterComment, characterReply]) expect((await submit('comment', target._id)).status).toBe(403);
+    expect(await Report.countDocuments()).toBe(0);
+
+    for (const target of [humanComment, humanReply]) expect((await submit('comment', target._id)).status).toBe(201);
+    const queue = await request('/admin/reports', { user: admin, role: 'moderator' });
+    expect(queue.data.sikayetler.map(item => item.targetObj.content)).toEqual(expect.arrayContaining(['Okur yorumu', 'Okur yanıtı']));
+    const report = queue.data.sikayetler.find(item => item.targetId === String(humanReply._id));
+    expect((await request(`/admin/reports/${report._id}/comment`, { user: admin, role: 'moderator', method: 'DELETE' })).status).toBe(200);
+    expect(await LogComment.findById(humanReply._id)).toBeNull();
+    expect(await LogComment.findById(characterComment._id)).not.toBeNull();
+
+    await Log.updateOne({ _id: log._id }, { visibility: 'private' });
+    expect((await submit('comment', humanComment._id)).status).toBe(404);
   });
   it('rejects every reason on an owned work or chapter without creating a report', async () => {
     for (const targetType of ['work', 'chapter', 'cover']) {

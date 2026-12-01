@@ -5,7 +5,7 @@ import { useSession } from '../lib/session';
 import ReportModal from './ReportModal';
 import './ReportActions.css';
 
-export default function ReportActions({ targetType = 'work', targetId, targetLabel, image, targetOwner, isOwner = false, triggerContent }) {
+export default function ReportActions({ targetType = 'work', targetId, targetLabel, image, images = image ? [image] : [], targetOwner, isOwner = false, triggerContent }) {
   const [open, setOpen] = useState(false);
   const [report, setReport] = useState(null);
   const root = useRef(null), trigger = useRef(null);
@@ -44,7 +44,16 @@ export default function ReportActions({ targetType = 'work', targetId, targetLab
         <button type="button" onClick={() => choose({ targetType, targetId, targetLabel, initialReason: 'uygunsuz_icerik' })}>Uygunsuz içerik bildir</button>
         <button type="button" onClick={() => choose({ targetType, targetId, targetLabel })}>Diğer şikâyetler</button>
       </>}
-      {image?.url && <button type="button" onClick={() => choose({ targetType: image.kind, targetId: image.targetId || targetId, targetLabel: image.label || 'Görsel', expectedUrl: image.url })}>{image.label || 'Görseli şikâyet et'}</button>}
+      {images.filter(item => item.url).map(item => (
+        <button key={item.kind} type="button" onClick={() => choose({
+          targetType: item.kind,
+          targetId: item.targetId || targetId,
+          targetLabel: item.label || 'Görsel',
+          expectedUrl: item.url,
+        })}>
+          {item.label || 'Görseli şikâyet et'}
+        </button>
+      ))}
     </div>}
     {report && <ReportModal {...report} isOpen onClose={() => { setReport(null); trigger.current?.focus(); }} />}
   </div>;

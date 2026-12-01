@@ -4,12 +4,17 @@ import mongoose   from "mongoose";
 import Report     from "../models/Report.js";
 import Work from "../models/Work.js";
 import Chapter from "../models/Chapter.js";
+import Log from "../models/Log.js";
+import User from "../models/User.js";
+import { CHARACTER_ACCOUNT } from '../config/accountTypes.js';
 import { commentTarget } from '../services/commentTarget.js';
 import { publishedDiscussion } from '../services/discussionAccess.js';
+import { canReadLog } from '../services/logAccess.js';
+import { hasBlockedCharacter } from '../services/publicCharacter.js';
 import readerAccess from '../middlewares/readerAccess.js';
 import { sendStaffMail, sendAdminMail, SITE_URL } from "../services/emailService.js";
 
-import { captureEvidence, publicReport, textField, transition } from '../services/reportWorkflow.js';
+import { captureEvidence, fail, publicReport, textField, transition } from '../services/reportWorkflow.js';
 import { fileContentReport, imageKinds } from "../services/contentModeration.js";
 const router = Router();
 router.use(readerAccess);
@@ -68,9 +73,18 @@ router.post("/", async (req, res) => {
 
     if (targetType === 'comment') {
       const comment = await commentTarget(targetId);
-      if (!comment || comment.isDeleted || comment.status !== 'published' ||
-          !await publishedDiscussion(comment.work || comment.workId, comment.chapter || comment.chapterId))
-        return res.status(404).json({ message: 'Şikâyet edilecek yorum bulunamadı.' });
+      const notFound = 'Şikâyet edilecek yorum bulunamadı.';
+      if (!comment || comment.isDeleted) fail(404, notFound);
+      if (comment.log) {
+        if (hasBlockedCharacter(req.user, comment.author) || !await canReadLog(await Log.findById(comment.log), req.user.id))
+          fail(404, notFound);
+        const author = await User.findById(comment.author).select('accountType').lean();
+        if (!author) fail(404, notFound);
+        if (author.accountType === CHARACTER_ACCOUNT) fail(403, 'Karakterlerin günlük yorumları şikâyet edilemez.');
+      } else if (comment.status !== 'published' ||
+          !await publishedDiscussion(comment.work || comment.workId, comment.chapter || comment.chapterId)) {
+        fail(404, notFound);
+      }
       if (String(comment.author) === req.user.id)
         return res.status(400).json({ message: 'Kendi yorumunu şikâyet edemezsin.' });
     }

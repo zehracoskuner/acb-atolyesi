@@ -12,6 +12,7 @@ import Notification from '../models/Notification.js';
 import { fail, textField, captureEvidence } from './reportWorkflow.js';
 import { legacyImage, accountForWrite, txOptions, publishImage, purgeImage, readModerationImage } from './imageAssets.js';
 import { readPortraitAsset } from './characterPortraits.js';
+import { CHARACTER_ACCOUNT } from '../config/accountTypes.js';
 
 const DAY = 86400000;
 const same = (a, b) => String(a) === String(b);
@@ -33,8 +34,9 @@ export async function fileContentReport(actor, body) {
     if (kind === 'characterImage') staff(actor);
     const model = { cover: Work, characterImage: Character }[kind] || User;
     const field = { cover: 'coverImage', avatar: 'avatarUrl', banner: 'bannerImage', characterImage: 'imageUrl' }[kind];
-    const current = await model.findById(target).select(`${field} user status`).lean();
+    const current = await model.findById(target).select(`${field} user status accountType`).lean();
     if (!current?.[field] || (kind === 'cover' && current.status !== 'published')) fail(404, 'Görsel bulunamadı.');
+    if (model === User && current.accountType === CHARACTER_ACCOUNT) fail(403, 'Karakter profil görselleri şikâyet edilemez.');
     if (body.expectedUrl && body.expectedUrl !== current[field]) fail(409, 'Görsel değişti; sayfayı yenileyin.');
     owner = model === User ? current._id : current.user;
     asset = kind === 'characterImage'

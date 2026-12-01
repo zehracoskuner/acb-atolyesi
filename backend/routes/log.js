@@ -17,6 +17,7 @@ import { hasBlockedCharacter } from "../services/publicCharacter.js";
 
 const router = Router();
 router.use(readerAccess);
+const commentAuthorFields = "_id kullaniciAdi avatarUrl accountType";
 
 router.get("/:id/detail", optionalAuth, async (req, res) => {
   try {
@@ -285,7 +286,7 @@ router.get("/:id/comments", optionalAuth, async (req, res) => {
     const log = await Log.findById(req.params.id);
     if (!await canReadLog(log, req.user?.id)) return res.status(404).json({ message: "Girdi bulunamadı." });
     const comments = await LogComment.find({ log: req.params.id, author: { $nin: req.user?.blockedCharacters || [] } })
-      .populate("author", "_id kullaniciAdi avatarUrl")
+      .populate("author", commentAuthorFields)
       .populate("replyToAuthor", "_id kullaniciAdi")
       .sort({ createdAt: 1 })
       .lean();
@@ -324,7 +325,7 @@ router.post("/:id/comments", ensureAuth, async (req, res) => {
     const comment = await LogComment.create({ mentions, log: req.params.id, author: req.user.id, content: content.trim(), parentId: parentId ?? null,
       threadId: parent ? (parent.threadId || parent.parentId || parent._id) : null, replyToAuthor: parent?.author || null });
     const populated = await comment.populate([
-      { path: "author", select: "_id kullaniciAdi avatarUrl" },
+      { path: "author", select: commentAuthorFields },
       { path: "replyToAuthor", select: "_id kullaniciAdi" },
     ]);
 
@@ -366,7 +367,7 @@ router.patch("/:id/comments/:commentId", ensureAuth, async (req, res) => {
     comment.mentions = await resolveMentions(content.trim());
     comment.content = content.trim();
     await comment.save();
-    await comment.populate([{ path: "author", select: "_id kullaniciAdi avatarUrl" }, { path: "replyToAuthor", select: "_id kullaniciAdi" }]);
+    await comment.populate([{ path: "author", select: commentAuthorFields }, { path: "replyToAuthor", select: "_id kullaniciAdi" }]);
     await notifyMentions({ senderId: req.user.id, mentions: comment.mentions, previous, log }).catch(console.error);
     return res.json({ item: comment });
   } catch (err) {

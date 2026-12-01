@@ -33,7 +33,7 @@ export function parseFeedQuery(query) {
   return { scope, page: Number(page), cursor };
 }
 
-export async function readFeed({ viewerId, blockedCharacters = [], scope = 'public', page = 1, cursor }) {
+export async function readFeed({ viewerId, blockedCharacters = [], scope = 'public', page = 1, cursor, activeCharactersOnly = false }) {
   const charactersOnly = scope === "characters";
   const viewer = scope === "following" || scope === "mixed" ? await User.findById(viewerId).select("following").lean() : null;
   const following = viewer?.following || [];
@@ -46,10 +46,10 @@ export async function readFeed({ viewerId, blockedCharacters = [], scope = 'publ
     { $match: logFilter },
     ...(blockedCharacters.length ? [{ $match: { author: { $nin: blockedCharacters } } }] : []),
     { $lookup: { from: CharacterProfile.collection.name, localField: "author", foreignField: "user", as: "character",
-      pipeline: [{ $project: { _id: 0, status: 1, displayName: 1, characterName: 1 } }] } },
+      pipeline: [{ $project: { _id: 0, status: 1, displayName: 1, characterName: 1, work: 1 } }] } },
     { $match: { "character.status": { $ne: "archived" } } },
     ...(charactersOnly ? [
-      { $match: { "character.0": { $exists: true } } },
+      { $match: activeCharactersOnly ? { "character.status": "active" } : { "character.0": { $exists: true } } },
       { $lookup: { from: User.collection.name, localField: "author", foreignField: "_id", as: "characterUser",
         pipeline: [{ $match: { accountType: CHARACTER_ACCOUNT } }, { $project: { _id: 1 } }] } },
       { $match: { "characterUser.0": { $exists: true } } },
@@ -97,6 +97,8 @@ export async function readFeed({ viewerId, blockedCharacters = [], scope = 'publ
       { $lookup: { from: Work.collection.name, localField: "relatedWork", foreignField: "_id", as: "relatedWork",
         pipeline: [{ $match: { ...publicWork, ...matureFilter() } }, { $project: workFields }] } },
       { $set: { relatedWork: { $ifNull: [{ $arrayElemAt: ["$relatedWork", 0] }, null] } } },
+      ...(charactersOnly ? [{ $lookup: { from: Work.collection.name, localField: "character.work", foreignField: "_id", as: "characterWork",
+        pipeline: [{ $match: { status: "published", ...matureFilter() } }, { $project: workFields }] } }] : []),
     ] } },
   );
   const [result] = await Log.aggregate(pipeline);
@@ -119,11 +121,13 @@ export async function readFeed({ viewerId, blockedCharacters = [], scope = 'publ
     { $group: { _id: "$chapter", count: { $sum: 1 }, mine: { $max: { $cond: [{ $eq: ["$user", new mongoose.Types.ObjectId(viewerId)] }, 1, 0] } } } },
   ]) : [];
   const likeMap = new Map(likes.map(like => [String(like._id), like]));
-  return { items: items.map(({ character, author, ...item }) => {
+  return { items: items.map(({ character, author, characterWork, ...item }) => {
     const { accountType, ...identity } = author || {};
     const fictional = accountType === CHARACTER_ACCOUNT;
+    const displayName = character?.displayName || character?.characterName || identity.kullaniciAdi;
     return { ...item,
-      author: fictional ? { ...identity, displayName: character?.displayName || character?.characterName || identity.kullaniciAdi } : author ? identity : null,
+      author: fictional ? { ...identity, displayName } : author ? identity : null,
+      ...(charactersOnly && fictional ? { fictionalCharacter: { name: displayName, work: characterWork?.[0] ?? null } } : {}),
       ...(item.type === "log" ? { commentCount: commentCounts.get(String(item._id)) ?? 0 } : {}),
       ...(item.type === "chapter" ? { likeCount: likeMap.get(String(item._id))?.count || 0, likedByMe: !!likeMap.get(String(item._id))?.mine } : {}),
       ...(!fictional && !charactersOnly ? { authorShelf: shelfMap.get(String(author?._id)) || { works: [], total: 0 } } : {}),

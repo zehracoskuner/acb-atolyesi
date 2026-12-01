@@ -1191,6 +1191,7 @@ export default function ProfilePage() {
   const displayWorks = isOwner ? works : published;
 
   const fictionalCharacter = profile?.fictionalCharacter;
+  const hasUniverseBanner = Boolean(fictionalCharacter && profile.bannerImage);
   const profileId = profile?._id || profile?.id || targetId;
   const visibleTab = fictionalCharacter && !["log", "works", "quotes", "edit"].includes(activeTab) ? "log" : activeTab;
   const displayName = profile
@@ -1214,219 +1215,229 @@ export default function ProfilePage() {
     </div>
   );
 
-  return (
-    <div className={`pf-root${fictionalCharacter ? " pf-root--character" : ""}`}>
-      <TopBar />
+  const profileImages = [
+    { kind: "avatar", url: profile?.avatarUrl, label: "Profil görselini şikâyet et" },
+    { kind: "banner", url: profile?.bannerImage, label: "Banner görselini şikâyet et" },
+  ];
 
-      {/* ── Banner ── */}
-      <div className="pf-banner-wrap">
-        {profile?.bannerImage
-          ? <img src={profile.bannerImage} alt="" className="pf-banner-img" />
-          : <div className="pf-banner-placeholder" />
-        }
-        {isOwner && (
-          <div className="pf-banner-actions">
-            {profile?.bannerImage && (
-              <button className="pf-banner-btn pf-banner-btn--danger" onClick={handleDeleteBanner} title="Kaldır">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <polyline points="3 6 5 6 21 6" />
-                  <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-                </svg>
-              </button>
-            )}
-            <label className="pf-banner-btn">
-              <input
-                type="file"
-                accept="image/*"
-                hidden
-                ref={bannerInputRef}
-                onChange={handleBannerUpload}
-                disabled={bannerUploading}
-              />
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
-                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+  const profileInfo = (
+    <div className="pf-info-row">
+      <div className="pf-bio">
+        {(!fictionalCharacter || profile?.bio) && <p className={!profile?.bio ? "pf-bio-empty" : ""}>
+          {profile?.bio || "Henüz bir biyografi eklenmemiş."}
+        </p>}
+        <div className="pf-bio-meta">
+          {profile?.location && (
+            <span>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" /><circle cx="12" cy="10" r="3" />
               </svg>
-              {bannerUploading ? "…" : "Kapak Değiştir"}
-            </label>
-          </div>
-        )}
+              {profile.location}
+            </span>
+          )}
+          {profile?.website && (
+            <span>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <circle cx="12" cy="12" r="10" />
+                <line x1="2" y1="12" x2="22" y2="12" />
+                <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+              </svg>
+              <a
+                href={profile.website}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={e => e.stopPropagation()}
+              >
+                {profile.website.replace(/^https?:\/\//, "")}
+              </a>
+            </span>
+          )}
+          {profile?.createdAt && (
+            <span>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <rect x="3" y="4" width="18" height="18" rx="2" />
+                <line x1="16" y1="2" x2="16" y2="6" /><line x1="8" y1="2" x2="8" y2="6" />
+                <line x1="3" y1="10" x2="21" y2="10" />
+              </svg>
+              {joinDate(profile.createdAt)} tarihinden beri
+            </span>
+          )}
+        </div>
       </div>
 
-      {/* ── Kimlik satırı ── */}
-      <div className="pf-identity">
-        <div className={`pf-avatar-wrap${fictionalCharacter ? " character-portrait-sparkles" : ""}`}>
-          {profile?.avatarUrl
-            ? <img src={profile.avatarUrl} alt={displayName} className={`pf-avatar${fictionalCharacter ? " character-portrait-ring" : ""}`} />
-            : <div className={`pf-avatar-placeholder${fictionalCharacter ? " character-portrait-ring" : ""}`}>{displayName.slice(0, 1).toUpperCase()}</div>
-          }
-          {isOwner && (
-            <button
-              className="pf-avatar-edit-btn"
-              onClick={() => setAvatarModal(true)}
-              title="Fotoğrafı düzenle"
-            >
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
-                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+      <div className="pf-stats-row">
+        <div className="pf-stat">
+          <span className="pf-stat-num">{fictionalCharacter ? (profile.postCount ?? 0) : published.length}</span>
+          <span className="pf-stat-label">{fictionalCharacter ? "Gönderi" : "Eser"}</span>
+        </div>
+        {isOwner && totalWords > 0 && (
+          <div className="pf-stat">
+            <span className="pf-stat-num">{fmtNum(totalWords)}</span>
+            <span className="pf-stat-label">Kelime</span>
+          </div>
+        )}
+        {isOwner && totalViews > 0 && (
+          <div className="pf-stat">
+            <span className="pf-stat-num">{fmtNum(totalViews)}</span>
+            <span className="pf-stat-label">Okunma</span>
+          </div>
+        )}
+        <div
+          className="pf-stat pf-stat--clickable"
+          onClick={() => followerCount > 0 && setFollowModal("followers")}
+        >
+          <span className="pf-stat-num">{fmtNum(followerCount)}</span>
+          <span className="pf-stat-label">Takipçi</span>
+        </div>
+        <div
+          className="pf-stat pf-stat--clickable"
+          onClick={() => followingCount > 0 && setFollowModal("following")}
+        >
+          <span className="pf-stat-num">{fmtNum(followingCount)}</span>
+          <span className="pf-stat-label">Takip</span>
+        </div>
+      </div>
+    </div>
+  );
+
+  const banner = (
+    <div className="pf-banner-wrap">
+      {!hasUniverseBanner && (profile?.bannerImage
+        ? <img src={profile.bannerImage} alt="" className="pf-banner-img" />
+        : <div className="pf-banner-placeholder" />
+      )}
+      {isOwner && (
+        <div className="pf-banner-actions">
+          {profile?.bannerImage && (
+            <button className="pf-banner-btn pf-banner-btn--danger" onClick={handleDeleteBanner} title="Kaldır">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <polyline points="3 6 5 6 21 6" />
+                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
               </svg>
             </button>
           )}
+          <label className="pf-banner-btn">
+            <input
+              type="file"
+              accept="image/*"
+              hidden
+              ref={bannerInputRef}
+              onChange={handleBannerUpload}
+              disabled={bannerUploading}
+            />
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+              <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+            </svg>
+            {bannerUploading ? "…" : "Kapak Değiştir"}
+          </label>
         </div>
+      )}
+    </div>
+  );
 
-        <div className="pf-name-block">
-          <h1 className="pf-username" data-tour="profil-baslik">{displayName}</h1>
-          <p className="pf-handle">@{fictionalCharacter ? getUsername(profile) : displayName.toLowerCase()}</p>
-          {fictionalCharacter && <span className="pf-character-label">
-            <Sparkles size={13} aria-hidden="true" /> Kurgusal karakter
-          </span>}
-        </div>
-
-        <div className="pf-header-actions">
-          {isOwner ? (
-            <>
-              <button className="pf-btn pf-btn--ghost" onClick={() => setActiveTab("edit")}>
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
-                  <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
-                </svg>
-                Düzenle
-              </button>
-              <button className="pf-btn pf-btn--ghost" onClick={() => navigate("/ayarlar")}>
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <circle cx="12" cy="12" r="3" />
-                  <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06-.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-                </svg>
-                Ayarlar
-              </button>
-              {profile?.blockedCharacterCount > 0 && <button className="pf-btn pf-btn--ghost" onClick={() => setFollowModal("blocked")}>
-                Engellenen karakterler
-              </button>}
-              <button className="pf-btn pf-btn--logout" onClick={() => setModal({ type: "logout" })}>
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-                  <polyline points="16 17 21 12 16 7" />
-                  <line x1="21" y1="12" x2="9" y2="12" />
-                </svg>
-                Çıkış
-              </button>
-            </>
-          ) : (
-            <>
-              {!profile?.isBlockedByMe && <button
-                className={`pf-btn ${isFollowing ? "pf-btn--follow-active" : "pf-btn--primary"}`}
-                onClick={handleFollow}
-                disabled={followLoading}
-              >
-                {isFollowing ? "Takip Ediliyor" : "Takip Et"}
-              </button>}
-              {fictionalCharacter && <button className="pf-btn pf-btn--ghost" onClick={handleCharacterBlock} disabled={followLoading}>
-                {profile.isBlockedByMe ? "Engeli Kaldır" : "Engelle"}
-              </button>}
-              <button
-                className="pf-btn pf-btn--ghost"
-                onClick={() => setReportModal({
-                  targetType: "user",
-                  targetId:   profile._id || profile.id,
-                  targetName: displayName,
-                  fictional: !!fictionalCharacter,
-                })}
-                title={fictionalCharacter ? "Bu karakteri şikayet et" : "Bu kullanıcıyı şikayet et"}
-                style={{ color: "var(--ink-4)", fontSize: ".78rem" }}
-              >
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/>
-                  <line x1="4" y1="22" x2="4" y2="15"/>
-                </svg>
-                Şikayet Et
-              </button>
-              <ImageReportButton kind="avatar" targetId={profile._id || profile.id} url={profile.avatarUrl} label="Profil görselini şikâyet et" />
-              <ImageReportButton kind="banner" targetId={profile._id || profile.id} url={profile.bannerImage} label="Banner görselini şikâyet et" />
-            </>
-          )}
-        </div>
+  const profileIdentity = (
+    <div className="pf-identity">
+      <div className={`pf-avatar-wrap${fictionalCharacter ? " character-portrait-sparkles" : ""}`}>
+        {profile?.avatarUrl
+          ? <img src={profile.avatarUrl} alt={displayName} className={`pf-avatar${fictionalCharacter ? " character-portrait-ring" : ""}`} />
+          : <div className={`pf-avatar-placeholder${fictionalCharacter ? " character-portrait-ring" : ""}`}>{displayName.slice(0, 1).toUpperCase()}</div>
+        }
+        {isOwner && (
+          <button
+            className="pf-avatar-edit-btn"
+            onClick={() => setAvatarModal(true)}
+            title="Fotoğrafı düzenle"
+          >
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+              <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+            </svg>
+          </button>
+        )}
       </div>
 
-      {/* ── Ana İçerik ── */}
+      <div className="pf-name-block">
+        <h1 className="pf-username" data-tour="profil-baslik">{displayName}</h1>
+        <p className="pf-handle">@{fictionalCharacter ? getUsername(profile) : displayName.toLowerCase()}</p>
+        {fictionalCharacter && <span className="pf-character-label">
+          <Sparkles size={13} aria-hidden="true" /> Kurgusal karakter
+        </span>}
+      </div>
+
+      <div className="pf-header-actions">
+        {isOwner ? (
+          <>
+            <button className="pf-btn pf-btn--ghost" onClick={() => setActiveTab("edit")}>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+              </svg>
+              Düzenle
+            </button>
+            <button className="pf-btn pf-btn--ghost" onClick={() => navigate("/ayarlar")}>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06-.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+              </svg>
+              Ayarlar
+            </button>
+            {profile?.blockedCharacterCount > 0 && <button className="pf-btn pf-btn--ghost" onClick={() => setFollowModal("blocked")}>
+              Engellenen karakterler
+            </button>}
+            <button className="pf-btn pf-btn--logout" onClick={() => setModal({ type: "logout" })}>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                <polyline points="16 17 21 12 16 7" />
+                <line x1="21" y1="12" x2="9" y2="12" />
+              </svg>
+              Çıkış
+            </button>
+          </>
+        ) : (
+          <>
+            {!profile?.isBlockedByMe && <button
+              className={`pf-btn ${isFollowing ? "pf-btn--follow-active" : "pf-btn--primary"}`}
+              onClick={handleFollow}
+              disabled={followLoading}
+            >
+              {isFollowing ? "Takip Ediliyor" : "Takip Et"}
+            </button>}
+            {fictionalCharacter && <button className="pf-btn pf-btn--ghost" onClick={handleCharacterBlock} disabled={followLoading}>
+              {profile.isBlockedByMe ? "Engeli Kaldır" : "Engelle"}
+            </button>}
+            <button
+              className="pf-btn pf-btn--ghost"
+              onClick={() => setReportModal({
+                targetType: "user",
+                targetId:   profile._id || profile.id,
+                targetName: displayName,
+                fictional: !!fictionalCharacter,
+              })}
+              title={fictionalCharacter ? "Bu karakteri şikayet et" : "Bu kullanıcıyı şikayet et"}
+              style={{ color: "var(--ink-4)", fontSize: ".78rem" }}
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/>
+                <line x1="4" y1="22" x2="4" y2="15"/>
+              </svg>
+              Şikayet Et
+            </button>
+            {!fictionalCharacter && profileImages.map(image => (
+              <ImageReportButton key={image.kind} {...image} targetId={profileId} />
+            ))}
+          </>
+        )}
+      </div>
+      {hasUniverseBanner && profileInfo}
+    </div>
+  );
+
+  const profileContent = (
+    <>
       <main className="pf-main">
 
-        <div className="pf-info-row">
-          <div className="pf-bio">
-            {(!fictionalCharacter || profile?.bio) && <p className={!profile?.bio ? "pf-bio-empty" : ""}>
-              {profile?.bio || "Henüz bir biyografi eklenmemiş."}
-            </p>}
-            <div className="pf-bio-meta">
-              {profile?.location && (
-                <span>
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" /><circle cx="12" cy="10" r="3" />
-                  </svg>
-                  {profile.location}
-                </span>
-              )}
-              {profile?.website && (
-                <span>
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <circle cx="12" cy="12" r="10" />
-                    <line x1="2" y1="12" x2="22" y2="12" />
-                    <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
-                  </svg>
-                  <a
-                    href={profile.website}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={e => e.stopPropagation()}
-                  >
-                    {profile.website.replace(/^https?:\/\//, "")}
-                  </a>
-                </span>
-              )}
-              {profile?.createdAt && (
-                <span>
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <rect x="3" y="4" width="18" height="18" rx="2" />
-                    <line x1="16" y1="2" x2="16" y2="6" /><line x1="8" y1="2" x2="8" y2="6" />
-                    <line x1="3" y1="10" x2="21" y2="10" />
-                  </svg>
-                  {joinDate(profile.createdAt)} tarihinden beri
-                </span>
-              )}
-            </div>
-          </div>
-
-          <div className="pf-stats-row">
-            <div className="pf-stat">
-              <span className="pf-stat-num">{fictionalCharacter ? (profile.postCount ?? 0) : published.length}</span>
-              <span className="pf-stat-label">{fictionalCharacter ? "Gönderi" : "Eser"}</span>
-            </div>
-            {isOwner && totalWords > 0 && (
-              <div className="pf-stat">
-                <span className="pf-stat-num">{fmtNum(totalWords)}</span>
-                <span className="pf-stat-label">Kelime</span>
-              </div>
-            )}
-            {isOwner && totalViews > 0 && (
-              <div className="pf-stat">
-                <span className="pf-stat-num">{fmtNum(totalViews)}</span>
-                <span className="pf-stat-label">Okunma</span>
-              </div>
-            )}
-            <div
-              className="pf-stat pf-stat--clickable"
-              onClick={() => followerCount > 0 && setFollowModal("followers")}
-            >
-              <span className="pf-stat-num">{fmtNum(followerCount)}</span>
-              <span className="pf-stat-label">Takipçi</span>
-            </div>
-            <div
-              className="pf-stat pf-stat--clickable"
-              onClick={() => followingCount > 0 && setFollowModal("following")}
-            >
-              <span className="pf-stat-num">{fmtNum(followingCount)}</span>
-              <span className="pf-stat-label">Takip</span>
-            </div>
-          </div>
-        </div>
+        {!hasUniverseBanner && profileInfo}
 
         {/* ── Sekmeler ── */}
         <div className="pf-tabs">
@@ -1491,6 +1502,7 @@ export default function ProfilePage() {
         {visibleTab === "log" && (profile?.isBlockedByMe
           ? <div className="pf-empty"><p>Bu karakteri engelledin.</p></div>
           : <LogTab key={profileId} userId={profileId} isOwner={isOwner} works={works} targetLogId={searchParams.get("log")}
+              targetScrollBlock={hasUniverseBanner ? "start" : undefined}
               emptyMessage={fictionalCharacter ? "Bu karakter henüz bir günlük girdisi paylaşmamış." : undefined} />)}
 
         {fictionalCharacter?.work && visibleTab === "works" && (
@@ -1707,7 +1719,7 @@ export default function ProfilePage() {
               </div>
             </div>
           ) : (
-            <div style={{ maxWidth: 520 }}>
+            <div className="pf-about" style={{ maxWidth: 520 }}>
               <p style={{
                 fontFamily: "'Lora', serif", fontSize: ".93rem",
                 color: "var(--ink-2)", fontStyle: "italic", lineHeight: 1.7,
@@ -1721,7 +1733,30 @@ export default function ProfilePage() {
         {!fictionalCharacter && <div className="pf-page-footer"><p>Her kalem bir hikâye taşır.</p></div>}
       </main>
 
-      <Footer />
+      {hasUniverseBanner ? (
+        <footer className="pf-universe-footer">
+          <Footer style={{ color: "inherit", marginTop: 0 }} />
+          <nav aria-label="Yasal bağlantılar">
+            <Link to="/kullanim-sartlari">Kullanım Şartları</Link>
+            <Link to="/gizlilik">Gizlilik Politikası</Link>
+            <Link to="/etik-kurallar">Etik Kurallar</Link>
+          </nav>
+        </footer>
+      ) : <Footer />}
+    </>
+  );
+
+  return (
+    <div className={`pf-root${fictionalCharacter ? " pf-root--character" : ""}${hasUniverseBanner ? " pf-root--universe" : ""}`}>
+      <TopBar />
+      {hasUniverseBanner && <img src={profile.bannerImage} alt="" className="pf-universe-backdrop" />}
+      {banner}
+      {profileIdentity}
+      {hasUniverseBanner ? (
+        <section className="pf-universe-content" aria-label="Profil içeriği" tabIndex={0}>
+          {profileContent}
+        </section>
+      ) : profileContent}
 
       {/* ════ MODALLER ════ */}
       {avatarModal && (

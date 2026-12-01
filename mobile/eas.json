@@ -4,7 +4,13 @@
     "development": { "developmentClient": true, "distribution": "internal", "env": { "ACB_ALLOW_HTTP": "1" } },
     "simulator": { "extends": "development", "ios": { "simulator": true } },
     "preview": { "distribution": "internal", "android": { "buildType": "apk" } },
-    "production": { "autoIncrement": true, "env": { "ACB_ALLOW_HTTP": "0" } }
+    "production": {
+      "autoIncrement": true,
+      "env": {
+        "ACB_ALLOW_HTTP": "0",
+        "EXPO_PUBLIC_API_URL": "https://acb-atolyesi-production.up.railway.app/api"
+      }
+    }
   },
   "submit": { "production": {} }
 }

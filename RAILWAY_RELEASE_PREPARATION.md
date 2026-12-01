@@ -126,6 +126,18 @@ Railway path: **`/api/ready`**, timeout **300 s**. Mongo connected + ping başar
 
 `/api/health` liveness'tır; DB hazır olmasa da çalışan process için 200 olabilir. Railway deployment healthcheck sürekli DB monitörü değildir; deploy sonrasındaki readiness kesintileri ayrı izlenmelidir. [Healthcheck belgesi](https://docs.railway.com/deployments/healthchecks), [deployment sonrası monitoring ayrımı](https://docs.railway.com/guides/roll-back-bad-deploy).
 
+### Mobil karakter akışı
+
+30 Kasım 2026 kontrolünde `acb-atolye7-production.up.railway.app` sağlık ve içerik isteklerinde Railway katmanından `Application not found` döndürdü. `acb-atolyesi-production.up.railway.app` adresindeki `/api/ready` canlı sürümü `eda8575b8c25a3e24c12189b7a8ac365a530ecfd` olarak bildirdi. Bu sürümde karakter rotaları yok. Rotalar ilk olarak `cb17dd0` ile eklendi. Mobil Beta'nın etkin hesap filtresi ve eser bilgisi de yayımlanacak backend commit'inde yer almalı.
+
+Sunucu açılışında `unique_user_email` indeksi hazırlanır. Eski `email_1` indeksi varsa beklenen tanımı doğrulandıktan sonra kaldırılır. Bu geçiş, mevcut hesapları korurken birden fazla e-postasız karakter hesabının onaylanabilmesini sağlar.
+
+EAS production profili çalışan Railway adresinin `/api` kökünü kullanır. Backend sürümü yayımlandıktan sonra aşağıdaki komut doğrulanan SHA, mobil yapılandırma ve iki karakter rotasını kontrol eder. Yayım öncesi beklenen değer, paketlenen backend commit'inin tam SHA'sıdır.
+
+```powershell
+node scripts/check-mobile-release.mjs <tam-backend-commit-sha>
+```
+
 ## H. Draining / sleep
 
 Config **20 s**, kod deadline'ı **10 s**. SIGTERM/SIGINT: yeni worker tick'i durdurulur, HTTP ve mevcut Spotlight işi drain edilir, Mongo disconnect, başarılı exit 0. Deadline aşılırsa bağlantılar kapanır ve exit 1. 20 s platform buffer'ı uygulamaya 10 s deadline ve kapanış payı bırakır. `drainingSeconds` resmi schema'da geçerlidir; variable ile alternatif `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` varsa çelişki bırakmayın. [Railway lifecycle değişkenleri](https://docs.railway.com/variables/reference).

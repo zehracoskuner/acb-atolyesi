@@ -3,6 +3,7 @@ import mongoose   from "mongoose";
 import Report     from "../models/Report.js";
 import Comment    from "../models/Comment.js";
 import InlineComment from '../models/InlineComment.js';
+import LogComment from '../models/LogComment.js';
 import { commentTarget } from '../services/commentTarget.js';
 import User       from "../models/User.js";
 import { notifyWarning, notifyCommentRemoved } from "../services/notificationService.js";
@@ -68,7 +69,9 @@ async function populateTarget(report) {
         .lean();
       const inline = !comment ? await InlineComment.findById(r.targetId).select('content status author workId chapterId')
         .populate('author', 'kullaniciAdi avatarUrl email').populate('workId', 'title').populate('chapterId', 'title order').lean() : null;
-      r.targetObj = comment || (inline ? { ...inline, work: inline.workId, chapter: inline.chapterId } : null);
+      r.targetObj = comment || (inline ? { ...inline, work: inline.workId, chapter: inline.chapterId } :
+        await LogComment.findById(r.targetId).select('content author log')
+          .populate('author', 'kullaniciAdi avatarUrl email').lean());
 
     } else if (r.targetType === "work") {
       const Work = (await import("../models/Work.js")).default;
@@ -182,7 +185,10 @@ router.delete("/:id/comment", async (req, res) => {
       return res.status(400).json({ message: "Bu şikayet bir yorum şikayeti değil." });
 
     const comment = await commentTarget(rapor.targetId);
-    if (comment?.constructor.modelName === 'InlineComment') {
+    if (comment?.log) {
+      await comment.deleteOne();
+      notifyCommentRemoved({ recipientId: comment.author }).catch(console.error);
+    } else if (comment?.constructor.modelName === 'InlineComment') {
       comment.status = 'rejected';
       comment.reviewNote = req.body?.reason?.trim() || 'Şikâyet sonucu kaldırıldı';
       await comment.save();

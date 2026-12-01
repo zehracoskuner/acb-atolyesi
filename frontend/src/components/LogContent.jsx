@@ -2,9 +2,26 @@ import MentionInput from "./MentionInput";
 import MentionText from "./MentionText";
 import { useRef, useState } from "react";
 import { apiPatch, apiDelete } from "../lib/api";
+import { useMembership } from "../lib/membershipContext";
+import { useReport } from "../hooks/useReport";
+import ReportModal from "./ReportModal";
 import "../styles/LogContent.css";
 
-export default function LogContent({ content, mentions = [], endpoint, maxLength = 500, canEdit, canDelete, onUpdated, onDeleted, className, children }) {
+function LogCommentReport({ comment }) {
+  const membership = useMembership();
+  const { reportProps, openReport } = useReport();
+  const viewerId = membership?.user?._id || membership?.user?.id;
+  const author = comment.author;
+  if (!viewerId || !author?._id || author.accountType === "character" || String(author._id) === String(viewerId)) return null;
+  return <>
+    <button type="button" onClick={() => {
+      if (membership.requireMember()) openReport("comment", comment._id);
+    }}>Yorumu şikâyet et</button>
+    {reportProps.isOpen && <ReportModal {...reportProps} />}
+  </>;
+}
+
+export default function LogContent({ content, mentions = [], endpoint, maxLength = 500, canEdit, canDelete, comment, onUpdated, onDeleted, className, children }) {
   const [saved, setSaved] = useState(null);
   const [savedMentions, setSavedMentions] = useState(null);
   const Editor = MentionInput;
@@ -45,6 +62,7 @@ export default function LogContent({ content, mentions = [], endpoint, maxLength
       <div className="log-content-actions">
         {canEdit && <button type="button" disabled={busy} onClick={() => { setDraft(saved ?? content); setEditing(true); setConfirmDelete(false); setError(""); }}>Düzenle</button>}
         {canDelete && !confirmDelete && <button type="button" disabled={busy} onClick={() => { setConfirmDelete(true); setError(""); }}>Sil</button>}
+        {comment && <LogCommentReport comment={comment} />}
       </div>
     </>}
     {confirmDelete && <div className="log-content-confirm" role="group" aria-label={`${label} silme onayı`}>

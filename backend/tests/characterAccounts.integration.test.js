@@ -620,8 +620,19 @@ describe.skipIf(!uri)("character accounts with an isolated replica set", () => {
     });
     expect(profile.user).not.toHaveProperty("email");
     expect(await User.findById(created.data.user).lean()).toMatchObject({ accountType: "character", role: "character", bio: "" });
+    const pilotPost = await Log.create({ author: created.data.user, content: "Pilot günlüğü.", visibility: "public" });
+    const pilotFeed = "/public/characters-online/logs?activeOnly=1";
+    const pilotDirectory = "/public/characters-online?activeOnly=1";
+    expect((await request(pilotFeed)).data.items).toMatchObject([{
+      _id: String(pilotPost._id), author: { displayName: "Ada" },
+      fictionalCharacter: { name: "Ada", work: { _id: String(pilotWork._id) } },
+    }]);
+    expect((await request(pilotDirectory)).data.items).toMatchObject([{ id: created.data.user }]);
     const change = status => request(`${management}/profiles/${created.data.user}/activity`, { token, method: "PATCH", body: { status } });
     expect((await change("paused")).data.status).toBe("paused");
+    expect((await request(pilotFeed)).data.items).toEqual([]);
+    expect((await request(pilotDirectory)).data.items).toEqual([]);
+    expect((await request("/public/characters-online/logs")).data.items).toMatchObject([{ _id: String(pilotPost._id) }]);
     expect((await change("active")).data.status).toBe("active");
     await Work.updateOne({ _id: pilotWork._id }, { $set: { status: "draft" } });
     expect((await change("paused")).status).toBe(200);

@@ -104,7 +104,7 @@ export function InlineComments({ logId, isLoggedIn, onCountChange, logAuthorId }
 
                   </div>
                   <LogContent content={c.content} mentions={c.mentions} endpoint={`/logs/${logId}/comments/${c._id}`} className="feed-comments-text"
-                    canEdit={isOwn} canDelete={isOwn || (myId && String(logAuthorId) === String(myId))}
+                    canEdit={isOwn} canDelete={isOwn || (myId && String(logAuthorId) === String(myId))} comment={c}
                     onUpdated={updated => { setComments(prev => prev.map(item => item._id === updated._id ? updated : item)); setReplyTo(current => current?._id === updated._id ? updated : current); }}
                     onDeleted={() => handleDelete(c._id)}><LogReplyMention comment={c} parent={parent} /></LogContent>
                   <button type="button" className="log-reply-button" disabled={posting} onClick={() => {

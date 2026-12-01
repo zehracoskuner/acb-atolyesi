@@ -25,7 +25,10 @@ router.use("/works/:id/character-guide", publicCharacterGuide);
 router.get("/characters-online/logs", async (req, res, next) => {
   try {
     const { page } = listPage(req.query);
-    const { items, hasMore } = await readFeed({ viewerId: req.user?.id, blockedCharacters: req.user?.blockedCharacters, scope: "characters", page });
+    const { items, hasMore } = await readFeed({
+      viewerId: req.user?.id, blockedCharacters: req.user?.blockedCharacters,
+      scope: "characters", page, activeCharactersOnly: req.query.activeOnly === "1",
+    });
     res.json({ items, hasMore });
   } catch (error) { next(error); }
 });
@@ -33,7 +36,10 @@ router.get("/characters-online/logs", async (req, res, next) => {
 router.get("/characters-online", async (req, res, next) => {
   try {
     const { page, limit } = listPage(req.query, 12);
-    const profiles = await CharacterProfile.find({ status: { $ne: "archived" }, user: { $nin: req.user?.blockedCharacters || [] } }).select("characterName displayName user work")
+    const profiles = await CharacterProfile.find({
+      status: req.query.activeOnly === "1" ? "active" : { $ne: "archived" },
+      user: { $nin: req.user?.blockedCharacters || [] },
+    }).select("characterName displayName user work")
       .populate({ path: "user", select: "kullaniciAdi avatarUrl", match: { accountType: CHARACTER_ACCOUNT } })
       .populate({ path: "work", select: "title", match: { status: "published" } })
       .sort({ _id: -1 }).skip((page - 1) * limit).limit(limit + 1).lean();
