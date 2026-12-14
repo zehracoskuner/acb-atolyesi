@@ -26,7 +26,7 @@ export default function cookieOrigin(req, res, next) {
     try { source = new URL(req.get('Referer')).origin; } catch { source = 'null'; }
   }
   if ((source && !allowedOrigins().includes(source)) ||
-      (!source && (req.cookies?.token || req.get('Sec-Fetch-Site') === 'cross-site'))) {
+      (!source && (req.cookies?.token || req.get('Sec-Fetch-Site')))) {
     return res.status(403).json({ code: 'ORIGIN_REJECTED', message: 'İsteğin kaynağı doğrulanamadı.' });
   }
   next();

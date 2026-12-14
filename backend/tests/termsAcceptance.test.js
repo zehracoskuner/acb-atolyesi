@@ -27,7 +27,7 @@ const id = "000000000000000000000001";
 const valid = { termsAccepted: true, termsVersion: TERMS_VERSION };
 let user, writes, server, base, token;
 function query(value) {
-  const chain = { select: () => chain, lean: () => chain, then: (resolve, reject) => Promise.resolve(value).then(resolve, reject) };
+  const chain = { select: () => chain, lean: () => chain, limit: () => chain, then: (resolve, reject) => Promise.resolve(value).then(resolve, reject) };
   return chain;
 }
 function matches(row, filter) {
@@ -40,6 +40,7 @@ function matches(row, filter) {
 }
 beforeAll(async () => {
   vi.stubEnv("JWT_SECRET", randomBytes(32).toString("hex"));
+  vi.stubEnv("GOOGLE_CLIENT_ID", "test-client");
   const app = express();
   app.use(express.json(), cookieParser());
   app.use("/api/auth", router);
@@ -60,7 +61,7 @@ beforeEach(() => {
   writes = [];
   vi.spyOn(User, "findById").mockImplementation(key => query(String(key) === id ? user : null));
   vi.spyOn(User, "exists").mockImplementation(async filter => user && matches(user, filter) ? { _id: user._id } : null);
-  vi.spyOn(User, "find").mockImplementation(() => query([]));
+  vi.spyOn(User, "find").mockImplementation(filter => query(user && matches(user, filter) ? [user] : []));
   vi.spyOn(User, "findOne").mockImplementation(filter => query(user && matches(user, filter) ? user : null));
   vi.spyOn(User, "create").mockImplementation(async value => {
     writes.push(value);
@@ -193,7 +194,7 @@ describe("explicit consent over HTTP (real routes/auth, isolated storage and ext
 
   it("Google upsert creates only a pending account without fabricated acceptance", async () => {
     user = null;
-    const google = await googleUpsert({ email: "google@example.test", googleId: "google-id" });
+    const google = await googleUpsert({ email: "google@example.test", googleId: "google-id", emailVerified: true });
     token = await createNativeSession(google);
     expect(google.profileComplete).toBe(false);
     expect((await request('/auth/me', undefined, token, 'GET')).body.user.canChooseUsername).toBe(true);

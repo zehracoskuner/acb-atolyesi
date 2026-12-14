@@ -8,6 +8,7 @@ import ChapterLike from "../models/ChapterLike.js";
 import CharacterProfile from "../models/CharacterProfile.js";
 import { CHARACTER_ACCOUNT } from "../config/accountTypes.js";
 import { logCommentCounts } from "./logCommentCounts.js";
+import { visibleJournal } from "./logAccess.js";
 
 const PAGE_SIZE = 15;
 const publicWork = { status: "published", isAnonymous: { $ne: true } };
@@ -16,7 +17,10 @@ const workFields = { _id: 1, title: 1, coverImage: 1 };
 export function parseFeedQuery(query) {
   const scope = query.scope ?? "public";
   const page = query.page ?? "1";
-  if (Object.keys(query).some(key => !["scope", "page", "cursor"].includes(key)) ||
+  // Released Android APKs add a WHATWG-fetch cache timestamp to GET URLs.
+  const cacheStamp = query._;
+  if (Object.keys(query).some(key => !["scope", "page", "cursor", "_"].includes(key)) ||
+      (cacheStamp !== undefined && (typeof cacheStamp !== "string" || !/^\d{1,16}$/.test(cacheStamp))) ||
       !["public", "following", "mixed"].includes(scope) || typeof page !== "string" ||
       !/^[1-9]\d*$/.test(page) || !Number.isSafeInteger(Number(page)) || Number(page) > 100000) {
     throw Object.assign(new Error("Geçersiz akış kapsamı veya sayfa."), { status: 400 });
@@ -43,7 +47,7 @@ export async function readFeed({ viewerId, blockedCharacters = [], scope = 'publ
     : { visibility: "public" };
   // Merge before paginating: no per-source cap, no lost items beyond page four.
   const pipeline = [
-    { $match: logFilter },
+    { $match: { ...logFilter, ...visibleJournal } },
     ...(blockedCharacters.length ? [{ $match: { author: { $nin: blockedCharacters } } }] : []),
     { $lookup: { from: CharacterProfile.collection.name, localField: "author", foreignField: "user", as: "character",
       pipeline: [{ $project: { _id: 0, status: 1, displayName: 1, characterName: 1, work: 1 } }] } },

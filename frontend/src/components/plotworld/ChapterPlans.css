@@ -1,0 +1,110 @@
+.pw-chapter-plans {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.pw-chapter-plans-content {
+  max-width: 1120px;
+  margin-inline: auto;
+  padding: clamp(16px, 3vw, 36px);
+  padding-bottom: 64px;
+}
+
+.pw-chapter-plans-header {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-bottom: 20px;
+}
+
+.pw-chapter-plans-header h2 {
+  margin: 0;
+  font: 600 clamp(22px, 3vw, 28px)/1.25 "Lora", Georgia, serif;
+}
+
+.pw-chapter-plans-header span {
+  color: var(--pw-muted);
+  font-size: 14px;
+}
+
+.pw-chapter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr));
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pw-chapter-card,
+.pw-chapter-plans-empty {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--pw-border);
+  border-radius: 12px;
+  background: var(--pw-surface);
+}
+
+.pw-chapter-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pw-chapter-number {
+  color: var(--pw-accent);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.pw-chapter-card h3 {
+  margin: 3px 0 0;
+  color: var(--pw-ink);
+  font: 600 17px/1.4 "Lora", Georgia, serif;
+  overflow-wrap: anywhere;
+}
+
+.pw-chapter-card textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 132px;
+  flex: 1 0 auto;
+  padding: 10px 12px;
+  resize: vertical;
+  border: 1px solid var(--pw-border);
+  border-radius: 8px;
+  background: var(--pw-soft);
+  color: var(--pw-ink);
+  font: inherit;
+  line-height: 1.5;
+}
+
+.pw-chapter-card textarea::placeholder { color: var(--pw-muted); }
+
+.pw-chapter-card-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--pw-accent);
+  font-size: 13px;
+}
+
+.pw-chapter-card-footer button { margin-inline-start: auto; min-height: 44px; }
+.pw-chapter-card-footer button:disabled { opacity: .65; cursor: default; }
+.pw-chapter-feedback-error { color: #8f3225; }
+
+.pw-chapter-conflict {
+  color: var(--pw-muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.pw-chapter-conflict summary { cursor: pointer; }
+.pw-chapter-conflict p { margin: 8px 0 0; white-space: pre-wrap; }
+
+.pw-chapter-plans-empty p { margin: 0 0 14px; color: var(--pw-muted); }
+.pw-chapter-plans-empty a { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; }

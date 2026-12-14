@@ -1,7 +1,6 @@
 ﻿import Report from '../models/Report.js';
 import Work from '../models/Work.js';
 import Chapter from '../models/Chapter.js';
-import Comment from '../models/Comment.js';
 import { commentTarget } from './commentTarget.js';
 import { notifyReport } from './notificationService.js';
 

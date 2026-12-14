@@ -10,6 +10,9 @@ import Chapter from '../models/Chapter.js';
 import Log from '../models/Log.js';
 import Comment from '../models/Comment.js';
 import Library from '../models/Library.js';
+import ReadingList from '../models/ReadingList.js';
+import ReadingProgress from '../models/ReadingProgress.js';
+import Likes from '../models/Likes.js';
 import LogComment from '../models/LogComment.js';
 import feedRouter from '../routes/feed.js';
 import worksRouter from '../routes/works.js';
@@ -18,6 +21,8 @@ import publicRouter from '../routes/public.js';
 import libraryRouter from '../routes/library.js';
 import { createNativeSession } from '../services/authSession.js';
 import { newTermsAcceptance } from '../config/terms.js';
+import { explorePolicy } from '../config/explore.js';
+import { rankEligibleExploreWorks, readExplorePreference } from '../services/exploreRecommendations.js';
 
 vi.mock('../services/notificationService.js', () => ({ notifyFollow: vi.fn(async () => {}) }));
 let mongo, server, base, author, reader;
@@ -33,7 +38,7 @@ beforeAll(async () => {
 afterAll(async () => { if (server) await new Promise(resolve => server.close(resolve)); await mongoose.disconnect(); await mongo?.stop(); vi.unstubAllEnvs(); });
 afterEach(() => vi.restoreAllMocks());
 beforeEach(async () => {
-  await Promise.all([User, Work, Chapter, Log, Comment, Library, LogComment].map(m => m.deleteMany({})));
+  await Promise.all([User, Work, Chapter, Log, Comment, Library, LogComment, ReadingList, ReadingProgress, Likes].map(m => m.deleteMany({})));
   [author, reader] = await User.create(['writer', 'reader'].map(name => ({ email: `${name}@discovery.test`, kullaniciAdi: name, birthYear: 1990, ...newTermsAcceptance() })));
 });
 async function request(path, user, method = 'GET', body) {
@@ -149,4 +154,111 @@ it('a writer lookup failure does not break independent book discovery', async ()
   vi.spyOn(Log, 'aggregate').mockImplementation(() => { throw new Error('isolated service failure'); });
   expect((await request('/feed/writers')).status).toBe(500);
   const works = await request('/works/discover?sort=updated'); expect(works.status).toBe(200); expect(works.body.items).toHaveLength(1);
+});
+
+it('supports Turkish title, genre, keyword and author search without revealing anonymous authors', async () => {
+  await User.updateOne({ _id: author._id }, { kullaniciAdi: 'IşılDeniz' });
+  const titled = await book('İstanbul’da Şafak ve çok uzun bir eser ismi', { tags: ['Gizem', 'Öykü'] });
+  const anonymous = await book('Başka Bir Gece', { universe: { genres: ['Gotik'] } });
+  await Work.collection.updateOne({ _id: anonymous.work._id }, { $set: { isAnonymous: true } });
+  for (const term of ['istanbul', 'ŞAFAK', 'gİZEM', 'FANTASTİK', 'ışıldeniz']) {
+    const { body } = await request(`/works/discover?catalog=1&q=${encodeURIComponent(term)}`);
+    expect(body.items.map(item => item._id), term).toEqual([String(titled.work._id)]);
+    expect(body.catalog).toMatchObject({ availableCount: 2, stage: 'small' });
+    expect(body.catalog.genres).toEqual([{ genre: 'Fantastik', count: 1 }, { genre: 'Gotik', count: 1 }]);
+  }
+  expect((await request('/search/works?q=%C3%B6yk%C3%BC')).body.items[0]._id).toBe(String(titled.work._id));
+  expect((await request('/works/discover?catalog=1&genre=Gotik')).body.items[0].author).toBeNull();
+});
+
+it('uses current public publication and revision dates and applies catalog access before counting', async () => {
+  const [earlier, later, held, restricted, blocked] = await Promise.all([
+    book('Earlier in print'), book('Later in print'), book('Moderated'), book('Mature', { contentWarning: true }), book('Blocked'),
+  ]);
+  const past = new Date('2024-01-01'), newer = new Date('2024-03-01'), revised = new Date('2024-05-01');
+  const blockedAuthor = await User.create({ email: 'blocked@discovery.test', kullaniciAdi: 'blockedwriter' });
+  await Promise.all([
+    Chapter.updateOne({ _id: earlier.chapter._id }, { firstPublishedAt: past }),
+    Chapter.updateOne({ _id: later.chapter._id }, { firstPublishedAt: newer }),
+    Chapter.updateOne({ _id: held.chapter._id }, { status: 'rejected', moderationHold: true }),
+    Work.updateOne({ _id: earlier.work._id }, { updatedAt: new Date('2025-01-01') }, { timestamps: false }),
+    Work.updateOne({ _id: blocked.work._id }, { user: blockedAuthor._id }),
+    User.updateOne({ _id: reader._id }, { blockedCharacters: [blockedAuthor._id], birthYear: 2012 }),
+  ]);
+  const browse = sort => request(`/works/discover?catalog=1&sort=${sort}`, reader);
+  const updated = await browse('updated');
+  expect(updated.body.items.map(item => item.title)).toEqual(['Later in print', 'Earlier in print']);
+  expect(updated.body.catalog.availableCount).toBe(2);
+  // The existing live snapshot remains available while its replacement waits for review.
+  await Chapter.updateOne({ _id: earlier.chapter._id }, { reviewStatus: 'pending_review', moderationHold: true });
+  expect((await browse('updated')).body.items.map(item => item.title)).toEqual(['Later in print', 'Earlier in print']);
+  await Chapter.updateOne({ _id: earlier.chapter._id }, { lastPublicRevisionAt: revised });
+  expect((await browse('updated')).body.items[0]).toMatchObject({
+    title: 'Earlier in print', firstPublishedAt: past.toISOString(), lastPublishedUpdateAt: revised.toISOString(),
+  });
+  expect((await browse('newest')).body.items.map(item => item.title)).toEqual(['Later in print', 'Earlier in print']);
+});
+
+it('paginates a 1000-work catalog without duplicate IDs or bundling irrelevant data', async () => {
+  const fixtures = Array.from({ length: 1000 }, (_, i) => ({
+    _id: new mongoose.Types.ObjectId(), chapterId: new mongoose.Types.ObjectId(), name: `Catalog title ${i}`,
+  }));
+  const date = new Date('2024-01-01');
+  await Work.collection.insertMany(fixtures.map(row => ({ _id: row._id, user: author._id, title: row.name, status: 'published',
+    universe: { genres: ['Fantastik'] }, publishedChapterIds: [row.chapterId], createdAt: date, updatedAt: date })));
+  await Chapter.collection.insertMany(fixtures.map(row => ({ _id: row.chapterId, work: row._id, status: 'published',
+    firstPublishedAt: date, draftContent: { content: 'PRIVATE DRAFT' } })));
+  const books = [];
+  for (let start = 1; start <= 20; start += 5) {
+    const pages = await Promise.all(Array.from({ length: 5 }, (_, n) => request(`/works/discover?catalog=1&limit=50&page=${start + n}`)));
+    for (const { body } of pages) {
+      expect(body.pagination).toMatchObject({ total: 1000, totalPages: 20 });
+      expect(body.items).toHaveLength(50);
+      expect(JSON.stringify(body)).not.toContain('PRIVATE DRAFT');
+      books.push(...body.items.map(item => item._id));
+    }
+    if (start === 1) {
+      expect(pages[0].body.catalog).toMatchObject({ availableCount: 1000, stage: 'advanced', features: { collections: false } });
+      expect(pages[1].body).not.toHaveProperty('catalog');
+    }
+  }
+  expect(new Set(books).size).toBe(1000);
+}, 30000);
+
+it('keeps the preference prototype private and revalidates cached candidate IDs', async () => {
+  const viewer = { id: String(reader._id) };
+  const policy = explorePolicy({ EXPLORE_PERSONALIZED_ENABLED: 'true' });
+  const viewerContext = { viewer, catalogSize: 51, policy, enabled: true };
+  const [read, saved, liked, fresh, second, sameAuthor, withdrawn, adult, hidden] = await Promise.all([
+    ...['Read', 'Saved', 'Liked', 'Fresh', 'Second', 'Third', 'Withdrawn'].map(title => book(title)),
+    book('Age restricted', { contentWarning: true }), book('Hidden'),
+  ]);
+  await User.updateOne({ _id: reader._id }, { birthYear: 2010 });
+  expect(await readExplorePreference(viewerContext)).toBeNull();
+  await Log.create({ author: reader._id, content: 'PRIVATE JOURNAL', visibility: 'private' });
+  await Comment.create({ author: reader._id, work: fresh.work._id, content: 'DISTINCT NEGATIVE SENTIMENT', status: 'published' });
+  await ReadingProgress.create({ user: reader._id, story: read.work._id, chapter: read.chapter._id, chapterNumber: 1,
+    chapterTitle: 'PRIVATE PROGRESS TITLE', scrollPosition: 100 });
+  await Library.create({ user: reader._id, work: saved.work._id });
+  await Likes.create({ user: reader._id, work: liked.work._id });
+  const preference = await readExplorePreference(viewerContext);
+  expect([...preference.interactedWorkIds].sort()).toEqual([read, saved, liked].map(row => String(row.work._id)).sort());
+  expect(await readExplorePreference({ ...viewerContext, enabled: false })).toBeNull();
+  expect(await readExplorePreference({ ...viewerContext, catalogSize: 50 })).toBeNull();
+  expect(await readExplorePreference({ ...viewerContext, resetAt: Date.now() + 1000 })).toBeNull();
+
+  await Promise.all([Work.updateOne({ _id: withdrawn.work._id }, { status: 'draft' }),
+    Chapter.updateOne({ _id: hidden.chapter._id }, { status: 'rejected', moderationHold: true })]);
+  const candidateIds = [read, fresh, second, sameAuthor, withdrawn, adult, hidden].map(row => String(row.work._id));
+  const ranking = { viewer, candidateIds, preference, policy, enabled: true };
+  const ids = await rankEligibleExploreWorks(ranking);
+  expect(ids).toHaveLength(2);
+  expect(ids.every(id => [fresh, second, sameAuthor].some(row => String(row.work._id) === id))).toBe(true);
+  expect(await rankEligibleExploreWorks({ ...ranking, enabled: false })).toEqual([]);
+  expect(await rankEligibleExploreWorks({ ...ranking, resetAt: Date.now() })).toEqual([]);
+  const publicCatalog = await request('/works/discover?catalog=1', reader);
+  expect(JSON.stringify(publicCatalog.body)).not.toMatch(/PRIVATE|DISTINCT NEGATIVE|interactedWorkIds|personalized/);
+  await User.deleteOne({ _id: reader._id });
+  expect(await readExplorePreference(viewerContext)).toBeNull();
+  expect(await rankEligibleExploreWorks(ranking)).toEqual([]);
 });

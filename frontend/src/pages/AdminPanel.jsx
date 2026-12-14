@@ -3,9 +3,10 @@ import ChapterMedia from "../components/ChapterMedia";
 import ReportCase from "../components/ReportCase";
 import AdminFeedback from "../components/AdminFeedback";
 import AdminCharactersOnline from "../components/AdminCharactersOnline";
+import AdminLiveWritingEvents from "../components/AdminLiveWritingEvents";
 // src/pages/AdminPanel.jsx
 import { useState, useEffect, useCallback } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { adminGet, adminPut, adminPatch, adminDelete, apiGet, apiPut, apiPost, apiDelete } from "../lib/api";
 
 /* ══════════════════════════════════════════════
@@ -1542,13 +1543,16 @@ const NAV_ITEMS = [
   { id:"review", icon:"◎", label:"Yayın onayı bekleyenler", section:"İçerik yönetimi", badgeKey:"reviewQueue", badgeColor:"orange" },
   { id:"stories", icon:"◉", label:"Eserler", section:"İçerik yönetimi" },
   { id:"characters-online", icon:"✦", label:"Karakterler Çevrimiçi", section:"İçerik yönetimi" },
+  { id:"live-writing-events", icon:"✎", label:"Canlı Yazı Atölyesi", section:"İçerik yönetimi" },
   { id:"users", icon:"♙", label:"Kullanıcılar", section:"Yönetim" },
   { id:"dashboard", icon:"◈", label:"Genel bakış", section:"Yönetim" },
 ];
 
 export default function AdminPanel() {
   const navigate = useNavigate();
-  const [page, setPage] = useState("copyright");
+  const { search } = useLocation();
+  const [page, setPage] = useState(() => new URLSearchParams(search).get('section') === 'live-writing-events' ? 'live-writing-events' : 'copyright');
+  const [liveTheme, setLiveTheme] = useState(() => globalThis.document?.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
   const { stats, loading: statsLoading, refetch: refetchStats } = useStats();
 
   useEffect(() => {
@@ -1564,9 +1568,10 @@ export default function AdminPanel() {
   const sections = [...new Set(NAV_ITEMS.map(n => n.section))];
 
   const pageTitle = NAV_ITEMS.find(item => item.id === page)?.label;
+  const live = page === "live-writing-events";
 
   return (
-    <div className="adm-root">
+    <div className={`adm-root${live ? ` adm-root--live${liveTheme === 'light' ? ' adm-root--live-light' : ''}` : ''}`}>
       <aside className="adm-sidebar">
         <div className="adm-logo">
           <span className="adm-logo-eyebrow">ACB Atölyesi</span>
@@ -1608,6 +1613,9 @@ export default function AdminPanel() {
           <h1 className="adm-page-title">{pageTitle}</h1>
           <span className="adm-topbar-meta">
             {new Date().toLocaleDateString("tr-TR", { weekday:"long", day:"numeric", month:"long" })}
+            {live && <button className="adm-btn adm-live-theme" onClick={() => setLiveTheme(current => current === 'light' ? 'dark' : 'light')}>
+              {liveTheme === 'light' ? 'Koyu tema' : 'Açık tema'}
+            </button>}
           </span>
         </div>
         <div className="adm-content">
@@ -1633,6 +1641,7 @@ export default function AdminPanel() {
           {page==="feedback" && <AdminFeedback onRefresh={refetchStats} />}
           {page==="stories"   && <Stories />}
           {page==="characters-online" && <AdminCharactersOnline />}
+          {live && <AdminLiveWritingEvents />}
           {page==="users"     && <Users />}
         </div>
       </main>

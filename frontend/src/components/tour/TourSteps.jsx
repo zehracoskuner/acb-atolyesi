@@ -28,9 +28,12 @@ export const TOUR_STEPS = {
     step("atelier-save", "Nota Kaydet", "Yerel egzersiz taslağını bu esere bağlı bir sunucu notuna kaydeder. Bölüm kaydıyla ayrıdır.", true),
     step("atelier-compass", "Pusula", "Yerel yazım ipuçlarını bir araya getirir ve çalışabileceğin alanları gösterir. Bir başarı puanı değildir.", true),
   ],
-  characters: [step("karakter-baslik", "Karakter evreni", "Karakterlerini ve ilişkilerini burada bir arada görebilirsin."), step("karakter-ekle-btn", "Yeni bir karakter", "Hazır olduğunda kendi karakterini ekleyebilirsin. Yapay zekâ desteği isteğe bağlıdır; son karar sende.")],
+  characters: [
+    step("karakter-baslik", "Karakter evreni", "Karakterlerini ve ilişkilerini burada bir arada görebilirsin."),
+    step("karakter-ark-tab", "Karakter Arkı", "Bir karakter seçerek hangi sahnelerde yer aldığını perde perde görebilirsin."),
+    step("karakter-ekle-btn", "Yeni bir karakter", "Hazır olduğunda kendi karakterini ekleyebilirsin.", true),
+  ],
   plot: [
-    step("plotworld-ark-btn", "Karakter Arkı", "Karakterlerinin sahneler boyunca yolculuğunu izle. AI analizi için Ayarlar’daki iznin açık olmalı."),
     step("plotworld-board-tab", "Sahne panosu", "Sahnelerini ve aralarındaki bağlantıları Sahne Panosu sekmesinde planlayabilirsin."),
     step("plotworld-world-tabs", "Hikâyenin dünyası", "Evrenin ve karakterlerin hakkında notlarını burada tutabilirsin."),
   ],

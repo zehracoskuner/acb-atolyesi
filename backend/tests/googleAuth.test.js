@@ -6,23 +6,26 @@ import jwt from "jsonwebtoken";
 import router from "../routes/auth.js";
 import User from "../models/User.js";
 import { googleUpsert } from "../utils/googleUpsert.js";
-const { verifyIdToken, authenticate } = vi.hoisted(() => ({ verifyIdToken: vi.fn(), authenticate: vi.fn(() => (req, res, next) => next()) }));
+const { verifyIdToken, authenticate } = vi.hoisted(() => ({ verifyIdToken: vi.fn(), authenticate: vi.fn() }));
 vi.mock("google-auth-library", () => ({ OAuth2Client: class { verifyIdToken(...args) { return verifyIdToken(...args); } } }));
 vi.mock("passport", () => ({ default: { authenticate, serializeUser: vi.fn(), deserializeUser: vi.fn() } }));
-vi.mock("../utils/googleUpsert.js", () => ({ googleUpsert: vi.fn() }));
+vi.mock("../utils/googleUpsert.js", async original => ({ ...await original(), googleUpsert: vi.fn() }));
 vi.mock("../services/emailService.js", () => ({ sendVerificationEmail: vi.fn(), sendPasswordResetEmail: vi.fn(), sendEmailVerifyOtp: vi.fn() }));
 const user = { _id: "000000000000000000000001", email: "google@example.test", role: "user", profileComplete: true };
 const handler = path => router.stack.find(layer => layer.route?.path === path).route.stack.at(-1).handle;
 const response = () => ({ status: vi.fn().mockReturnThis(), set: vi.fn(), json: vi.fn(), cookie: vi.fn(), redirect: vi.fn() });
 beforeEach(() => {
   vi.stubEnv("JWT_SECRET", randomBytes(32).toString("hex"));
+  vi.stubEnv("GOOGLE_CLIENT_ID", "test-client-placeholder");
   vi.spyOn(User, "exists").mockResolvedValue({ _id: user._id });
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); vi.clearAllMocks(); });
 it.each(["production", "development"])("preserves secure Google web cookie and signed session in %s", async env => {
   vi.stubEnv("NODE_ENV", env);
   const res = response();
-  await handler("/google/callback")({ user, rememberMe: true }, res);
+  googleUpsert.mockResolvedValue(user);
+  authenticate.mockImplementation((_strategy, _options, done) => () => done(null, { googleId: 'google-id' }));
+  await handler("/google/callback")({ rememberMe: true }, res);
   const [name, token, options] = res.cookie.mock.calls[0];
   expect(name).toBe("token");
   expect(options).toMatchObject({ httpOnly: true, sameSite: "lax", secure: env === "production" });
@@ -32,7 +35,6 @@ it.each(["production", "development"])("preserves secure Google web cookie and s
   expect(res.redirect.mock.calls[0][0]).toMatch(/\/auth\/callback$/);
 });
 it("preserves mobile Google verification and app session issuance", async () => {
-  vi.stubEnv("GOOGLE_CLIENT_ID", "test-client-placeholder");
   verifyIdToken.mockResolvedValue({ getPayload: () => ({ email: user.email, sub: "google-id", picture: "" }) });
   googleUpsert.mockResolvedValue(user);
   const res = response();

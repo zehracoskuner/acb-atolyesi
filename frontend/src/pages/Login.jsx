@@ -50,6 +50,14 @@ export default function Login() {
   useEffect(() => {
     document.title = "Giriş Yap · ACB Atölyesi";
     if (searchParams.get("verified") === "true") setVerifyBilgi(true);
+    const googleError = searchParams.get('error');
+    if (googleError === 'google-link-required') {
+      setMesaj({ type: 'error', text: 'ACB şifrenle giriş yap ve Google hesabını Ayarlar’dan bağla. Şifren yoksa “Şifremi unuttum”u kullan.' });
+    } else if (googleError === 'google-conflict') {
+      setMesaj({ type: 'error', text: 'Google kimliğin doğrulanamadı. Mevcut giriş yöntemini kullan veya desteğe başvur.' });
+    } else if (googleError === 'google') {
+      setMesaj({ type: 'error', text: 'Google girişi tamamlanamadı. Tekrar deneyebilirsin.' });
+    }
   }, [searchParams]);
 
   const handleSubmit = async (e) => {
@@ -62,7 +70,6 @@ export default function Login() {
     try {
       const { data } = await axios.post(`${API}/auth/login`, { email, sifre, rememberMe, web: true }, { withCredentials: true });
       await completeWebLogin();
-      localStorage.setItem("user", JSON.stringify(data.user));
       setMesaj({ type: "ok", text: "Giriş başarılı, yönlendiriliyorsunuz…" });
       navigate(membershipStep(data.user) || consumeLoginReturn(), { replace: true });
     } catch (err) {
@@ -301,9 +308,10 @@ export default function Login() {
 
           <form onSubmit={handleSubmit}>
             <div style={base.field}>
-              <label style={base.label}>E-posta</label>
+              <label htmlFor="login-email" style={base.label}>E-posta</label>
               <input
                 type="email"
+                id="login-email"
                 style={s.input}
                 placeholder="birisi@ornek.com"
                 value={email}
@@ -314,12 +322,13 @@ export default function Login() {
             </div>
             <div style={base.field}>
               <div style={base.labelRow}>
-                <label style={base.label}>Şifre</label>
+                <label htmlFor="login-password" style={base.label}>Şifre</label>
                 <Link to="/sifremi-unuttum" style={base.forgot}>Şifremi unuttum</Link>
               </div>
               <div style={base.pwWrap}>
                 <input
                   type={showPw ? "text" : "password"}
+                  id="login-password"
                   style={s.input}
                   placeholder="••••••••"
                   value={sifre}

@@ -9,13 +9,28 @@ import { Router }   from "express";
 import mongoose     from "mongoose";
 import Chapter      from "../models/Chapter.js";
 import Comment      from "../models/Comment.js";
-import Work         from "../models/Work.js";
-import User         from "../models/User.js";
-import Notification from "../models/Notification.js";
-import { sendMail } from "../services/emailService.js";
 import { notifyCommentRemoved } from "../services/notificationService.js";
+import { liveWritingPath } from '../../shared/liveWritingEvents.js';
+import { requireLiveWritingEventsEnabled } from '../config/liveWritingEvents.js';
+import { liveWritingHandler as live, pageNumber } from './liveWritingEvents.js';
+import { assignedLiveWritingEvents, moderateLiveWritingEvent, readLiveWritingModeration, updateLiveWritingCase } from '../services/liveWritingEventModeration.js';
 
 const router = Router();
+const workshop = Router();
+router.use(liveWritingPath, requireLiveWritingEventsEnabled, (_req, res, next) => {
+  res.set('Cache-Control', 'private, no-store'); next();
+}, workshop);
+workshop.get('/', live(async (req, res) => res.json(await assignedLiveWritingEvents(req.user.id, pageNumber(req.query.page)))));
+workshop.get('/:id', live(async (req, res) => {
+  res.json(await readLiveWritingModeration(req.params.id, req.user.id, { page: pageNumber(req.query.page),
+    assignment: req.query.assignment, view: req.query.view }));
+}));
+workshop.post('/:id/cases/:assignment', live(async (req, res) => {
+  res.json(await updateLiveWritingCase(req.params.id, req.user.id, req.params.assignment, req.body));
+}));
+workshop.patch('/:id/timeline', live(async (req, res) => {
+  res.json(await moderateLiveWritingEvent(req.params.id, req.user.id, req.body));
+}));
 
 function isValidId(id) { return mongoose.Types.ObjectId.isValid(id); }
 

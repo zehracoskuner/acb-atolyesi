@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { logCommentThreads } from "../../frontend/src/components/logCommentThreads.js";
 vi.mock("../models/User.js", () => ({ default: { findById: () => ({ select: () => ({ lean: async () => ({ kullaniciAdi: "Kalem" }) }) }) } }));
 vi.mock("../models/Notification.js", () => ({ default: { create: vi.fn(async () => {}) } }));
+vi.mock("../services/notificationPreferences.js", () => ({ threadMuted: vi.fn(async () => false) }));
 import Notification from "../models/Notification.js";
 import { notifyLogComment } from "../services/notificationService.js";
 beforeEach(() => vi.clearAllMocks());

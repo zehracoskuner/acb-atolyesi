@@ -3,6 +3,12 @@ import mongoose from "mongoose";
 import { protectWorkReferences } from "../services/matureAccess.js";
 import { QUOTE_POLICY } from '../config/reader.js';
 
+const point = new mongoose.Schema({ index: Number, offset: Number, paragraphId: String, blockId: String }, { _id: false });
+const source = new mongoose.Schema({
+  chapter: { type: mongoose.Schema.Types.ObjectId, ref: 'Chapter', required: true },
+  chapterTitle: String, contentVersion: String, start: point, end: point,
+}, { _id: false });
+
 const quoteSchema = new mongoose.Schema(
   {
     /* Alıntıyı kaydeden kullanıcı */
@@ -20,12 +26,15 @@ const quoteSchema = new mongoose.Schema(
       required: true,
     },
 
+    source: { type: source, immutable: true },
+
     /* Alıntı metni */
     text: {
       type: String,
       required: true,
       trim: true,
       maxlength: QUOTE_POLICY.max,
+      immutable: true,
     },
 
     /* Gösterim için snapshot — eser silinse bile alıntı kalsın */

@@ -1,0 +1,1 @@
+export const CHAPTER_PLAN_MAX_LENGTH = 10000;

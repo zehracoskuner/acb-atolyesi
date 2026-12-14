@@ -1,17 +1,6 @@
-import { forgetSession, refreshSession, getSession } from "./session";
-//lib/auth
+import { forgetSession, refreshSession, getSession, publishBrowserSessionChange } from "./session";
+import { clearLegacyBrowserSession } from './legacySession';
 import { syncLocalProgressToServer } from "../services/readingProgressService";
-
-export function setToken(token) {
-  if (!token) return;
-  localStorage.setItem("token", token);
-  // Resolve the account identity before syncing its offline records.
-  refreshSession({ force: true }).then(() => syncLocalProgressToServer());
-}
-
-export function getToken() {
-  return localStorage.getItem("token");
-}
 
 export function clearAuth() {
   return forgetSession();
@@ -22,10 +11,11 @@ export function isLoggedIn() {
 }
 
 export async function completeWebLogin() {
-  localStorage.removeItem("token");
-  sessionStorage.removeItem("token");
+  clearLegacyBrowserSession();
   await refreshSession({ force: true });
-  if (getSession().status !== "authenticated") throw new Error("Oturum doğrulanamadı. Lütfen tekrar giriş yapın.");
-  localStorage.setItem("acb_session_changed", String(Date.now()));
+  const { status, user } = getSession();
+  if (status !== "authenticated") throw new Error("Oturum doğrulanamadı. Lütfen tekrar giriş yapın.");
+  publishBrowserSessionChange();
   syncLocalProgressToServer().catch(() => {});
+  return user;
 }

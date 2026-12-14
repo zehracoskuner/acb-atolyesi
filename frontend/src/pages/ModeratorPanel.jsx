@@ -1,6 +1,7 @@
 import ContentModerationPanel from "../components/ContentModerationPanel";
 import ChapterMedia from "../components/ChapterMedia";
 import ReportReviewList from "../components/ReportReviewList";
+import { ModeratorLiveWriting } from "../components/LiveWritingModeration";
 // src/pages/ModeratorPanel.jsx
 import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
@@ -681,6 +682,7 @@ export default function ModeratorPanel() {
     chapters:  "Bölüm Kuyruğu",
     comments:  "Yorum Kuyruğu",
     reports:   "Yorum Şikayetleri",
+    liveWriting: "Canlı Yazı Atölyesi",
   }[page];
 
   return (
@@ -709,6 +711,9 @@ export default function ModeratorPanel() {
             <span style={{ opacity: .65 }}>⚑</span> Şikayetler
             {bekleyenSikayet > 0 && <span className="mod-nav-badge mod-nav-badge--orange">{bekleyenSikayet}</span>}
           </button>
+          <button className={`mod-nav-item ${page === "liveWriting" ? "mod-nav-item--active" : ""}`} onClick={() => setPage("liveWriting")}>
+            Canlı Yazı Atölyesi
+          </button>
         </nav>
         <div className="mod-sidebar-foot">
           <button className="mod-back-btn" onClick={() => navigate("/studio")}>← Atölyeye Dön</button>
@@ -727,6 +732,7 @@ export default function ModeratorPanel() {
           {page === "chapters"  && <ChapterQueue onRefresh={fetchStats} />}
           {page === "comments"  && <CommentQueue onRefresh={fetchStats} />}
           {page === "reports" && <><ContentModerationPanel /><ReportReviewList /><CommentReports onRefresh={fetchStats} /></>}
+          {page === "liveWriting" && <ModeratorLiveWriting />}
         </div>
       </main>
     </div>

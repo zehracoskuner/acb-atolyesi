@@ -20,6 +20,10 @@ const inlineCommentSchema = new mongoose.Schema({
   paragraphId:    { type: String },
   paragraphText:  { type: String },
   contentVersion: { type: String },
+  parentId: { type: mongoose.Schema.Types.ObjectId, ref: 'InlineComment', default: null },
+  replyTo: { type: mongoose.Schema.Types.ObjectId, ref: 'InlineComment' },
+  requestId: { type: String, select: false },
+  isDeleted: { type: Boolean, default: false },
     mentions: [{ user: { type: mongoose.Schema.Types.ObjectId, ref: "User" }, name: String, _id: false }],
     content: { type: String, required: true, maxlength: 1000 },
   author:         { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
@@ -36,5 +40,7 @@ const inlineCommentSchema = new mongoose.Schema({
 inlineCommentSchema.index({ chapterId: 1, paragraphIndex: 1, createdAt: 1 });
 inlineCommentSchema.index({ chapterId: 1, blockId: 1, createdAt: 1 });
 inlineCommentSchema.index({ chapterId: 1, paragraphId: 1, createdAt: 1 });
+inlineCommentSchema.index({ chapterId: 1, parentId: 1, status: 1, createdAt: 1 });
+inlineCommentSchema.index({ author: 1, requestId: 1 }, { unique: true, partialFilterExpression: { requestId: { $type: 'string' } } });
 
 export default mongoose.model("InlineComment", inlineCommentSchema);

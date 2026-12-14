@@ -46,6 +46,27 @@ describe("note autosave and navigation gate", () => {
     expect(write.mock.calls[1][0]).toEqual(write.mock.calls[0][0]);
     expect(status).toHaveBeenLastCalledWith("saved");
   });
+  it("keeps typing during a save and uses the acknowledged note revision for the next edit", async () => {
+    const opened = { _id: "a", title: "Old title", content: "Old body", revision: 0 };
+    let release;
+    const write = vi.fn().mockImplementationOnce(() => new Promise(resolve => { release = resolve; }))
+      .mockImplementation(async value => ({ ...value, revision: 2 }));
+    const saved = vi.fn();
+    const queue = createNoteSaveQueue(write, undefined, saved, ["title", "content"]);
+    queue.reset(opened);
+    queue.change({ ...opened, content: "First edit" });
+    const flight = queue.flush();
+    queue.change({ ...opened, content: "Latest edit" });
+    const receipt = { ...opened, title: "Server title", content: "First edit", revision: 1 };
+    release(receipt);
+    expect(await flight).toBe(true);
+    expect(write).toHaveBeenLastCalledWith({ ...receipt, content: "Latest edit" }, receipt);
+    expect(saved).toHaveBeenLastCalledWith(
+      { ...receipt, content: "Latest edit", revision: 2 },
+      { ...receipt, content: "Latest edit", revision: 2 },
+    );
+    expect(queue.changes()).toEqual({});
+  });
   it("allows empty text and removal of a work link", async () => {
     const write = vi.fn(async x => x), queue = createNoteSaveQueue(write);
     queue.reset({ _id: "a", content: "text", workId: "work" });

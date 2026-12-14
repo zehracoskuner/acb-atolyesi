@@ -109,7 +109,7 @@ describe("startup configuration", () => {
     const env = { ...process.env, DOTENV_CONFIG_PATH: "__nonexistent_test_env__" };
     delete env.JWT_SECRET;
     if (secret !== undefined) env.JWT_SECRET = secret;
-    const result = spawnSync(process.execPath, ["server.js"], { env, encoding: "utf8", timeout: 10000 });
+    const result = spawnSync(process.execPath, ["--experimental-strip-types", "server.js"], { env, encoding: "utf8", timeout: 10000 });
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("JWT_SECRET ortam değişkeni gereklidir");
     expect(result.stdout).not.toContain("portunda");

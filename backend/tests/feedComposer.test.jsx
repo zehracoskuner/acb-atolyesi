@@ -88,6 +88,7 @@ beforeEach(() => {
   h.apiPost.mockResolvedValue({ item: posted });
   vi.stubGlobal("React", React);
   vi.stubGlobal("document", { title: "" });
+  vi.stubGlobal("window", new EventTarget());
 });
 afterEach(() => {
   Object.values(h.cleanups).flat().forEach(cleanup => cleanup());

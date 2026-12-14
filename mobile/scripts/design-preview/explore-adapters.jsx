@@ -7,6 +7,7 @@ const Focus = createContext(true);
 export const FocusProvider = Focus.Provider;
 export function useFocusEffect(callback) { const focused = useContext(Focus); useEffect(() => focused ? callback() : undefined, [focused, callback]); }
 export const useIsFocused = () => useContext(Focus);
+export const usePreventRemove = () => {};
 const href = target => typeof target === 'string' ? target : target.pathname.replace(/\[([^\]]+)\]/g, (_, key) => target.params?.[key] || key) + '?' + new URLSearchParams(target.params);
 export const router = { push: target => { location.hash = href(target); }, back: () => history.back(), canGoBack: () => true, replace: target => location.replace('#' + href(target)) };
 export function useLocalSearchParams() { return { id: location.hash.split('/')[2]?.split('?')[0], ...Object.fromEntries(new URLSearchParams(location.hash.split('?')[1])) }; }

@@ -13,6 +13,7 @@ export default function StructureSetupModal({
   currentActs,
   onSave,
   onClose,
+  onOpenChapterPlans,
   isFirstTime = false,
 }) {
   const [selected, setSelected] = useState(currentTemplate || DEFAULT_TEMPLATE);
@@ -174,6 +175,11 @@ export default function StructureSetupModal({
 
         {/* Footer */}
         <div className="ssm-footer">
+          {isFirstTime && onOpenChapterPlans && (
+            <button type="button" className="ssm-btn ssm-btn--ghost" onClick={onOpenChapterPlans}>
+              Bölüm planına geç
+            </button>
+          )}
           {!isFirstTime && (
             <button className="ssm-btn ssm-btn--ghost" onClick={onClose}>
               İptal

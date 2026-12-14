@@ -6,6 +6,7 @@ import { sanitizeChapterHtml } from "../utils/sanitizeHtml.js";
 import { ownerChapter } from "./chapterPublication.js";
 import { validateChapterMedia } from "./chapterMedia.js";
 import { chapterEditorContent, preserveLegacyClientParagraphIds } from "./readerContent.js";
+import { chapterNumber } from "../../shared/chapterOrder.js";
 
 import { initializeDevelopment, advanceDevelopment, developmentStatus } from "./developmentProgress.js";
 
@@ -17,10 +18,12 @@ export async function createChapter({ workId, userId, title }) {
     if (!work) throw fail(403, "Erişim reddedildi.");
     // Serialize simultaneous appends to this work before reading its last order.
     await Work.updateOne({ _id: workId }, { $inc: { __v: 1 } }, { session });
-    const last = await Chapter.findOne({ work: workId }).sort({ order: -1 }).session(session);
-    const order = last ? last.order + 1 : 1;
+    const orders = await Chapter.find({ work: workId }).select('order').session(session).lean();
+    const last = orders.reduce((highest, chapter) => Math.max(highest, chapterNumber(chapter.order) ?? -1), -1);
+    const order = last < 0 ? 1 : last + 1;
+    if (!Number.isSafeInteger(order)) throw fail(409, "Yeni bölüm için geçerli bir sıra numarası kalmadı.");
     const savedAt = new Date();
-    const [chapter] = await Chapter.create([{ work: workId, title: title?.trim() || `Bölüm ${order}`,
+    const [chapter] = await Chapter.create([{ work: workId, title: title?.trim() || "Yeni bölüm",
       content: "", order, status: "draft", revision: 0, savedAt }], { session });
     return { item: chapter, revision: 0, savedAt };
   }, { readConcern: { level: "snapshot" }, writeConcern: { w: "majority" }, readPreference: "primary" });

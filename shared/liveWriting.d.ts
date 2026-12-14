@@ -1,0 +1,37 @@
+export const liveAdminPath: string;
+export const livePollMilliseconds: number;
+export const liveSaveMilliseconds: number;
+export const liveTextByteLimit: number;
+export const liveWritingStages: string[];
+export const liveCompletedStages: string[];
+export type LiveActionName = 'gather' | 'start' | 'pause' | 'resume' | 'extend' | 'unrank' | 'start_mode' | 'cancel' | 'reveal';
+export const liveActionLabels: Record<LiveActionName | 'announce' | 'approve' | 'postpone', string>;
+export const liveStatLabels: Record<'applications' | 'assigned' | 'awaitingReconfirmation' | 'roomEntered' | 'writingEligible' |
+  'confirmed' | 'attendance' | 'enteredWriting' | 'recentlyConnected' | 'early' | 'drafts' | 'timelyDrafts' | 'eligible' | 'invalid' | 'late' | 'recovery', string>;
+export type LiveTimeline = { id: string; name: string; status: string; startsAt: string; timeZone: string; serverTime: string; revision: number;
+  writingMinutes: number; reviewMinutes: number; maxWords: number; writingStartedAt?: string; writingEndsAt?: string; submissionEndsAt?: string;
+  pausedAt?: string | null; finalizedAt?: string; extendedMinutes: number; pausedMilliseconds: number; technicalNotice?:string; technicalEnd?:string };
+export type LiveAdminRoom = LiveTimeline & { enabled: boolean; mode: 'automatic' | 'manual'; rankingDisabled: boolean;
+  exerciseRevealed?: boolean; lastDraftAt?: string | null;
+  actions: LiveActionName[]; stats: Record<keyof typeof liveStatLabels, number> };
+export type LiveRoom = LiveTimeline & { organizationKind?: 'meetup' | 'contest'; seriesNumber?: number; eventNumber?: number;
+  sessionNumber?: number; beta?: boolean; reviewAccess?: boolean; writer?: { writerId: string | null; revision: number }; exercise: null | { title: string; prompt: string; constraints: string; gain: string; category: string;
+  level: string; hint?: string; examples?: string[] }; participant: { status: string; attendance: { at: string; kind: string } }; checkedIn: number };
+type Copy = { text: string; words: number; savedAt: string; revision: number };
+export type LiveText = { writerId: string | null; revision: number; draft: Copy | null; withdrawnAt: string | null; technicalNoteId?:string; recovery: (Copy & { key: string; kind?: string })[];
+  timely?: { revision: number; savedAt: string } | null; submission: (Copy & { submittedAt: string; kind: string; anonymousCode: string; eligible: boolean }) | null };
+export type LiveTextResult = { text: LiveText; outcome?: string };
+export type LiveTextInput = { writerId: string; revision: number; text: string };
+export type LiveEndpoint = { room(): Promise<LiveRoom>; participation(): Promise<unknown>; participationCommand(action: string, data: unknown): Promise<unknown>;
+  text(): Promise<LiveText>; claim(writerId: string, revision: number, preserveDraft?: boolean): Promise<LiveTextResult>; save(data: LiveTextInput): Promise<LiveTextResult>;
+  submit(data: LiveTextInput & { confirmed: true }): Promise<LiveTextResult>; recover(data: { text: string }): Promise<LiveTextResult>; withdraw(): Promise<LiveTextResult> };
+export function normalizeLiveText(value: string): string;
+export function countLiveWords(value: string): number;
+export function validateLiveText(value: string, maxWords: number): { words: number; valid: boolean };
+export function liveServerClock(serverTime: string, monotonicNow?: () => number): () => number;
+export function isCurrentLiveSample(sample: LiveTimeline, previous?: LiveTimeline | null): boolean;
+export function liveRemaining(room: Pick<LiveTimeline,'status'|'writingEndsAt'|'submissionEndsAt'|'pausedAt'|'finalizedAt'> & { reviewEndsAt?: string | null }, now: number): number | null;
+export function formatLiveRemaining(milliseconds: number | null): string;
+export function pollLiveWriting<T>(read: () => Promise<T>, receive: (result: T) => void | Promise<void>, failed: (error: unknown) => void,
+  shouldContinue?: (result: T | undefined) => boolean): { refresh(): Promise<void>; pause(): void };
+export function liveWritingApi(request: (path: string, method: string, body?: unknown) => Promise<unknown>): (eventId: string) => LiveEndpoint;

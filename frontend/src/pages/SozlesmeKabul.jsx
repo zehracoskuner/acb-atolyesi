@@ -31,8 +31,7 @@ export default function SozlesmeKabul() {
     setSaving(true);
     setError("");
     try {
-      const { user } = await apiPost("/auth/accept-terms", { termsAccepted: accepted, termsVersion: TERMS_VERSION });
-      localStorage.setItem("user", JSON.stringify(user));
+      await apiPost("/auth/accept-terms", { termsAccepted: accepted, termsVersion: TERMS_VERSION });
       await refreshSession({ force: true });
       navigate(consumeLoginReturn(), { replace: true });
     } catch (err) {

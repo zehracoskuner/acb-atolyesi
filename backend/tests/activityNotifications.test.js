@@ -1,14 +1,27 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 vi.mock('../models/User.js', () => ({ default: { find: vi.fn() } }));
 vi.mock('../models/Notification.js', () => ({ default: { insertMany: vi.fn() } }));
+vi.mock('../services/notificationPreferences.js', () => ({ chapterPreferences: vi.fn() }));
 import User from '../models/User.js';
 import Notification from '../models/Notification.js';
 import { notifyNewLog, notifyNewChapter, notifyNewRegistration } from '../services/activityNotifications.js';
 import { notificationTarget } from '../../frontend/src/lib/notificationTarget.js';
+import { chapterPreferences } from '../services/notificationPreferences.js';
 beforeEach(() => {
   vi.clearAllMocks();
+  chapterPreferences.mockResolvedValue([]);
   const query = { select: () => query, session: () => query, lean: async () => [{ _id: 'reader', birthYear: 1990 }, { _id: 'minor', birthYear: 2012 }] };
   User.find.mockReturnValue(query);
+});
+it('uses work preferences and leaves the sender anonymous for explicit subscribers', async () => {
+  chapterPreferences.mockResolvedValue([{ user: 'reader', enabled: false }, { user: 'subscriber', enabled: true }]);
+  const query = { select: () => query, session: () => query, lean: async () => [{ _id: 'subscriber', birthYear: 1990 }] };
+  User.find.mockReturnValueOnce(query);
+  await notifyNewChapter({ _id: 'chapter', status: 'published' }, { _id: 'work', user: 'author', contentWarning: true }, 'session');
+  expect(Notification.insertMany).toHaveBeenLastCalledWith([expect.objectContaining({ recipient: 'subscriber', sender: 'author' })], { session: 'session' });
+  User.find.mockReturnValueOnce(query);
+  await notifyNewChapter({ _id: 'chapter', status: 'published' }, { _id: 'work', user: 'author', isAnonymous: true }, 'session');
+  expect(Notification.insertMany).toHaveBeenLastCalledWith([expect.objectContaining({ recipient: 'subscriber', sender: null })], { session: 'session' });
 });
 it('keeps private logs out of follower inboxes', async () => {
   await notifyNewLog({ visibility: 'private' });

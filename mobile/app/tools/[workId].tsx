@@ -1,39 +1,98 @@
-import { MemberGate } from '../../src/components/MemberGate';
-import { router, useLocalSearchParams } from 'expo-router';
+import { Redirect, Stack, useLocalSearchParams } from 'expo-router';
+import { WORLD_ARCHIVE_ENABLED } from '../../src/writingFeatures';
 import { useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { api } from '../../src/api';
+import { ArchiveEditor, useArchiveForm } from '../../src/components/ArchiveEditor';
+import { MemberGate } from '../../src/components/MemberGate';
+import { NoteArchive } from '../../src/components/NoteArchive';
+import { archiveRows, ArchiveHeading, RecordArchive } from '../../src/components/RecordArchive';
+import { useSync } from '../../src/sync';
+import type { World } from '../../src/types';
 import { useResource } from '../../src/useResource';
-import { useFormDrafts } from '../../src/useFormDrafts';
-import { FormDraftPanel, FormDraftRecovery, FormRichText } from '../../src/components/FormDraftPanel';
-import type { Note, World } from '../../src/types';
-import { Button, Chip, ErrorBox, Field, Loading, Page, Title, useAction, confirmDelete, useUI } from '../../src/ui';
-type Kind = 'notes' | 'world';
-function ToolsRoute() {
+import { confirmDelete, Empty, ErrorBox, Loading, Page, Segments, TextAction, useAction, useUI } from '../../src/ui';
+
+type Category = keyof Pick<World, 'locations' | 'timeline' | 'rules' | 'notes'>;
+const categories = {
+  locations: {
+    label: 'Mekân', action: 'Yeni mekân', first: 'İlk mekânını oluştur', edit: 'Mekânı düzenle',
+    empty: 'Henüz mekân yok.',
+    description: 'Hikâyenin geçtiği şehirleri, ülkeleri, yapıları ve önemli yerleri kaydet.',
+  },
+  timeline: {
+    label: 'Zaman', action: 'Yeni olay', first: 'İlk olayını ekle', edit: 'Olayı düzenle',
+    empty: 'Henüz zaman kaydı yok.',
+    description: 'Evreninin tarihini ve önemli olayları düzenle.',
+  },
+  rules: {
+    label: 'Kurallar', action: 'Yeni kural', first: 'İlk kuralını oluştur', edit: 'Kuralı düzenle',
+    empty: 'Henüz kural yok.',
+    description: 'Evrenindeki büyü sistemini, toplumsal kuralları ve diğer sınırları belirle.',
+  },
+  notes: {
+    label: 'Dünya notları', action: 'Yeni dünya notu', first: 'İlk dünya notunu oluştur', edit: 'Dünya notunu düzenle',
+    empty: 'Henüz dünya notu yok.',
+    description: 'Evrenine ilişkin serbest fikirlerini sakla.',
+  },
+};
+const tabs = Object.entries(categories).map(([value, { label }]) => ({ value, label }));
+
+function WorldArchive({ workId }: { workId: string }) {
   const { styles } = useUI();
-  const { workId } = useLocalSearchParams<{ workId: string }>(); const action = useAction();
-  const [kind, setKind] = useState<Kind>('world'); const [category, setCategory] = useState<keyof Pick<World, 'locations' | 'timeline' | 'rules' | 'notes'>>('locations');
-  const editor = useFormDrafts({ kind, workId, category: kind === 'world' ? category : undefined });
-  const form = editor.engine?.draft && !editor.engine.draft.conflict ? editor.engine.draft.data : null;
-  const notes = useResource<{ items: Note[] }>(`/works/${workId}/notes`);
-  const world = useResource<{ world: World }>(`/world/${workId}`);
-  const current = kind === 'notes' ? notes : world;
-  const endpoint = kind === 'notes' ? `/works/${workId}/notes` : `/world/${workId}/entries`;
-  const start = (id?: string) => { void editor.start(id); };
-  const remove = (id: string) => confirmDelete('Bu kaydı ve cihaz kopyasını sil?', () => action.run(async () => { await api(`${endpoint}/${id}`, 'DELETE'); await editor.forget(id); await current.reload(); }));
-  return <Page><Title>Hikâye araçları</Title>
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>{(['scenes', 'characters', 'world', 'notes'] as const).map(k => <Chip key={k} selected={kind === k} disabled={editor.busy} title={({ scenes: 'Olay Örgüsü', characters: 'Karakterler', world: 'Dünya', notes: 'Notlar' })[k]} onPress={() => action.run(async () => { await editor.close(); if (k === 'characters') router.push('/characters/' + workId); else if (k === 'scenes') router.push('/plot/' + workId); else setKind(k); })}/>)}</ScrollView>
-    {kind === 'world' && <View style={styles.row}>{(['locations', 'timeline', 'rules', 'notes'] as const).map(c => <Chip key={c} selected={category === c} disabled={editor.busy} title={({ locations: 'Mekân', timeline: 'Zaman', rules: 'Kurallar', notes: 'Dünya notları' })[c]} onPress={() => action.run(async () => { await editor.close(); setCategory(c); })}/>)}</View>}
-    <Button title={kind === 'notes' ? 'Yeni not oluştur' : 'Yeni dünya kaydı oluştur'} busy={editor.busy} onPress={() => start()}/>
-    <FormDraftPanel editor={editor}/>
-    {form && <View style={styles.card}>
-      {kind === 'world' ? <Field label="Ad" value={form.name} onChangeText={name => editor.update({ name })}/> : <Field label="Başlık" value={form.title} onChangeText={title => editor.update({ title })}/>}
-      {kind === 'notes' ? <FormRichText key={editor.engine!.draft.localId} initial={form.body} onChange={body => editor.update({ body })} onBlur={() => {}}/> : <><Field label="Açıklama" multiline maxLength={2000} value={form.description} onChangeText={description => editor.update({ description })}/><Field label="Ek notlar" multiline value={form.notes} onChangeText={notes => editor.update({ notes })}/></>}
-      <Button title="Kaydet" busy={editor.engine?.busy} disabled={!(kind === 'world' ? form.name : form.title).trim()} onPress={() => action.run(async () => { await editor.save(); await current.reload(); })}/><Button secondary title="Düzenlemeyi kapat" onPress={() => action.run(editor.close)}/>
+  const { online } = useSync();
+  const action = useAction();
+  const [category, setCategory] = useState<Category>('locations');
+  const endpoint = '/world/' + workId;
+  const resource = useResource<{ world: World }>(endpoint);
+  const editor = useArchiveForm({ kind: 'world', workId, category }, resource.reload);
+  const draft = editor.engine?.draft;
+  const group = categories[category];
+  const entries = resource.data?.world[category];
+  const { localRows, savedRows } = archiveRows(
+    entries?.map(entry => ({ id: entry._id, title: entry.name, text: [entry.description, entry.notes].filter(Boolean).join('\n\n'), updatedAt: entry.updatedAt })),
+    editor.drafts.filter(item => item.category === category),
+    item => ({ title: item.data.name, text: [item.data.description, item.data.notes].filter(Boolean).join('\n\n') }),
+  );
+  const disabled = editor.busy || action.busy || !!draft;
+  const empty = online && !resource.loading && !resource.error && entries?.length === 0 && localRows.length === 0;
+  const open = (recordId?: string, localId?: string) => action.run(() => editor.start(recordId, localId));
+  const remove = (id: string) => confirmDelete('Bu kaydı ve cihaz kopyasını sil?', () => action.run(async () => {
+    await api(endpoint + '/entries/' + id, 'DELETE');
+    resource.setData(data => data && { world: { ...data.world, [category]: data.world[category].filter(entry => entry._id !== id) } });
+    await editor.forget(id);
+    await resource.reload();
+  }));
+  return <Page contentStyle={{ maxWidth: 720, gap: 12 }}>
+    <ArchiveHeading title="Dünya" action={empty ? undefined : group.action} create={() => open()} disabled={disabled}/>
+    <Segments options={tabs} value={category} onChange={value => { if (!disabled) setCategory(value as Category); }}/>
+    {!draft && <ErrorBox error={action.error || editor.error}/>}
+    {resource.loading && !entries && online && <Loading/>}
+    <ErrorBox error={resource.error} retry={resource.reload}/>
+    {!online && !resource.error && <Text accessibilityLiveRegion="polite" style={styles.muted}>Çevrimdışısın. Cihaz taslaklarını açabilirsin.</Text>}
+    {empty && <View style={{ gap: 4 }}>
+      <Empty title={group.empty} description={group.description}/>
+      <View style={{ alignItems: 'flex-start' }}>
+        <TextAction title={group.first} icon="add-outline" disabled={disabled} onPress={() => open()}/>
+      </View>
     </View>}
-    <FormDraftRecovery editor={editor}/><ErrorBox error={action.error}/>{current.loading && <Loading/>}<ErrorBox error={current.error} retry={current.reload}/>
-    {kind === 'notes' && notes.data?.items.map(n => <View key={n._id} style={styles.card}><Text style={styles.heading}>{n.title}</Text><Text style={styles.text}>{n.body}</Text><Button secondary title="Düzenle" busy={editor.busy} onPress={() => start(n._id)}/><Button secondary title="Sil" onPress={() => remove(n._id)}/></View>)}
-    {kind === 'world' && world.data?.world[category].map(e => <View key={e._id} style={styles.card}><Text style={styles.heading}>{e.name}</Text><Text style={styles.text}>{e.description}</Text><Text style={styles.muted}>{e.notes}</Text><Button secondary title="Düzenle" onPress={() => start(e._id)}/><Button secondary title="Sil" onPress={() => remove(e._id)}/></View>)}
+    <RecordArchive key={category} saved={savedRows} drafts={localRows} disabled={disabled} open={open} remove={remove}/>
+    <ArchiveEditor editor={editor} title={draft?.recordId ? group.edit : group.action}/>
   </Page>;
 }
-export default function Tools() { return <MemberGate title="Hikâye araçları"><ToolsRoute/></MemberGate>; }
+
+export default function Tools() {
+  const { workId, kind } = useLocalSearchParams<{ workId: string; kind?: 'notes' | 'world' }>();
+  const selected = kind === 'notes' ? 'notes' : 'world';
+  if (selected === 'world' && !WORLD_ARCHIVE_ENABLED) {
+    return <Redirect href={{ pathname: '/studio/[id]', params: { id: workId } }}/>;
+  }
+  return <>
+    <Stack.Screen options={{ title: '' }}/>
+    <MemberGate title={selected === 'notes' ? 'Eser notları' : 'Dünya'}
+      returnTo={{ pathname: '/tools/[workId]', params: { workId, kind: selected } }}>
+      {selected === 'notes'
+        ? <NoteArchive key={workId} scope={{ kind: 'notes', workId }}/>
+        : <WorldArchive key={workId} workId={workId}/>}
+    </MemberGate>
+  </>;
+}

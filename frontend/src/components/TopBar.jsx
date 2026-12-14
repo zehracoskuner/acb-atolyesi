@@ -10,18 +10,12 @@ import { useState, useRef, useEffect, useCallback} from "react";
 import { createPortal } from "react-dom";
 import { apiGet, apiPatch, adminGet } from "../lib/api";
 import "../styles/TopBar.css";
-import ManifestoModal from "./ManifestoModal";
 import { TourHelpButton } from "./tour/TourManager";
 
 const IconSettings = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
     <circle cx="12" cy="12" r="3"/>
     <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06-.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-  </svg>
-);
-const IconUser = () => (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>
   </svg>
 );
 const IconDoc = () => (
@@ -42,11 +36,6 @@ const IconLogout = () => (
     <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
     <polyline points="16 17 21 12 16 7"/>
     <line x1="21" y1="12" x2="9" y2="12"/>
-  </svg>
-);
-const IconLibrary = () => (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/>
   </svg>
 );
 const IconCompass = () => (
@@ -77,11 +66,6 @@ const IconAdmin = () => (
     <rect x="14" y="3" width="7" height="7" rx="1"/>
     <rect x="14" y="14" width="7" height="7" rx="1"/>
     <rect x="3" y="14" width="7" height="7" rx="1"/>
-  </svg>
-);
-const IconMenu = () => (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-    <line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>
   </svg>
 );
 
@@ -243,7 +227,7 @@ function timeAgo(iso) {
 /* ══════════════════════════════════════════════
    TOPBAR
 ══════════════════════════════════════════════ */
-export default function TopBar() {
+export default function TopBar({ canNavigate } = {}) {
   const location = useLocation();
   const navigate = useNavigate();
   const [open,          setOpen]          = useState(false);
@@ -323,10 +307,15 @@ export default function TopBar() {
     await apiPatch(`/notifications/${notifId}/read`).catch(() => {});
   }
 
-  function goTo(path) { setOpen(false); navigate(path); }
+  async function goTo(path) {
+    if (canNavigate && !await canNavigate()) return;
+    setOpen(false);
+    navigate(path);
+  }
 
   const handleLogout = async () => {
     if (window.confirm("Atölyeden ayrılmak istediğine emin misin?")) {
+      if (canNavigate && !await canNavigate()) return;
       try { await logoutSession(); } catch (error) { alert(error.message); return; }
       setOpen(false);
       navigate(EXPLORE_PATH);
@@ -382,7 +371,7 @@ export default function TopBar() {
 
             <button
               className={`icon-btn ${isActive("/notes") ? "active" : ""}`}
-              onClick={() => navigate("/notes")}
+              onClick={() => goTo("/notes")}
               title="Notlarım"
             >
               <IconDoc />

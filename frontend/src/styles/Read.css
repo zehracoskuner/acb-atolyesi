@@ -1735,3 +1735,6 @@
   border-radius: var(--sdp-radius-sm);
   margin: 0;
 }
+.rdic-reply { margin-inline-start: 24px; padding-inline-start: 12px; border-inline-start: 1px solid currentColor; }
+.rdic-reply-target { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: .85em; }
+.rdic-focused-comment { outline: 1px solid currentColor; outline-offset: 3px; border-radius: 6px; }

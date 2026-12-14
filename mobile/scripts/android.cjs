@@ -51,16 +51,23 @@ try {
     process.exit(0);
   }
   const preview = process.argv.includes('--preview');
-  if (preview) env.NODE_ENV = 'production';
+  if (preview) {
+    env.NODE_ENV = 'production';
+    env.ACB_ANDROID_SIGNING_MODE = 'test';
+    env.ACB_ALLOW_HTTP = '1';
+    env.EXPO_NO_DOTENV = '1';
+    env.EXPO_PUBLIC_API_URL ||= 'http://127.0.0.1:5155/api';
+  }
   if (process.argv.includes('--build-only') || preview) {
     run(process.execPath, [path.join(root, 'node_modules', 'expo', 'bin', 'cli'), 'prebuild', '--platform', 'android', '--no-install'], env);
     // Invoke the generated wrapper without constructing a shell command from paths.
     if (process.platform === 'win32') {
       run('powershell.exe', ['-NoProfile', '-Command', preview
-        ? "& './android/gradlew.bat' '-p' './android' ':app:assembleRelease' '--no-daemon' '--max-workers=2' '-PreactNativeArchitectures=arm64-v8a'; exit $LASTEXITCODE"
+        ? "& './android/gradlew.bat' '-p' './android' ':app:createBundleReleaseJsAndAssets' '--rerun' ':app:assembleRelease' '--no-daemon' '--max-workers=2' '-PreactNativeArchitectures=arm64-v8a'; exit $LASTEXITCODE"
         : "& './android/gradlew.bat' '-p' './android' ':app:assembleDebug' '--no-daemon' '--max-workers=2' '-PreactNativeArchitectures=arm64-v8a,x86_64'; exit $LASTEXITCODE"], env);
     } else {
-      run(path.join(root, 'android', 'gradlew'), ['-p', path.join(root, 'android'), preview ? ':app:assembleRelease' : ':app:assembleDebug', '--no-daemon', '--max-workers=2', preview ? '-PreactNativeArchitectures=arm64-v8a' : '-PreactNativeArchitectures=arm64-v8a,x86_64'], env);
+      const tasks = preview ? [':app:createBundleReleaseJsAndAssets', '--rerun', ':app:assembleRelease'] : [':app:assembleDebug'];
+      run(path.join(root, 'android', 'gradlew'), ['-p', path.join(root, 'android'), ...tasks, '--no-daemon', '--max-workers=2', preview ? '-PreactNativeArchitectures=arm64-v8a' : '-PreactNativeArchitectures=arm64-v8a,x86_64'], env);
     }
     const apk = path.join(root, 'android', 'app', 'build', 'outputs', 'apk', preview ? 'release' : 'debug', preview ? 'app-release.apk' : 'app-debug.apk');
     if (preview) {

@@ -12,6 +12,26 @@ describe.skipIf(!process.env.MOBILE_EDITOR_BROWSER)('local editor in a real brow
     await page.evaluate(() => { (window as unknown as { ReactNativeWebView: unknown }).ReactNativeWebView = { postMessage: (message: string) => { (window as unknown as { lastMessage: string }).lastMessage = message; } }; });
     await page.setContent(editorDocument(html, scale, title));
   }
+  it('finds Turkish text across inline formatting and replaces it without changing paragraph IDs', async () => {
+    const paragraph = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    await load(`<p data-paragraph-id="${paragraph}">Işık <strong>ye</strong>ni bir söz.</p><p>ışık.</p>`, 1, 'Bölüm');
+    const invoke = (query: string, operation: string, replacement = '') => page.evaluate(([q, op, value]) => {
+      const bridge = window as unknown as { editorFind: (q: string, op: string, value: string) => void; lastMessage: string };
+      bridge.editorFind(q!, op!, value!);
+      return JSON.parse(bridge.lastMessage).find;
+    }, [query, operation, replacement]);
+    expect(await invoke('ışık', 'find')).toMatchObject({ count: 2, index: 1 });
+    expect(await invoke('ışık', 'next')).toMatchObject({ count: 2, index: 2 });
+    expect(await invoke('yeni', 'replace', '<yeni>')).toMatchObject({ count: 1, replaced: 1 });
+    expect(await page.locator('#editor').innerText()).toContain('<yeni>');
+    expect(await page.locator('#editor yeni').count()).toBe(0);
+    expect(await invoke('ışık', 'replaceAll', 'Aydınlık')).toMatchObject({ count: 0, replaced: 2 });
+    expect(await page.locator('#editor p').count()).toBe(2);
+    expect(await page.locator('#editor p').first().getAttribute('data-paragraph-id')).toBe(paragraph);
+    await load('<p>ada ada ada</p>', 1, 'Bölüm');
+    expect(await invoke('ada', 'replaceAll', 'Akdeniz')).toMatchObject({ count: 0, replaced: 3 });
+    expect(await page.locator('#editor').innerText()).toBe('Akdeniz Akdeniz Akdeniz');
+  });
   it('keeps Turkish characters and the established formatting whitelist', async () => {
     await load('<h2>Çağrı’nın öyküsü</h2><p style="text-align:justify">İstanbul <strong>ışıkları</strong> <em>yağmur</em> <u>üç</u>.</p><ol><li>Şehir</li></ol><blockquote>Öykü</blockquote>');
     expect(await page.locator('#editor h2').innerText()).toBe('Çağrı’nın öyküsü'); expect(await page.locator('#editor strong').innerText()).toBe('ışıkları');
@@ -19,6 +39,55 @@ describe.skipIf(!process.env.MOBILE_EDITOR_BROWSER)('local editor in a real brow
     await page.locator('#editor').press('Control+End'); await page.keyboard.insertText(' Son cümle.');
     expect(await page.locator('#editor').innerText()).toContain('Son cümle.'); expect(await page.locator('#editor strong').count()).toBe(1);
     const message = await page.evaluate(() => (window as unknown as { lastMessage: string }).lastMessage); expect(JSON.parse(message).organic).toBe(true);
+  });
+  it('toggles quote formatting without losing the words, caret or paragraph identity', async () => {
+    const id = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    await load(`<p data-paragraph-id="${id}">Bir <strong>söz</strong> daha.</p>`, 1, 'Bölüm');
+    const editor = page.locator('#editor');
+    await editor.evaluate(node => {
+      (node as HTMLElement).focus();
+      const text = node.querySelector('strong')!.firstChild!;
+      getSelection()!.setBaseAndExtent(text, 1, text, 1);
+    });
+    const toggle = () => page.evaluate(() => (window as unknown as { command: (name: string) => void }).command('toggleQuote'));
+    await toggle();
+    expect(await editor.locator('blockquote').getAttribute('data-paragraph-id')).toBe(id);
+    await toggle();
+    expect(await editor.locator('blockquote').count()).toBe(0);
+    expect(await editor.locator('p').getAttribute('data-paragraph-id')).toBe(id);
+    expect(await editor.locator('strong').innerText()).toBe('söz');
+    await page.keyboard.insertText('X');
+    expect(await editor.innerText()).toBe('Bir sXöz daha.');
+  });
+  it('reports active formats and restores a normal paragraph when the heading tool is pressed again', async () => {
+    const id = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    await load(`<p data-paragraph-id="${id}">Bir cümle.</p>`, 1, 'Bölüm');
+    const editor = page.locator('#editor');
+    await editor.evaluate(node => {
+      type Bridge = { ReactNativeWebView: { postMessage: (message: string) => void }; formats?: Record<string, boolean> };
+      const web = window as unknown as Bridge;
+      web.ReactNativeWebView.postMessage = (message: string) => {
+        const value = JSON.parse(message);
+        if (value.formatting) web.formats = value.formatting;
+      };
+      (node as HTMLElement).focus();
+      const text = node.querySelector('p')!.firstChild!;
+      getSelection()!.setBaseAndExtent(text, 0, text, 3);
+    });
+    const apply = (name: string) => page.evaluate(command => {
+      const web = window as unknown as { command: (name: string) => void; formats?: Record<string, boolean> };
+      web.command(command);
+      return web.formats;
+    }, name);
+    expect(await apply('bold')).toMatchObject({ bold: true });
+    expect(await apply('bold')).toMatchObject({ bold: false });
+    expect(await apply('italic')).toMatchObject({ italic: true });
+    expect(await apply('removeFormat')).toMatchObject({ italic: false });
+    expect(await apply('toggleHeading')).toMatchObject({ heading: true });
+    expect(await editor.locator('h2').getAttribute('data-paragraph-id')).toBe(id);
+    expect(await apply('toggleHeading')).toMatchObject({ heading: false });
+    expect(await editor.locator('p').getAttribute('data-paragraph-id')).toBe(id);
+    expect(await editor.innerText()).toBe('Bir cümle.');
   });
   it('applies toolbar formatting and safely removes executable pasted/loaded content', async () => {
     await load('<p onclick="window.hacked=true">Güvenli</p><script>window.hacked=true</script><img src="https://invalid.test/a" onerror="window.hacked=true">');
@@ -29,6 +98,22 @@ describe.skipIf(!process.env.MOBILE_EDITOR_BROWSER)('local editor in a real brow
     await page.locator('#editor').click(); await page.locator('#editor').press('Control+A');
     await page.evaluate(() => (window as unknown as { command: (name: string) => void }).command('bold'));
     expect(await page.locator('#editor b, #editor strong').count()).toBeGreaterThan(0);
+  });
+  it('toggles typing formats independently at a live caret', async () => {
+    await load('<p>Başlangıç</p>', 1, 'Bölüm');
+    const results = await page.evaluate(() => {
+      const editor = document.getElementById('editor')!;
+      editor.focus();
+      getSelection()!.collapse(editor.querySelector('p')!.firstChild!, 'Başlangıç'.length);
+      const command = (window as unknown as { command: (name: string) => void }).command;
+      return ['bold', 'italic', 'bold', 'underline', 'italic', 'underline'].map(name => {
+        command(name);
+        return ['bold', 'italic', 'underline'].filter(format => document.queryCommandState(format));
+      });
+    });
+    expect(results).toEqual([['bold'], ['bold', 'italic'], ['italic'], ['italic', 'underline'], ['underline'], []]);
+    await page.keyboard.insertText(' normal');
+    expect(await page.locator('#editor p').innerHTML()).toBe('Başlangıç normal');
   });
   it('formats the current selection even before its selectionchange event is delivered', async () => {
     await load('<p>Eski seçim. Yeni seçim.</p>');

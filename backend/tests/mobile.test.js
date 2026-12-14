@@ -10,7 +10,8 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 describe('native API safety', () => {
   it('uses fixed deep links and encodes credentials without accepting redirect input', () => {
     vi.stubEnv('MOBILE_LINK_BASE', 'acbatolyesi://mobile-link');
-    expect(mobileLink('reset', { email: 'çağrı@example.test', otp: '123456' })).toContain('/reset?email=%C3%A7a%C4%9Fr%C4%B1%40example.test');
+    expect(mobileLink('reset', { email: 'çağrı@example.test', otp: '123456' })).toBe('acbatolyesi://mobile-link/reset');
+    expect(mobileLink('verify', { token: 'a&b', email: 'ignored@example.test' })).toBe('acbatolyesi://mobile-link/verify?token=a%26b');
     vi.stubEnv('MOBILE_LINK_BASE', 'javascript:alert(1)'); expect(() => mobileLink('verify', { token: 'x' })).toThrow();
   });
   it('validates native push addresses and sends no private notification text to lock screens', () => {

@@ -27,9 +27,9 @@ it("verifies and logs out a cookie-only production session through the frontend 
   vi.stubGlobal("fetch", fetchMock);
   const session = await import("../../frontend/src/lib/session.js");
   await session.refreshSession();
-  expect(fetchMock).toHaveBeenNthCalledWith(1, "/api/auth/me", expect.objectContaining({ credentials: "include", cache: "no-store", headers: {} }));
+  expect(fetchMock).toHaveBeenNthCalledWith(1, "/api/auth/me", { credentials: "include", cache: "no-store" });
   expect(session.getSession().status).toBe("authenticated");
   await session.logoutSession();
-  expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/auth/logout", expect.objectContaining({ method: "POST", credentials: "include", headers: {} }));
+  expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/auth/logout", { method: "POST", credentials: "include", cache: "no-store" });
   expect(session.getSession().status).toBe("guest");
 });

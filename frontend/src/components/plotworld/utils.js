@@ -4,7 +4,6 @@ import {
   ACT_ZONE_WIDTH,
   ACT_ZONE_HEIGHT,
   ACT_ZONE_COL_W,
-  EDGE_TYPES
 } from "./constants";
 
 const FALLBACK_NODE_WIDTH = 220;

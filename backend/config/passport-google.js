@@ -2,7 +2,6 @@
 import "dotenv/config";
 import passport from "passport";
 import { Strategy as GoogleStrategy } from "passport-google-oauth20";
-import { googleUpsert } from "../utils/googleUpsert.js";
 
 function getApiBase() {
   if (process.env.GOOGLE_CALLBACK_BASE_URL) return process.env.GOOGLE_CALLBACK_BASE_URL;
@@ -21,20 +20,13 @@ passport.use(new GoogleStrategy(
     clientSecret: process.env.GOOGLE_CLIENT_SECRET,
     callbackURL:  GOOGLE_CALLBACK_URL,
   },
-  async (accessToken, refreshToken, profile, done) => {
-    try {
-      const email     = profile.emails?.[0]?.value;
-      const googleId  = profile.id;
-      const avatarUrl = profile.photos?.[0]?.value || "";
-
-      if (!email) return done(new Error("Google hesabından e-posta alınamadı."));
-
-      const user = await googleUpsert({ email, googleId, avatarUrl });
-      return done(null, user);
-    } catch (err) {
-      return done(err);
-    }
-  }
+  (_accessToken, _refreshToken, profile, done) => done(null, {
+    googleId: profile.id,
+    email: profile.emails?.[0]?.value,
+    emailVerified: profile.emails?.[0]?.verified === true,
+    hostedDomain: profile._json?.hd,
+    avatarUrl: profile.photos?.[0]?.value || '',
+  })
 ));
 
 export default passport;

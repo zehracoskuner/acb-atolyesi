@@ -163,7 +163,14 @@ describe('native login → feed → writing → reopen → publication → readi
       const list = (await request('/reading-lists', 'POST', { name: 'Okuduklarım', isPrivate: false })).data.list;
       expect((await request(`/reading-lists/${list._id}/works`, 'POST', { workId: published._id })).status).toBe(200);
       expect((await request('/reading-lists')).data.items[0].works[0].work._id).toBe(published._id);
-      expect((await request('/quotes', 'POST', { workId: published._id, text: 'Çığlık değil, sessizlik.', workTitle: published.title })).status).toBe(201);
+      const { items: sections } = (await request(`/public/works/${published._id}/chapters`)).data;
+      const { item: reader } = (await request(`/public/works/${published._id}/chapters/${sections[0]._id}`)).data;
+      const text = 'Çığlık değil, sessizlik.';
+      const paragraph = reader.blocks.find(block => block.text.includes(text));
+      const point = { index: paragraph.index, blockId: paragraph.id, paragraphId: paragraph.paragraphId };
+      const offset = paragraph.text.indexOf(text);
+      expect((await request('/quotes', 'POST', { workId: published._id, chapterId: reader._id, contentVersion: reader.contentVersion,
+        text, start: { ...point, offset }, end: { ...point, offset: offset + text.length } })).status).toBe(201);
       expect((await request('/quotes/my')).data.items[0].text).toBe('Çığlık değil, sessizlik.');
     } finally { token = ownerToken; }
   });

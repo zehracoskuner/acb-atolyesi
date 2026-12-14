@@ -37,6 +37,12 @@ const Ayarlar               = lazy(() => import("./pages/Ayarlar"));
 const SifremiUnuttum        = lazy(() => import("./pages/SifremiUnuttum"));
 const SifreSifirla          = lazy(() => import("./pages/SifreSifirla"));
 const Feed                  = lazy(() => import("./pages/Feed"));
+const LiveWritingLobby      = lazy(() => import("./pages/LiveWritingLobby"));
+const LiveWritingScreen     = lazy(() => import("./pages/LiveWritingScreen"));
+const LiveEvaluationScreen  = lazy(() => import("./pages/LiveEvaluationScreen"));
+const LiveWritingPersonalResult = lazy(() => import("./pages/LiveWritingPersonalResult"));
+const LiveWritingPublic = lazy(() => import("./pages/LiveWritingPublic"));
+const LiveWritingWork = lazy(() => import("./pages/LiveWritingWork"));
 const ProfilTamamla         = lazy(() => import("./pages/ProfilTamamla"));
 const PlotWorld             = lazy(() => import("./pages/PlotWorld"));
 const EmailDogrula          = lazy(() => import("./pages/EmailDogrula"));
@@ -90,6 +96,13 @@ createRoot(document.getElementById("root")).render(
           <Route path="/studio"                      element={<StudioHub />} />
           <Route path="/studio/character-applications" element={<Navigate to={`${EXPLORE_PATH}?view=characters&application=1`} replace />} />
           <Route path="/feed"                        element={<Feed />} />
+          <Route path="/yazi-atolyesi/:id"            element={<LiveWritingLobby />} />
+          <Route path="/yazi-atolyesi/:id/yaz"        element={<LiveWritingScreen />} />
+          <Route path="/yazi-atolyesi/:id/degerlendir" element={<LiveEvaluationScreen />} />
+          <Route path="/yazi-atolyesi/:id/sonuc" element={<LiveWritingPersonalResult />} />
+          <Route path="/yazi-atolyesi/:id/arsiv" element={<LiveWritingWork />} />
+          <Route path="/yazi-atolyesi/:id/resmi-sonuclar/:ref?" element={<LiveWritingPublic />} />
+          <Route path="/profile/:profile/yarisma-metni/:id" element={<LiveWritingPublic />} />
           <Route path="/profile/me"                  element={<ProfilePage />} />
           <Route path="/profile/:id"                 element={<ProfilePage />} />
           <Route path="/story/:workId"               element={<StoryHomePage />} />

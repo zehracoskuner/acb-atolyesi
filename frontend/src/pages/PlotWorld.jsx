@@ -4,7 +4,7 @@ import {
 } from "react";
 import { Link, useParams, useNavigate } from "react-router-dom";
 import {
-  ArrowLeft, ChartNoAxesCombined, Map, PanelLeft, PencilLine, Plus, Search, SlidersHorizontal, Workflow, X,
+  ArrowLeft, BookOpen, Map, PanelLeft, PencilLine, Plus, Search, SlidersHorizontal, Workflow, X,
 } from "lucide-react";
 import {
   ReactFlow, Background, BackgroundVariant, Controls, MiniMap,
@@ -14,7 +14,7 @@ import "@xyflow/react/dist/style.css";
 
 import { apiGet, apiPatch, apiPost, apiDelete } from "../lib/api";
 import {
-  CHAR_PALETTE, VOLUME_META,
+  CHAR_PALETTE,
   STRUCTURE_TEMPLATES, DEFAULT_TEMPLATE,
   buildActMeta, buildActOrder, calcTotalPages,
 } from "../components/plotworld/constants";
@@ -24,8 +24,8 @@ import {
 } from "../components/plotworld/utils";
 import SceneNode           from "../components/plotworld/SceneNode";
 import DetailPanel         from "../components/plotworld/DetailPanel";
+import ChapterPlans        from "../components/plotworld/ChapterPlans";
 import SceneModal          from "../components/plotworld/SceneModal";
-import CharacterArcPanel   from "../components/plotworld/CharacterArcPanel";
 import StructureSetupModal from "../components/plotworld/StructureSetupModal";
 import ButterflyModal      from "../components/plotworld/ButterflyModal";
 import WorldEntryModal     from "../components/plotworld/WorldEntryModal";
@@ -55,8 +55,8 @@ const SIDE_TABS = [
 
 const MAIN_TABS = [
   { key: "plot", label: "Sahne Panosu", icon: <Map size={16} aria-hidden="true" /> },
+  { key: "chapters", label: "Bölüm Planı", icon: <BookOpen size={16} aria-hidden="true" /> },
   { key: "draw", label: "Çizim Alanı", icon: <PencilLine size={16} aria-hidden="true" /> },
-  { key: "arc",  label: "Karakter Arkı", icon: <ChartNoAxesCombined size={16} aria-hidden="true" /> },
 ];
 
 const WORLD_CAT_BY_TAB = { rules: "rules", notes: "notes" };
@@ -241,6 +241,7 @@ export default function PlotWorldPage() {
   const [loading,      setLoading]      = useState(true);
   const [error,        setError]        = useState(null);
   const [workTitle, setWorkTitle] = useState("");
+  const [chapters, setChapters] = useState([]);
 
 
 
@@ -390,7 +391,7 @@ export default function PlotWorldPage() {
 
         const [worldRes, plotRes, charRes, workRes] = await Promise.all([
           apiGet(`/world/${workId}`),
-          apiGet(`/plots/${workId}`),
+          apiGet(`/plots/${workId}?chapterPlans=1`),
           apiGet(`/characters?workId=${workId}`),
           apiGet(`/works/${workId}`),
         ]);
@@ -403,6 +404,7 @@ export default function PlotWorldPage() {
         setCharacters(chars);
         setCharacterMap(cMap);
         setWorkTitle(workRes?.item?.title || "");
+        setChapters(plotRes.chapters || []);
 
         /* Yapı çözümleme */
         const savedStructure = worldRes?.world?.structure;
@@ -461,10 +463,8 @@ export default function PlotWorldPage() {
 useEffect(() => {
   window.__acbTourTrigger = window.__acbTourTrigger || {};
   window.__acbTourTrigger.openDrawTab = () => { if (PLOTWORLD_DRAW_ENABLED) setActiveMain("draw"); };
-  window.__acbTourTrigger.openArcTab  = () => setActiveMain("arc");
   return () => {
     delete window.__acbTourTrigger.openDrawTab;
-    delete window.__acbTourTrigger.openArcTab;
   };
 }); // dependency array YOK
 
@@ -984,9 +984,11 @@ const onNodeClick = useCallback((event, node) => {
               key={key}
               role="tab"
               aria-selected={activeMain === key}
+              id={key === "chapters" ? "pw-chapter-plans-tab" : undefined}
+              aria-controls={key === "chapters" ? "pw-chapter-plans" : undefined}
               className={`pw-mtab ${activeMain === key ? "pw-mtab--active" : ""}`}
               onClick={() => setActiveMain(key)}
-              data-tour={key === "plot" ? "plotworld-board-tab" : key === "arc" ? "plotworld-ark-btn" : undefined}
+              data-tour={key === "plot" ? "plotworld-board-tab" : undefined}
             >
               {icon}
               {label}
@@ -1018,14 +1020,14 @@ const onNodeClick = useCallback((event, node) => {
           >
             <PanelLeft size={19} aria-hidden="true" />
           </button>
-          <button
+          {activeMain !== "chapters" && <button
             className="pw-mtab pw-mtab--action"
             data-tour="plotworld-sahne-ekle"
             aria-label="Yeni sahne ekle (Ctrl+Enter)"
             onClick={() => setModal(createAddModal(filterActId || actOrder[0]))}
           >
             <Plus size={18} aria-hidden="true" /> Yeni sahne
-          </button>
+          </button>}
         </div>
       </header>
 
@@ -1300,6 +1302,8 @@ const onNodeClick = useCallback((event, node) => {
           </div>
         )}
 
+        <ChapterPlans key={workId} workId={workId} chapters={chapters} active={activeMain === "chapters"} />
+
         {PLOTWORLD_DRAW_ENABLED && activeMain === "draw" && (
           <div data-tour="plotworld-cizim-alani">
           <Suspense fallback={null}>
@@ -1309,22 +1313,6 @@ const onNodeClick = useCallback((event, node) => {
            </div>
         )}
 
-        {activeMain === "arc" && (
-          <div data-tour="plotworld-ark-panel">
-          <CharacterArcPanel
-            characters={characters}
-            actOrder={actOrder}
-            actMeta={actMeta}     
-            workId={workId}       
-            nodes={nodes}
-            onSceneClick={sceneId => {
-              setActiveMain("plot");
-              const n = nodes.find(x => x.id === sceneId);
-              if (n) setSelectedNode(n);
-            }}
-          />
-          </div>
-        )}
       </main>
       </div>
 
@@ -1380,6 +1368,11 @@ const onNodeClick = useCallback((event, node) => {
           currentActs={structure?.acts}
           onSave={handleStructureSave}
           onClose={() => setShowStructureModal(false)}
+          onOpenChapterPlans={() => {
+            setShowStructureModal(false);
+            setActiveMain("chapters");
+            document.getElementById("pw-chapter-plans-tab")?.focus();
+          }}
           isFirstTime={!worldData?.world?.structure}
         />
       )}

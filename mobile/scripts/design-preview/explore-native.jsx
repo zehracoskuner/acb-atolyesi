@@ -3,6 +3,7 @@
 import React from 'react';
 import * as Native from 'react-native-web';
 export * from 'react-native-web';
+export const TurboModuleRegistry = { get: () => null };
 const scale = () => Number(new URLSearchParams(location.search).get('fontScale')) || 1;
 export function useWindowDimensions() { return { ...Native.useWindowDimensions(), fontScale: scale() }; }
 function scaled(style, enabled) {

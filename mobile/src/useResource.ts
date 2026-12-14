@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
+import { AppState } from 'react-native';
 import { api, ApiError } from './api';
 import { useSession } from './session';
 import { communityEpoch, subscribeCommunity } from './communityStore';
@@ -29,6 +30,10 @@ export function useResource<T>(path: string | null) {
       });
     }
   }), [path, reload]);
-  useFocusEffect(useCallback(() => { void reload(); return () => { generation.current++; }; }, [reload]));
+  useFocusEffect(useCallback(() => {
+    void reload();
+    const subscription = AppState.addEventListener('change', state => { if (state === 'active') void reload(); });
+    return () => { subscription.remove(); generation.current++; };
+  }, [reload]));
   return { data: loadedKey.current === key ? data : null, error, loading, reload, setData };
 }

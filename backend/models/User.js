@@ -4,13 +4,31 @@ import { termsStatus } from "../config/terms.js";
 import { HUMAN_ACCOUNT, CHARACTER_ACCOUNT, humanAccounts, isHumanAccount } from "../config/accountTypes.js";
 
 export const userEmailIndex = { name: "unique_user_email", unique: true, partialFilterExpression: { email: { $type: "string" } } };
+export const googleBindingIndex = { name: "unique_confirmed_google_binding", unique: true,
+  partialFilterExpression: { googleBindingVersion: 1, googleId: { $type: "string" } } };
 const humanDefault = value => function () { return isHumanAccount(this) ? value : undefined; };
 const authFields = new Set([
-  "email", "sifreHash", "authProvider", "googleId", "emailVerified",
+  "email", "sifreHash", "authProvider", "googleId", "googleBindingVersion", "emailVerified", "passwordRecovery",
   "emailVerifyToken", "emailVerifyExpires", "emailVerifyOtp", "emailVerifyOtpExpires",
   "passwordResetToken", "passwordResetExpires", "passwordResetOtp", "passwordResetOtpExpires",
   "birthYear", "profileComplete", "termsVersion", "termsAcceptedAt",
 ]);
+
+const passwordRecoverySchema = new mongoose.Schema({
+  revision: String,
+  sendWindowEndsAt: Date,
+  sends: Number,
+  sentAt: Date,
+  attemptWindowEndsAt: Date,
+  attempts: Number,
+  challenge: {
+    id: String,
+    digest: String,
+    expiresAt: Date,
+    passwordFingerprint: String,
+    attempts: Number,
+  },
+}, { _id: false });
 
 const userSchema = new mongoose.Schema(
   {
@@ -19,6 +37,7 @@ const userSchema = new mongoose.Schema(
       required() { return this.isNew; },
     },
     characterQuotaRevision: { type: Number, select: false },
+    journalPinRevision: { type: Number, select: false },
     removedAvatarCase: { type: String, default: "" },
     removedBannerCase: { type: String, default: "" },
     kullaniciAdi: {
@@ -57,6 +76,7 @@ const userSchema = new mongoose.Schema(
     tourProgress: { type: Map, of: String, default: () => ({}) },
 
     googleId: { type: String, default: humanDefault(null) },
+    googleBindingVersion: { type: Number, select: false },
 
     emailVerified:      { type: Boolean, default: humanDefault(false) },
     emailVerifyToken:   { type: String,  default: humanDefault(null) },
@@ -67,6 +87,7 @@ const userSchema = new mongoose.Schema(
 
     passwordResetOtp:        { type: String, default: humanDefault(null) },
     passwordResetOtpExpires: { type: Date,   default: humanDefault(null) },
+    passwordRecovery: { type: passwordRecoverySchema, select: false },
 
     emailVerifyOtp:          { type: String, default: humanDefault(null) },
     emailVerifyOtpExpires:   { type: Date,   default: humanDefault(null) },
@@ -81,6 +102,11 @@ const userSchema = new mongoose.Schema(
       theme: { type: String, enum: ["light", "dark", "sepia"], default: "light" },
       developmentCoach: { type: String, enum: ["undecided", "enabled", "disabled"], default: "undecided" },
     },
+    liveWritingResultAppearance: {
+      type: new mongoose.Schema({ themeId: String, motion: Boolean }, { _id: false }),
+      select: false,
+    },
+    chapterAiConsentAt: { type: Date, select: false },
 
     // ── Rol sistemi ──────────────────────────────────────────
     // "user"       → normal kullanıcı
@@ -149,6 +175,9 @@ const userSchema = new mongoose.Schema(
 );
 
 userSchema.index({ email: 1 }, userEmailIndex);
+// Existing duplicate subjects remain readable for diagnostics. Every new binding must be unique.
+userSchema.index({ googleId: 1 }, googleBindingIndex);
+userSchema.index({ googleId: 1, accountType: 1 }, { name: "google_subject_lookup" });
 
 userSchema.pre("validate", function () {
   if (this.accountType === CHARACTER_ACCOUNT) {

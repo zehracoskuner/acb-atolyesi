@@ -4,6 +4,7 @@ vi.mock("../models/Notification.js", () => ({ default: { create: vi.fn() } }));
 vi.mock("../models/User.js", () => ({ default: { findById: vi.fn() } }));
 vi.mock("../models/Work.js", () => ({ default: { findById: vi.fn() } }));
 vi.mock("../models/Chapter.js", () => ({ default: { findById: vi.fn() } }));
+vi.mock("../services/notificationPreferences.js", () => ({ threadMuted: async () => false }));
 import Notification from "../models/Notification.js";
 import User from "../models/User.js";
 import Work from "../models/Work.js";
@@ -37,6 +38,14 @@ describe("notification context", () => {
   });
   it("opens a specific log regardless of its position in the feed", () => {
     expect(notificationTarget({ type: "log_comment", log: "l", logContext: { preview: "Bugün" } })).toMatchObject({ path: "/profile/me?tab=log&log=l", title: "Bugün" });
+  });
+  it('opens the exact workshop from participant and administrator notices', () => {
+    const event = 'a'.repeat(24);
+    const notice = { type:'live_writing_session', liveWritingEventId:event };
+    expect(notificationTarget({ ...notice, liveWritingNoticeKind:'pilot_announcement' })?.path).toBe(`/yazi-atolyesi/${event}`);
+    expect(notificationTarget({ ...notice, liveWritingNoticeKind:'pilot_highlight' })?.path).toBe(`/yazi-atolyesi/${event}?highlight=1`);
+    expect(notificationTarget({ ...notice, liveWritingNoticeKind:'review_time_up' })?.path).toBe(`/admin?section=live-writing-events&event=${event}`);
+    expect(notificationTarget({ ...notice, unavailable:true })).toBeNull();
   });
   it("retains report and profile destinations and tolerates deleted targets", () => {
     expect(notificationTarget({ type: "report_update", report: "r" }).path).toBe("/basvurular/r");

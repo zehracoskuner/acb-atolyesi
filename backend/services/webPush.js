@@ -7,6 +7,7 @@ import { humanAccounts } from '../config/accountTypes.js';
 import AuthSession from '../models/AuthSession.js';
 import { passwordFingerprint } from './authSession.js';
 import { hasBlockedCharacter } from './publicCharacter.js';
+import { isNotificationMuted } from './notificationPreferences.js';
 
 export function webPushConfig() {
   const { WEB_PUSH_PUBLIC_KEY: publicKey, WEB_PUSH_PRIVATE_KEY: privateKey, WEB_PUSH_SUBJECT: subject } = process.env;
@@ -82,7 +83,7 @@ export async function drainWebPush() {
     }
     const notification = await Notification.findOne({ _id: delivery.notification, recipient: sub.user,
       read: false, createdAt: { $gte: sub.registeredAt } }).lean();
-    if (!notification || hasBlockedCharacter(account, notification.sender)) {
+    if (!notification || hasBlockedCharacter(account, notification.sender) || await isNotificationMuted(notification)) {
       delivery.state = 'failed'; delivery.error = 'Notification unavailable or read'; await delivery.save(); continue;
     }
     delivery.attempts += 1; delivery.attemptedAt = new Date(); await delivery.save();

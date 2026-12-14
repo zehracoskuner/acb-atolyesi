@@ -39,6 +39,44 @@ const newWork = () => Work.create({ user: user._id, title: 'Harita ' + randomUUI
 const create = async (work, title, act = 'giris') => (await request(`/plots/${work._id}/scenes`, 'POST', { title, act })).data.scene;
 const read = async work => (await request(`/plots/${work._id}`)).data.plot;
 
+it('builds private chapter plans from current chapter titles and keeps edits attached to their chapter', async () => {
+  const work = await newWork();
+  const otherWork = await newWork();
+  const outsiderWork = await Work.create({ user: new mongoose.Types.ObjectId(), title: 'Başka yazarın eseri' });
+  const chapter = await Chapter.create({
+    work: work._id, order: 7, title: 'Yayındaki başlık', content: '<p>Yayındaki metin</p>',
+    status: 'published', firstPublishedAt: new Date(), draftContent: { title: 'Taslak başlık', content: '<p>Taslak metin</p>' },
+  });
+  const first = await Chapter.create({ work: work._id, order: 2, title: 'İlk bölüm' });
+  const before = await Chapter.findById(chapter._id).select('+draftContent').lean();
+  const list = async () => (await request(`/plots/${work._id}?chapterPlans=1`)).data.chapters;
+  const planPath = `/plots/${work._id}/chapters/${chapter._id}/plan`;
+  expect(await list()).toEqual([
+    { _id: String(first._id), order: 2, title: 'İlk bölüm', plan: '' },
+    { _id: String(chapter._id), order: 7, title: 'Taslak başlık', plan: '' },
+  ]);
+
+  const body = { expectedPlan: '', plan: 'İlk ipucu\nYüzleşme' };
+  expect(await request(planPath, 'PATCH', body)).toEqual({ status: 200, data: { plan: body.plan } });
+  expect((await request(planPath, 'PATCH', body)).status).toBe(200);
+  expect(await request(planPath, 'PATCH', { ...body, plan: 'Eski sekme' })).toMatchObject({ status: 409, data: { plan: body.plan } });
+  expect((await request(planPath, 'PATCH', { ...body, plan: 'x'.repeat(10001) })).status).toBe(400);
+  expect((await request(`/plots/${otherWork._id}/chapters/${chapter._id}/plan`, 'PATCH', body)).status).toBe(404);
+  expect((await request(`/plots/${outsiderWork._id}/chapters/${chapter._id}/plan`, 'PATCH', body)).status).toBe(403);
+  expect((await request(`/plots/${outsiderWork._id}?chapterPlans=1`)).status).toBe(403);
+  expect(await Chapter.findById(chapter._id).select('+draftContent').lean()).toEqual(before);
+  const standard = await request(`/plots/${work._id}`);
+  expect(standard.data.chapters[1]).toEqual({ _id: String(chapter._id), order: 7, title: 'Yayındaki başlık' });
+
+  await Chapter.updateOne({ _id: chapter._id }, { $set: { order: 1, 'draftContent.title': 'Yeni başlık' } });
+  expect((await list())[0]).toEqual({ _id: String(chapter._id), order: 1, title: 'Yeni başlık', plan: body.plan });
+  expect((await request(planPath, 'PATCH', { expectedPlan: body.plan, plan: '' })).status).toBe(200);
+  expect((await list())[0].plan).toBe('');
+  await Chapter.deleteOne({ _id: chapter._id });
+  expect((await list()).map(item => item._id)).toEqual([String(first._id)]);
+  expect((await request(planPath, 'PATCH', body)).status).toBe(404);
+});
+
 it('moves against the entire act atomically, preserves hidden order and rejects stale or foreign targets', async () => {
   const work = await newWork(); const foreign = await newWork();
   const a = await create(work, 'A'); const hidden = await create(work, 'Aramada görünmeyen'); const b = await create(work, 'B'); const c = await create(work, 'C', 'sonuc');

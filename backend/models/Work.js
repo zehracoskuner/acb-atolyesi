@@ -28,6 +28,15 @@ const WorkSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
+    tags: {
+      type: [String],
+      default: undefined,
+      set(values) {
+        if (!Array.isArray(values)) return [];
+        return [...new Set(values.filter(value => typeof value === "string")
+          .map(value => value.normalize("NFC").trim().slice(0, 40)).filter(Boolean))].slice(0, 12);
+      },
+    },
     status: {
       type: String,
       enum: ["draft", "published", "archived"],

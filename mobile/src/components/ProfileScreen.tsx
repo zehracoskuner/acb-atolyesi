@@ -1,18 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Image, Linking, Modal, Pressable, ScrollView, Text, View } from 'react-native';
+import { Image, Linking, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSession } from '../session';
 import { useResource } from '../useResource';
+import { useExploreData } from '../useExploreData';
 import { api } from '../api';
-import type { FictionalCharacter, User } from '../types';
-import { Avatar, Button, Empty, ErrorBox, Page, IconButton, TextAction, Title, fonts, useAction, useUI } from '../ui';
+import type { FeedItem, FictionalCharacter, User, Work } from '../types';
+import { Avatar, Button, Empty, ErrorBox, Page, IconButton, TextAction, Title, fonts, useAction, useUI, ThemedModal } from '../ui';
+import { overlayColors } from '../palette';
 import { profileSection, profileSections, safeWebsite, type ProfileSection } from '../profile';
-import { ProfileLogs, ProfileWorks, ProfileLists, ProfileQuotes, ProfileLibrary, ResourceState } from './ProfileTabs';
+import { ProfileLogs, ProfileWorks, ProfileLists, ProfileQuotes, ResourceState } from './ProfileTabs';
+import LiveWritingProfileResults from './LiveWritingProfileResults';
+import { FocusedScrollView } from './KeyboardViewport';
 import { BookCover } from './BookCover';
 type Profile = User & { followers?: string[]; following?: string[]; followerCount?: number; followingCount?: number; workCount?: number; isFollowedByMe?: boolean;
   fictionalCharacter?: FictionalCharacter; isBlockedByMe?: boolean; blockedCharacterCount?: number; postCount?: number };
-type ProfileData = { user: Profile; stats?: { totalWorks: number; totalWords: number; totalViews: number } };
+type ProfileData = { user: Profile; stats?: { totalWorks: number; publishedWorks?: number } };
 type Connection = Pick<Profile, '_id' | 'kullaniciAdi' | 'avatarUrl' | 'fictionalCharacter'>;
 const connectionTitles = { followers: 'Takipçiler', following: 'Takip edilenler', blocked: 'Engellenen karakterler' } as const;
 function Biography({ text }: { text: string }) {
@@ -39,65 +44,198 @@ function CharacterWork({ work }: { work: NonNullable<FictionalCharacter['work']>
     </View>
   </Pressable>;
 }
-export function ProfileScreen({ id }: { id?: string }) {
+export function ProfileScreen({ id, showBack = !!id }: { id?: string; showBack?: boolean }) {
+  return <ProfileRoute id={id} showBack={showBack}/>;
+}
+function ProfileRoute({ id, showBack }: { id?: string; showBack: boolean }) {
   const { user } = useSession(); const target = id || user?._id;
-  if (!target) return <Page safeTop><Title>Profil</Title><Button title="Aramıza katıl :)" onPress={() => router.push('/auth/login')}/></Page>;
+  if (!target) return <Page safeTop>
+    {showBack && <View style={{ alignSelf: 'flex-start' }}><IconButton icon="arrow-back-outline" label="Geri dön" onPress={() => router.canGoBack() ? router.back() : router.replace('/(tabs)')}/></View>}
+    <Title>Profil</Title><Button title="Giriş yap" onPress={() => router.push('/auth/login')}/>
+  </Page>;
   // Identity keys dispose every private resource before rendering another account/profile.
-  return <ProfileContent key={`${user?._id || 'guest'}:${target}`} target={target} owner={!id || id === user?._id} showBack={!!id}/>;
+  return <ProfileContent key={`${user?._id || 'guest'}:${target}`} target={target} owner={!id || id === user?._id} showBack={showBack}/>;
 }
 function ProfileContent({ target, owner, showBack }: { target: string; owner: boolean; showBack: boolean }) {
   const { styles, colors, wide } = useUI(); const { user: me } = useSession(); const action = useAction(); const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
   const params = useLocalSearchParams<{ tab?: string }>(); const initial = profileSection(params.tab, owner);
   const [section, setSection] = useState<ProfileSection>(initial); const activeSection = useRef(section); const [visited, setVisited] = useState<ProfileSection[]>([initial]);
-  const [menu, setMenu] = useState(false); const [people, setPeople] = useState<keyof typeof connectionTitles | null>(null); const [peoplePage, setPeoplePage] = useState(1);
-  const scroll = useRef<ScrollView>(null); const tabs = useRef<ScrollView>(null); const offsets = useRef<Partial<Record<ProfileSection, number>>>({}); const currentOffset = useRef(0); const positions = useRef<Partial<Record<ProfileSection, number>>>({});
-  const profile = useResource<ProfileData>(owner ? '/user/profile' : `/public/profile/${target}`); const p = profile.data?.user; const website = safeWebsite(p?.website);
-  const connections = useResource<{ items: Connection[]; hasMore: boolean }>(people && p ? `/public/profile/${p._id}/connections?type=${people}&page=${peoplePage}&limit=20` : null);
+  const [menu, setMenu] = useState(false); const [people, setPeople] = useState<keyof typeof connectionTitles | null>(null);
+  const [artOpen, setArtOpen] = useState(false);
+  const [artSize, setArtSize] = useState<{ uri: string; ratio: number }>();
+  const scroll = useRef<ScrollView>(null); const tabs = useRef<ScrollView>(null); const offsets = useRef<Partial<Record<ProfileSection, number>>>({}); const currentOffset = useRef(0);
+  const positions = useRef<Partial<Record<ProfileSection, { x: number; width: number }>>>({});
+  const tabViewport = useRef(0);
+  const tabOffset = useRef(0);
+  const profile = useResource<ProfileData>(owner ? '/user/profile' : `/public/profile/${target}`);
+  const p: Profile | undefined = profile.data?.user ?? (owner && me?._id === target ? me : undefined);
+  const website = safeWebsite(p?.website);
+  const logs = useExploreData<FeedItem>(p && !p.isBlockedByMe && visited.includes('logs') ? `/logs/${p._id}?limit=10` : null, 0, `${me?._id ?? ''}:${p?.isFollowedByMe ?? ''}`, !owner);
+  const connections = useExploreData<Connection>(people && p ? `/public/profile/${p._id}/connections?type=${people}&limit=20` : null, 0, me?._id);
   const character = p?.fictionalCharacter;
-  function openConnections(type: keyof typeof connectionTitles) { setPeoplePage(1); setPeople(type); }
+  const works = useResource<{ items: Work[] }>(p && !character && visited.some(s => s === 'works' || s === 'drafts')
+    ? owner ? '/user/works?metrics=1' : `/public/profile/${target}/works` : null);
+  const universeBanner = character ? p?.bannerImage : undefined;
+  const artRatio = artSize && artSize.uri === universeBanner ? artSize.ratio : 16 / 9;
+  const artHeight = Math.max(144, Math.min(wide ? 320 : 236, Math.min(width, 760) / artRatio));
+  const characterSections = (id: ProfileSection) => id === 'logs' || id === 'quotes' || id === 'works' && !!character?.work;
+  const visibleSections = profileSections.filter(tab => character ? characterSections(tab.id) : owner || !('owner' in tab));
+  function openConnections(type: keyof typeof connectionTitles) { setMenu(false); setPeople(type); }
+  function closeOverlay() { setMenu(false); setPeople(null); }
   const select = useCallback((next: ProfileSection) => { if (next === activeSection.current) return; offsets.current[activeSection.current] = currentOffset.current; activeSection.current = next; setSection(next); setVisited(v => v.includes(next) ? v : [...v, next]); }, []);
-  useEffect(() => { select(profileSection(params.tab, owner)); }, [params.tab, owner, select]);
-  useEffect(() => { const frame = requestAnimationFrame(() => { scroll.current?.scrollTo({ y: offsets.current[section] || 0, animated: false }); tabs.current?.scrollTo({ x: Math.max(0, (positions.current[section] || 0) - 18), animated: true }); }); return () => cancelAnimationFrame(frame); }, [section]);
-  return <Page scroll={false}><ScrollView testID="profile-scroll" ref={scroll} onScroll={e => { currentOffset.current = e.nativeEvent.contentOffset.y; }} scrollEventThrottle={32} contentContainerStyle={{ width: '100%', maxWidth: 1100, alignSelf: 'center', paddingBottom: 36 }}>
-    <View style={{ height: (wide ? 220 : 166) + insets.top, backgroundColor: colors.soft }}>
-      {p?.bannerImage && <Image source={{ uri: p.bannerImage }} style={{ width: '100%', height: '100%' }} resizeMode="cover" accessibilityLabel="Profil bannerı"/>}
-      <View style={{ position: 'absolute', top: insets.top + 10, left: 16, right: 16, flexDirection: 'row', justifyContent: 'space-between' }}>{showBack ? <View style={{ borderRadius: 24, backgroundColor: colors.card }}><IconButton icon="arrow-back-outline" label="Geri dön" onPress={() => router.canGoBack() ? router.back() : router.replace('/(tabs)')}/></View> : <View/>}<View style={{ borderRadius: 24, backgroundColor: colors.card }}><IconButton icon="ellipsis-horizontal" label="Profil menüsü" onPress={() => setMenu(!menu)}/></View></View>
-    </View>
-    <View style={{ paddingHorizontal: wide ? 32 : 20, gap: 16 }}>
-      {p && <><View style={{ marginTop: -32, alignSelf: 'flex-start', padding: 5, borderRadius: 56, backgroundColor: colors.paper, borderWidth: character ? 2 : 0, borderColor: colors.accent }}><Avatar name={character?.name || p.kullaniciAdi} uri={p.avatarUrl} size={88}/></View>
-        {menu && <View style={styles.row}>{owner ? <><TextAction title="Hesap ayarları" icon="settings-outline" onPress={() => router.push('/settings')}/>
-          {!!p.blockedCharacterCount && <TextAction title="Engellenen karakterler" onPress={() => openConnections('blocked')}/>}</> : <>
-          <TextAction title={character ? 'Karakteri bildir' : 'Kullanıcıyı bildir'} onPress={() => router.push({ pathname: '/report', params: { targetId: p._id, targetType: 'user' } })}/>
-          {character && <TextAction title={p.isBlockedByMe ? 'Engeli kaldır' : 'Engelle'} disabled={action.busy} onPress={() => me ? action.run(async () => {
-            const { blocked } = await api<{ blocked: boolean }>(`/public/profile/${p._id}/block`, 'PUT', { blocked: !p.isBlockedByMe });
-            profile.setData(d => d && ({ ...d, user: { ...d.user, isBlockedByMe: blocked } }));
-          }) : router.push('/auth/login')}/>}
-        </>}</View>}
-        <View style={{ flexDirection: wide ? 'row' : 'column', gap: 22, alignItems: 'flex-start' }}><View style={{ flex: wide ? 1 : undefined, width: wide ? undefined : '100%', gap: 8 }}><Text accessibilityRole="header" style={[styles.title, { fontSize: 30 }]}>{character?.name || p.kullaniciAdi}</Text>
+  const requested = profileSection(params.tab, owner);
+  const selected = visibleSections.some(tab => tab.id === requested) ? requested : 'logs';
+  useEffect(() => { select(selected); }, [selected, select]);
+  const revealTab = useCallback((id: ProfileSection, animated = true) => {
+    const tab = positions.current[id];
+    const viewport = tabViewport.current;
+    if (!tab || !viewport) return;
+    const start = Math.max(0, tab.x - 10);
+    const end = tab.x + tab.width + 10 - viewport;
+    if (start < tabOffset.current) tabs.current?.scrollTo({ x: start, animated });
+    else if (end > tabOffset.current) tabs.current?.scrollTo({ x: end, animated });
+  }, []);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      scroll.current?.scrollTo({ y: offsets.current[section] || 0, animated: false });
+      revealTab(section);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [section, revealTab]);
+  const quietButton = { backgroundColor: 'transparent', borderWidth: 1, borderColor: colors.line };
+  const actionButton = { minHeight: 44, borderRadius: 8, flexShrink: 1, maxWidth: '66%' as const };
+  const name = character?.name || p?.kullaniciAdi;
+  const gutter = wide ? 32 : 20;
+  const stats = profile.data?.stats;
+  const words = works.data?.items.reduce((total, work) => total + (work.status === 'published' ? work.totalWords ?? 0 : 0), 0);
+  const workCount = stats?.publishedWorks ?? stats?.totalWorks ?? p?.workCount;
+  const countLabel = stats && stats.publishedWorks === undefined ? 'toplam eser' : 'eser';
+  const followerCount = p?.followerCount ?? p?.followers?.length ?? 0;
+  const followingCount = p?.followingCount ?? p?.following?.length ?? 0;
+
+  return <Page scroll={false}>
+    <FocusedScrollView testID="profile-scroll" scrollRef={scroll} keyboardRevealInset={insets.top + 16}
+      onScroll={({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }) => {
+      currentOffset.current = contentOffset.y;
+      if (activeSection.current === 'logs' && contentSize.height - layoutMeasurement.height - contentOffset.y < 240) void logs.more();
+    }} scrollEventThrottle={32} contentContainerStyle={{ width: '100%', maxWidth: 760, alignSelf: 'center', paddingBottom: 36 }}>
+      <View style={{ paddingTop: insets.top, paddingHorizontal: gutter }}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 48 }}>
+          {showBack ? <IconButton icon="arrow-back-outline" label="Geri dön" onPress={() => router.canGoBack() ? router.back() : router.replace('/(tabs)')}/> : <View/>}
+          {!!p && <IconButton icon="ellipsis-horizontal" label="Profil menüsü" active={menu} expanded={menu} onPress={() => setMenu(true)}/>}
+        </View>
+      </View>
+      {universeBanner ? <Pressable accessibilityRole="button" accessibilityLabel="Arka planı büyüt" onPress={() => setArtOpen(true)} style={{ height: artHeight, backgroundColor: colors.soft }}>
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { overflow: 'hidden' }]}>
+          <Image accessibilityIgnoresInvertColors source={{ uri: universeBanner }} style={[StyleSheet.absoluteFillObject, { opacity: 0.67, width: '100%', height: '100%' }]} resizeMode="cover" blurRadius={22}/>
+          <Image accessibilityIgnoresInvertColors source={{ uri: universeBanner }} style={{ width: '100%', height: '100%' }} resizeMode="contain" onLoad={event => {
+            const source = event.nativeEvent.source;
+            if (source?.width && source.height) setArtSize({ uri: universeBanner, ratio: source.width / source.height });
+          }}/>
+        </View>
+        <View pointerEvents="none" style={{ position: 'absolute', bottom: 12, right: gutter, borderRadius: 8, padding: 7, backgroundColor: colors.card }}>
+          <Ionicons name="expand-outline" size={18} color={colors.ink}/>
+        </View>
+      </Pressable> : p?.bannerImage && <Image source={{ uri: p.bannerImage }} style={{ width: '100%', height: Math.max(116, Math.min(216, width * .35)), backgroundColor: colors.soft }} resizeMode="cover" accessibilityLabel="Profil bannerı" accessibilityIgnoresInvertColors/>}
+    <View style={{ paddingHorizontal: gutter }}>
+      {p && <View style={{ gap: 5, paddingBottom: 4 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12 }}>
+          <View style={{ marginTop: p.bannerImage ? -32 : 4, padding: 4, borderRadius: 48, backgroundColor: colors.paper }}>
+            <Avatar name={name} uri={p.avatarUrl} size={80}/>
+          </View>
+          {owner ? <Button title="Profili düzenle" secondary style={[actionButton, quietButton]} onPress={() => router.push('/profile-edit')}/>
+            : !p.isBlockedByMe && <Button title={p.isFollowedByMe ? 'Takip ediliyor' : 'Takip et'} busy={action.busy} secondary={p.isFollowedByMe}
+              style={[actionButton, p.isFollowedByMe && quietButton]} onPress={() => me ? action.run(async () => {
+                const result = await api<{ following: boolean; followerCount: number }>(`/public/profile/${p._id}/follow`, 'POST', {});
+                profile.setData(d => d && ({ ...d, user: { ...d.user, isFollowedByMe: result.following, followerCount: result.followerCount, followers: result.following ? [...new Set([...(d.user.followers || []), me._id])] : d.user.followers?.filter(id => id !== me._id) } }));
+              }) : router.push('/auth/login')}/>}
+        </View>
+        <View style={{ gap: 2 }}>
+          <Text accessibilityRole="header" style={[styles.title, { fontSize: 30, lineHeight: 37 }]}>{name}</Text>
           {character && <Text style={styles.muted}>@{p.kullaniciAdi} · Kurgusal karakter</Text>}
-          {p.bio ? <Biography text={p.bio}/> : character && <Text style={styles.muted}>Bu karakter hakkında henüz bir bilgi yok.</Text>}
-          <View style={styles.row}>{!!p.location && <Text style={styles.muted}>{p.location}</Text>}{website && <TextAction title={p.website!} icon="open-outline" onPress={() => action.run(() => Linking.openURL(website))}/>}</View>
-        </View><View style={{ flexDirection: wide ? 'column' : 'row', flexWrap: 'wrap', gap: 10, maxWidth: '100%' }}>{owner ? <><Button secondary title="Profili düzenle" icon="create-outline" onPress={() => router.push('/profile-edit')}/><Button title="Atölye" icon="pencil-outline" onPress={() => router.push('/(tabs)/studio')}/></> : !p.isBlockedByMe && <Button busy={action.busy} title={p.isFollowedByMe ? 'Takip ediliyor' : 'Takip et'} secondary={p.isFollowedByMe} onPress={() => me ? action.run(async () => {
-          const result = await api<{ following: boolean; followerCount: number }>(`/public/profile/${p._id}/follow`, 'POST', {});
-          profile.setData(d => d && ({ ...d, user: { ...d.user, isFollowedByMe: result.following, followerCount: result.followerCount, followers: result.following ? [...new Set([...(d.user.followers || []), me._id])] : d.user.followers?.filter(id => id !== me._id) } }));
-        }) : router.push('/auth/login')}/>}</View></View>
-        <View style={[styles.row, { columnGap: 22, borderBottomWidth: 1, borderColor: colors.line, paddingBottom: 12 }]}><Text style={styles.text}>{character ? `${p.postCount ?? 0} gönderi` : `${profile.data?.stats?.totalWorks ?? p.workCount ?? 0} eser`}</Text><TextAction title={`${p.followerCount ?? p.followers?.length ?? 0} takipçi`} onPress={() => openConnections('followers')}/><TextAction title={`${p.followingCount ?? p.following?.length ?? 0} takip edilen`} onPress={() => openConnections('following')}/></View>
-        {profile.data?.stats && <Text style={styles.muted}>{profile.data.stats.totalWords.toLocaleString('tr-TR')} kelime · {profile.data.stats.totalViews.toLocaleString('tr-TR')} okunma</Text>}
-      </>}
+        </View>
+        {!!p.bio && <Biography text={p.bio}/>}
+        {!!(p.location || website) && <View style={[styles.row, { columnGap: 16, rowGap: 0 }]}>
+          {!!p.location && <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1, gap: 5 }}><Ionicons name="location-outline" size={15} color={colors.muted}/><Text style={[styles.muted, { flexShrink: 1 }]}>{p.location}</Text></View>}
+          {website && <TextAction title={p.website!} icon="open-outline" onPress={() => action.run(() => Linking.openURL(website))}/>}
+        </View>}
+        {!!character?.work && <TextAction title={character.work.title} icon="book-outline" onPress={() => router.push(`/work/${character.work!._id}`)}/>}
+        <View style={[styles.row, { columnGap: 18, rowGap: 0 }]}>
+          {character ? <ProfileStat count={p.postCount ?? 0} label="gönderi"/> : workCount !== undefined && <ProfileStat count={workCount} label={countLabel}/>}
+          <ProfileStat count={followerCount} label="takipçi" onPress={() => openConnections('followers')}/>
+          <ProfileStat count={followingCount} label="takip edilen" onPress={() => openConnections('following')}/>
+        </View>
+      </View>}
       <ResourceState resource={profile}/><ErrorBox error={action.error}/>
-      {p && <><View style={{ flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderColor: colors.line }}><ScrollView ref={tabs} horizontal showsHorizontalScrollIndicator contentContainerStyle={{ gap: 24 }} accessibilityRole="tablist">{profileSections.filter(s => owner || !('owner' in s)).map(s => <Pressable key={s.id} accessibilityRole="tab" aria-selected={s.id === section} accessibilityState={{ selected: s.id === section }} onLayout={e => { positions.current[s.id] = e.nativeEvent.layout.x; if (s.id === section) tabs.current?.scrollTo({ x: Math.max(0, e.nativeEvent.layout.x - 18), animated: false }); }} onPress={() => { select(s.id); router.setParams({ tab: s.id }); }} style={{ minHeight: 52, paddingVertical: 14, borderBottomWidth: 2, borderColor: section === s.id ? colors.accent : 'transparent', justifyContent: 'center' }}><Text style={{ fontFamily: section === s.id ? fonts.semibold : fonts.body, fontSize: 15, color: section === s.id ? colors.accent : colors.muted }}>{s.label}</Text></Pressable>)}</ScrollView><IconButton icon="chevron-forward-outline" label="Diğer profil sekmeleri" onPress={() => tabs.current?.scrollToEnd({ animated: true })}/></View>
-      {visited.map(s => <View key={s === 'logs' ? `${s}:${p.isFollowedByMe}` : s} style={{ display: section === s ? 'flex' : 'none', gap: 14, paddingTop: 8 }}>
-        {s === 'logs' ? p.isBlockedByMe ? <Empty title="Bu karakteri engelledin."/> : <ProfileLogs target={p._id} owner={owner}/>
+      {p && !character && <LiveWritingProfileResults key={p._id} id={p._id} owner={owner}/>}
+      {p && <><View style={{ marginHorizontal: -gutter, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.line }}>
+        <ScrollView ref={tabs} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 20, paddingHorizontal: gutter }} accessibilityRole="tablist"
+          onLayout={e => { tabViewport.current = e.nativeEvent.layout.width; revealTab(activeSection.current, false); }}
+          onScroll={e => { tabOffset.current = e.nativeEvent.contentOffset.x; }} scrollEventThrottle={32}>
+          {visibleSections.map(s => <Pressable key={s.id} accessibilityRole="tab" aria-selected={s.id === section} accessibilityState={{ selected: s.id === section }}
+            onLayout={e => { const { x, width: tabWidth } = e.nativeEvent.layout; positions.current[s.id] = { x, width: tabWidth }; if (s.id === activeSection.current) revealTab(s.id, false); }}
+            onPress={() => { select(s.id); router.setParams({ tab: s.id }); }}
+            style={{ minHeight: 46, paddingVertical: 8, borderBottomWidth: 2, borderColor: section === s.id ? colors.accent : 'transparent', justifyContent: 'center' }}>
+            <Text style={{ fontFamily: section === s.id ? fonts.semibold : fonts.body, fontSize: 14, color: section === s.id ? colors.ink : colors.muted }}>{s.label}</Text>
+          </Pressable>)}
+        </ScrollView>
+      </View>
+      {visited.filter(id => visibleSections.some(tab => tab.id === id)).map(s => <View key={s} style={{ gap: 14, paddingTop: 8, display: section === s ? 'flex' : 'none' }}>
+        {s === 'works' && owner && !!words && <Text style={styles.muted}>{words.toLocaleString('tr-TR')} kelime</Text>}
+        {s === 'logs' ? p.isBlockedByMe ? <Empty title="Bu karakteri engelledin."/> : <ProfileLogs logs={logs} ownerId={owner ? p._id : undefined}/>
           : s === 'works' && character ? character.work ? <CharacterWork work={character.work}/> : <Empty title="Bu karakterin bağlı olduğu eser gösterilemiyor."/>
-          : s === 'works' || s === 'drafts' ? <ProfileWorks target={p._id} owner={owner} draft={s === 'drafts'}/>
-          : s === 'lists' ? <ProfileLists target={p._id} owner={owner}/> : s === 'quotes' ? <ProfileQuotes target={p._id} owner={owner}/> : owner ? <ProfileLibrary/> : null}
+          : s === 'works' || s === 'drafts' ? <ProfileWorks works={works} owner={owner} draft={s === 'drafts'}/>
+          : s === 'lists' ? <ProfileLists target={p._id} owner={owner}/> : <ProfileQuotes target={p._id} owner={owner}/>}
       </View>)}</>}
     </View>
-  </ScrollView><Modal visible={!!people} animationType="slide" onRequestClose={() => setPeople(null)}><Page safeTop>
-    <Button secondary title="Profile dön" onPress={() => setPeople(null)}/>
-    {people && <Title>{connectionTitles[people]}</Title>}
-    <ResourceState resource={connections} empty={connections.data?.items.length === 0 ? 'Henüz kimse yok' : undefined}/>
-    {connections.data?.items.map(person => <Person key={person._id} person={person} close={() => setPeople(null)}/>)}
-    <View style={styles.row}><Button secondary title="Önceki" disabled={peoplePage === 1 || connections.loading} onPress={() => setPeoplePage(n => n - 1)}/><Button secondary title="Sonraki" disabled={!connections.data?.hasMore || connections.loading} onPress={() => setPeoplePage(n => n + 1)}/></View>
-  </Page></Modal></Page>;
+    </FocusedScrollView>
+  {!!universeBanner && artOpen && <ThemedModal visible animationType="fade" onRequestClose={() => setArtOpen(false)}><Page safeTop scroll={false}>
+    <View style={{ flex: 1, backgroundColor: colors.paper, paddingHorizontal: 12, paddingBottom: 12 }}>
+      <View style={{ alignItems: 'flex-end' }}><IconButton icon="close-outline" label="Arka planı kapat" onPress={() => setArtOpen(false)}/></View>
+      <Image accessibilityLabel={`${character?.name} arka planı`} accessibilityIgnoresInvertColors source={{ uri: universeBanner }} style={{ flex: 1, width: '100%' }} resizeMode="contain"/>
+    </View>
+  </Page></ThemedModal>}
+  {(menu || people) && p && <ThemedModal transparent animationType="fade" onRequestClose={closeOverlay}>
+    <SafeAreaView style={{ flex: 1, justifyContent: 'flex-end', alignItems: 'center', backgroundColor: overlayColors.scrim }}>
+      <Pressable accessible={false} onPress={closeOverlay} style={StyleSheet.absoluteFillObject}/>
+      <View accessibilityViewIsModal style={{ width: '100%', maxWidth: 540, maxHeight: '85%', backgroundColor: colors.paper, borderTopLeftRadius: 16, borderTopRightRadius: 16, paddingHorizontal: 20, paddingTop: 4, paddingBottom: 12 }}>
+        <View style={[styles.row, { justifyContent: 'space-between', flexWrap: 'nowrap' }]}>
+          <Text accessibilityRole="header" style={styles.heading}>{people ? connectionTitles[people] : 'Profil menüsü'}</Text>
+          <IconButton icon="close-outline" label={people ? 'Profile dön' : 'Menüyü kapat'} onPress={closeOverlay}/>
+        </View>
+        <ScrollView keyboardShouldPersistTaps="handled">
+          {people ? <>
+            <ResourceState resource={connections} empty={connections.pages > 0 && !connections.items.length ? 'Henüz kimse yok.' : undefined}/>
+            {connections.items.map(person => <Person key={person._id} person={person} close={closeOverlay}/>)}
+            {connections.hasMore && !connections.error && <TextAction title="Daha fazla göster" icon="chevron-down-outline" disabled={connections.loading} onPress={connections.more}/>}
+          </> : owner ? <>
+            <TextAction title="Hesap ayarları" icon="settings-outline" onPress={() => { closeOverlay(); router.push('/settings'); }}/>
+            <TextAction title="Yaz" icon="create-outline" onPress={() => { closeOverlay(); router.push('/(tabs)/studio'); }}/>
+            {me?.role === 'admin' && <TextAction title="Yönetim paneli" icon="shield-outline" onPress={() => { closeOverlay(); router.push('/admin'); }}/>}
+            {!!p.blockedCharacterCount && <TextAction title="Engellenen karakterler" icon="eye-off-outline" onPress={() => openConnections('blocked')}/>}
+          </> : <>
+            <TextAction title={character ? 'Karakteri bildir' : 'Kullanıcıyı bildir'} icon="flag-outline" onPress={() => { closeOverlay(); router.push({ pathname: '/report', params: { targetId: p._id, targetType: 'user' } }); }}/>
+            {character && <TextAction title={p.isBlockedByMe ? 'Engeli kaldır' : 'Engelle'} disabled={action.busy} onPress={() => {
+              if (!me) { closeOverlay(); router.push('/auth/login'); return; }
+              void action.run(async () => {
+                const { blocked } = await api<{ blocked: boolean }>(`/public/profile/${p._id}/block`, 'PUT', { blocked: !p.isBlockedByMe });
+                profile.setData(d => d && ({ ...d, user: { ...d.user, isBlockedByMe: blocked } }));
+                closeOverlay();
+              });
+            }}/>}
+            <ErrorBox error={action.error}/>
+          </>}
+        </ScrollView>
+      </View>
+    </SafeAreaView>
+  </ThemedModal>}</Page>;
+}
+
+function ProfileStat({ count, label, onPress }: { count: number; label: string; onPress?: () => void }) {
+  const { styles, colors } = useUI();
+  const value = count.toLocaleString('tr-TR');
+  const content = <Text style={styles.muted}><Text style={{ color: colors.ink, fontFamily: fonts.semibold }}>{value}</Text>{' '}{label}</Text>;
+  return onPress ? <Pressable accessibilityRole="button" accessibilityLabel={`${value} ${label}`} onPress={onPress}
+    style={({ pressed }) => ({ minHeight: 44, minWidth: 44, justifyContent: 'center', opacity: pressed ? .65 : 1 })}>{content}</Pressable> : content;
 }

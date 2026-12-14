@@ -10,10 +10,13 @@ import User          from "../models/User.js";
 import ensureAuth    from "../middlewares/ensureAuth.js";
 import { publishedDiscussion } from '../services/discussionAccess.js';
 import { inlineCommentAnchors, readerPayload } from '../services/readerContent.js';
-import { notifyComment } from '../services/notificationService.js';
+import { notifyComment, notifyReply } from '../services/notificationService.js';
 
 const router = express.Router();
 router.use(readerAccess);
+const requestKey = value => typeof value === 'string' && /^[a-z\d_-]{12,100}$/i.test(value);
+const authorFields = 'kullaniciAdi username avatarUrl';
+const publicItem = doc => { const item = doc.toObject ? doc.toObject() : { ...doc }; delete item.requestId; delete item.reviewNote; return item; };
 
 /* ── GET /inline-comments?chapterId=X ── */
 router.get("/", async (req, res) => {
@@ -23,12 +26,12 @@ router.get("/", async (req, res) => {
   if (!chapterId) return res.status(400).json({ error: "chapterId gerekli" });
   if (!mongoose.isObjectIdOrHexString(chapterId)) return res.status(400).json({ message: 'Geçersiz bölüm kimliği.' });
   try {
-    if (!await publishedDiscussion(null, chapterId)) {
+    if (!await publishedDiscussion(null, chapterId, req.user)) {
       if (req.query.summary === '1' || req.query.page) return res.status(404).json({ message: 'Bölüm bulunamadı.' });
       return res.json({ items: [] }); // Existing unpaged web contract.
     }
 
-    const chapter = await Chapter.findById(chapterId).select('content');
+    const chapter = await Chapter.findById(chapterId).select('content work');
     const { blocks, contentVersion } = readerPayload(chapter);
     if (req.query.contentVersion && req.query.contentVersion !== contentVersion)
       return res.status(409).json({ message: 'Yayınlanan metin değişti. Menüden yeni sürümü kontrol edebilirsin.' });
@@ -36,7 +39,7 @@ router.get("/", async (req, res) => {
     const filter = { chapterId, status: 'published', author: { $nin: req.user.blockedCharacters || [] } };
     if (req.query.summary === '1') {
       const groups = await InlineComment.aggregate([
-        { $match: { ...filter, chapterId: chapter._id } }, { $group: { _id: { paragraphId: '$paragraphId', blockId: '$blockId', contentVersion: '$contentVersion', paragraphIndex: '$paragraphIndex' }, count: { $sum: 1 } } },
+        { $match: { ...filter, chapterId: chapter._id, isDeleted: { $ne: true }, author: { $nin: (req.user.blockedCharacters || []).map(id => new mongoose.Types.ObjectId(id)) } } }, { $group: { _id: { paragraphId: '$paragraphId', blockId: '$blockId', contentVersion: '$contentVersion', paragraphIndex: '$paragraphIndex' }, count: { $sum: 1 } } },
       ]);
       const counts = {}; let detachedCount = 0;
       for (const group of groups) {
@@ -59,12 +62,31 @@ router.get("/", async (req, res) => {
         filter.$or = attachmentFilters;
       }
     }
-    const page = Math.max(1, Math.floor(Number(req.query.page) || 1)), limit = 20;
-    const query = InlineComment.find(filter).populate('author', 'kullaniciAdi username avatarUrl').sort({ createdAt: 1, _id: 1 });
+    const threadFilter = { chapterId, status: 'published', author: filter.author, isDeleted: { $ne: true } };
+    const parents = await InlineComment.distinct('parentId', { ...threadFilter, parentId: { $ne: null } });
+    let page = Math.max(1, Math.floor(Number(req.query.page) || 1));
+    const limit = 20;
+    filter.parentId = null;
+    filter.$and = [{ $or: [{ isDeleted: { $ne: true } }, { _id: { $in: parents } }] }];
+    if (req.query.focus && mongoose.isObjectIdOrHexString(req.query.focus)) {
+      const selected = await InlineComment.findOne({ ...threadFilter, _id: req.query.focus }).select('parentId').lean();
+      const root = selected && await InlineComment.findOne({ ...filter, _id: selected.parentId || selected._id }).select('createdAt').lean();
+      if (root) {
+        const earlier = { $or: [{ createdAt: { $lt: root.createdAt } }, { createdAt: root.createdAt, _id: { $lt: root._id } }] };
+        page = 1 + Math.floor(await InlineComment.countDocuments({ $and: [filter, earlier] }) / limit);
+      }
+    }
+    const query = InlineComment.find(filter).populate('author', authorFields).sort({ createdAt: 1, _id: 1 });
     if (req.query.page) query.skip((page - 1) * limit).limit(limit);
     const [items, total] = await Promise.all([query.lean(), InlineComment.countDocuments(filter)]);
-    // Unpaged response retained for existing web callers.
-    res.json({ items: items.map(anchors.resolve), total, page, pages: Math.ceil(total / limit), contentVersion });
+    const threads = new Map(items.map(item => [String(item._id), []]));
+    if (threads.size) {
+      const replies = await InlineComment.find({ ...threadFilter, workId: chapter.work, parentId: { $in: items.map(item => item._id) } })
+        .populate('author', authorFields).sort({ createdAt: 1, _id: 1 }).lean();
+      for (const reply of replies) threads.get(String(reply.parentId)).push(anchors.resolve(reply));
+    }
+    res.json({ items: items.map(item => ({ ...anchors.resolve(item), ...(item.isDeleted ? { author: null, content: '', paragraphText: undefined } : {}),
+      replies: threads.get(String(item._id)) })), total, page, pages: Math.ceil(total / limit), contentVersion });
   } catch (e) {
     if (e.status) return res.status(e.status).json({ message: e.message });
     res.status(500).json({ error: "İşlem tamamlanamadı." });
@@ -73,17 +95,17 @@ router.get("/", async (req, res) => {
 
 /* ── POST /inline-comments ── */
 router.post("/", ensureAuth, async (req, res) => {
-  const { workId, chapterId, paragraphIndex, content } = req.body;
+  const { workId, chapterId, paragraphIndex, content, parentId, requestId } = req.body;
   if (!workId || !chapterId || paragraphIndex == null || typeof content !== 'string' || !content.trim())
     return res.status(400).json({ error: "workId, chapterId, paragraphIndex ve content gerekli" });
-  if (![workId, chapterId].every(mongoose.isObjectIdOrHexString)) return res.status(400).json({ message: 'Geçersiz kimlik.' });
+  if (![workId, chapterId].every(mongoose.isObjectIdOrHexString) || (parentId != null && !mongoose.isObjectIdOrHexString(parentId)) ||
+      (requestId != null && !requestKey(requestId))) return res.status(400).json({ message: 'Geçersiz kimlik.' });
   try {
     if (typeof content !== 'string' || content.trim().length > 1000 || !Number.isInteger(Number(paragraphIndex)) || Number(paragraphIndex) < 0) {
       return res.status(400).json({ error: 'Geçersiz yorum.' });
     }
-    const chapter = await Chapter.findById(chapterId);
-    if (!chapter || String(chapter.work) !== String(workId) || chapter.status !== 'published' || chapter.moderationHold ||
-        !await Work.exists({ _id: workId, status: 'published', publishedChapterIds: chapter._id })) {
+    const chapter = await Chapter.findById(chapterId).select('work content');
+    if (!chapter || !await publishedDiscussion(workId, chapterId, req.user)) {
       return res.status(404).json({ error: 'Bölüm bulunamadı.' });
     }
     const dbUser = await User.findById(req.user.id).select("commentBanned").lean();
@@ -92,29 +114,58 @@ router.post("/", ensureAuth, async (req, res) => {
 
     const { blocks, contentVersion } = readerPayload(chapter);
     const block = blocks.find(b => b.index === Number(paragraphIndex) && b.text);
-    if (!block || (req.body.blockId && req.body.blockId !== block.id) || (req.body.contentVersion && req.body.contentVersion !== contentVersion))
+    const anchored = req.body.blockId === block?.id && req.body.contentVersion === contentVersion;
+    if (!block || ((parentId || requestId) && !anchored) ||
+        (req.body.blockId !== undefined && req.body.blockId !== block.id) ||
+        (req.body.contentVersion !== undefined && req.body.contentVersion !== contentVersion) ||
+        (req.body.paragraphId !== undefined && req.body.paragraphId !== block.paragraphId))
       return res.status(409).json({ message: 'Yayınlanan metin değişti. Yeni sürümü açıp pasajı tekrar seç.' });
+    let target, root;
+    if (parentId) {
+      const visible = { workId, chapterId, status: 'published', isDeleted: { $ne: true }, author: { $nin: req.user.blockedCharacters || [] } };
+      target = await InlineComment.findOne({ ...visible, _id: parentId }).lean();
+      root = target?.parentId ? await InlineComment.findOne({ ...visible, _id: target.parentId, parentId: null }).lean() : target;
+      const anchors = inlineCommentAnchors(blocks, contentVersion);
+      if (!root || [target, root].some(item => anchors.resolve(item).paragraphIndex !== block.index))
+        return res.status(404).json({ message: 'Yanıtlanacak yorum bu pasajda bulunamadı.' });
+    }
     const mentions = await resolveMentions(content.trim());
-    const doc = await InlineComment.create({
+    const document = {
       mentions,
       workId,
       chapterId,
       paragraphIndex: Number(paragraphIndex),
-      // Old clients cannot prove which publication their index refers to.
-      ...(req.body.blockId && req.body.contentVersion ? { blockId: block.id, paragraphId: block.paragraphId, paragraphText: block.text, contentVersion } : {}),
+      ...(anchored ? { blockId: block.id, paragraphId: block.paragraphId, paragraphText: block.text, contentVersion } : {}),
+      ...(target ? { parentId: root._id, replyTo: target._id } : {}),
+      ...(requestId ? { requestId } : {}),
       content: content.trim(),
       author: req.user.id,
-    });
-    const populated = await doc.populate("author", "kullaniciAdi username avatarUrl");
+    };
+    let doc, existing = false;
+    try { doc = await InlineComment.create(document); }
+    catch (err) {
+      if (err.code !== 11000 || !requestId) throw err;
+      doc = await InlineComment.findOne({ author: req.user.id, requestId });
+      if (!doc || doc.isDeleted || doc.status !== 'published' || String(doc.chapterId) !== String(chapterId) ||
+          doc.paragraphId !== document.paragraphId || doc.content !== document.content || String(doc.replyTo || '') !== String(target?._id || ''))
+        return res.status(409).json({ message: 'Bu gönderim daha önce farklı içerikle işlendi.' });
+      existing = true;
+    }
+    if (target) {
+      await notifyReply({ senderId: req.user.id, recipientId: target.author, workId, chapterId, passageId: block.paragraphId, inlineCommentId: doc._id })
+        .catch(error => console.error('inline notifyReply:', error.message));
+    }
+    const populated = await doc.populate('author', authorFields);
+    if (existing) return res.json({ item: publicItem(populated) });
     const work = await Work.findById(workId).select('user').lean();
     const ownerId = work?.user?.toString();
-    if (ownerId && ownerId !== String(req.user.id) && !mentions.some(mention => String(mention.user) === ownerId)) {
+    if (!target && ownerId && ownerId !== String(req.user.id) && !mentions.some(mention => String(mention.user) === ownerId)) {
       await notifyComment({ senderId: req.user.id, workId, chapterId, commentPreview: doc.content })
         .catch(error => console.error('inline notifyComment:', error.message));
     }
-    await notifyMentions({ senderId: req.user.id, mentions, workId, chapterId }).catch(console.error);
-    const item = populated.toObject(); delete item.reviewNote;
-    res.status(201).json({ item });
+    const otherMentions = target ? mentions.filter(mention => String(mention.user) !== String(target.author)) : mentions;
+    await notifyMentions({ senderId: req.user.id, mentions: otherMentions, workId, chapterId }).catch(console.error);
+    res.status(201).json({ item: publicItem(populated) });
   } catch (e) {
     if (e.status) return res.status(e.status).json({ message: e.message });
     res.status(500).json({ error: "İşlem tamamlanamadı." });
@@ -131,7 +182,7 @@ router.patch("/:id", ensureAuth, async (req, res) => {
 
     const { content } = req.body;
     if (typeof content !== 'string' || !content.trim()) return res.status(400).json({ error: "İçerik boş olamaz" });
-    if (doc.status !== 'published' || !await publishedDiscussion(doc.workId, doc.chapterId))
+    if (doc.isDeleted || doc.status !== 'published' || !await publishedDiscussion(doc.workId, doc.chapterId, req.user))
       return res.status(404).json({ message: 'İçerik bulunamadı.' });
     if (content.trim().length > 1000) return res.status(400).json({ error: "1000 karakter limiti" });
 
@@ -156,8 +207,9 @@ router.delete("/:id", ensureAuth, async (req, res) => {
     if (!doc) return res.status(404).json({ error: "Bulunamadı" });
     if (String(doc.author) !== String(req.user.id))
       return res.status(403).json({ error: "Yetkisiz" });
-    await doc.deleteOne();
-    res.json({ ok: true });
+    await InlineComment.updateOne({ _id: doc._id, author: req.user.id }, { $set: { isDeleted: true, content: '[Silindi]', mentions: [] } });
+    const tombstone = !doc.parentId && !!await InlineComment.exists({ parentId: doc._id, isDeleted: { $ne: true } });
+    res.json({ ok: true, tombstone });
   } catch (e) {
     if (e.status) return res.status(e.status).json({ message: e.message });
     res.status(500).json({ error: "İşlem tamamlanamadı." });
@@ -168,7 +220,7 @@ router.delete("/:id", ensureAuth, async (req, res) => {
 router.post("/:id/report", ensureAuth, async (req, res) => {
   try {
     const doc = await InlineComment.findById(req.params.id);
-    if (!doc) return res.status(404).json({ error: "Bulunamadı" });
+    if (!doc || doc.isDeleted || !await publishedDiscussion(doc.workId, doc.chapterId, req.user)) return res.status(404).json({ error: "Bulunamadı" });
     if (String(doc.author) === String(req.user.id))
       return res.status(400).json({ error: "Kendi yorumunu şikayet edemezsin" });
     if (doc.status && doc.status !== "published")

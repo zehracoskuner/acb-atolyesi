@@ -4,7 +4,6 @@ import { Tldraw } from "tldraw";
 import "tldraw/tldraw.css";
 import DrawingController from "./DrawingController";
 import { CharacterShapeUtil } from "./CharacterShape";
-import { CHAR_PALETTE } from "./constants";
 
 const CUSTOM_SHAPE_UTILS = [CharacterShapeUtil];
 

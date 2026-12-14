@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { beforeAll, afterAll, describe, it, expect, vi } from "vitest";
 import Work from "../models/Work.js";
 import Note from "../models/Note.js";
+import User from "../models/User.js";
 vi.mock("../middlewares/ensureAuth.js", () => ({ default: (req, res, next) => { req.user = { id: req.get("x-test-user") }; next(); } }));
 import notesRouter from "../routes/notes.js";
 
@@ -26,6 +27,7 @@ describe.skipIf(!uri)("Atelier notes through real routes and MongoDB", () => {
   });
   it("persists the correct author/work/text, updates it, reloads it, and refuses another owner", async () => {
     const userId = new mongoose.Types.ObjectId(), other = new mongoose.Types.ObjectId();
+    await User.create({ _id: userId, email: "atelier@example.test", kullaniciAdi: "atelier" });
     const work = await Work.create({ user: userId, title: "Egzersiz eseri" });
     const send = (path, method, body, user = userId) => fetch(base + path, {
       method, headers: { "Content-Type": "application/json", "x-test-user": String(user) }, body: body ? JSON.stringify(body) : undefined,

@@ -34,9 +34,19 @@ beforeEach(() => { vi.resetModules(); vi.restoreAllMocks(); state.disk.clear(); 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 describe('device studio after an offline restart', () => {
+  it('chooses real server edits over stale or merely opened local copies, while keeping newer pending edits', async () => {
+    const { fromChapter } = await import('../src/draftEngine');
+    const { studioContinuation } = await import('../src/studioStorage');
+    const works = [{ _id: 'work', title: 'Çalışma' }];
+    const server = { chapterId: 'server', workId: 'work', title: 'Sunucudaki başlık', savedAt: '2026-12-01T12:00:00Z' };
+    const local = { ...fromChapter(chapter, 'author', 'work'), editedAt: Date.parse(server.savedAt) + 100, title: 'Yerel başlık' };
+    expect(studioContinuation(works, [local], server)).toMatchObject({ chapterId: 'server', title: 'Sunucudaki başlık', workTitle: 'Çalışma' });
+    expect(studioContinuation(works, [{ ...local, dirty: true }], server)).toMatchObject({ chapterId: local.chapterId, title: 'Yerel başlık' });
+    expect(studioContinuation(works, [{ ...local, dirty: true, workId: 'removed' }], null)).toBeNull();
+  });
   it('offers recovery before background sync can overwrite different server text after restarting', async () => {
     const { draftKey, fromChapter } = await import('../src/draftEngine');
-    const local = { ...fromChapter(chapter, 'author', 'work'), dirty: true, title: 'Yerel başlık', content: '<p>Çevrimdışı çalışma</p>' };
+    const local = { ...fromChapter({ ...chapter, revision: chapter.revision - 1 }, 'author', 'work'), dirty: true, title: 'Yerel başlık', content: '<p>Çevrimdışı çalışma</p>' };
     state.disk.set(draftKey('author', chapter._id, 'work'), JSON.stringify(local));
     const client = await import('../src/api'); client.configureSession('token'); client.setAccountId('author');
     const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true, status: 200, json: async () => ({ item: chapter }) } as Response);
@@ -46,8 +56,8 @@ describe('device studio after an offline restart', () => {
     expect(engine.draft.content).toBe(local.content); expect(engine.draft.conflict?.content).toBe(chapter.content);
     expect(fetch.mock.calls.every(([, options]) => !options?.method || options.method === 'GET')).toBe(true);
     await engine.resolve('local');
-    const backup = [...state.disk.entries()].find(([key]) => key.includes(':backup:'));
-    expect(JSON.parse(backup![1]).conflict.content).toBe(chapter.content);
+    const { listChapterBackups } = await import('../src/storage');
+    expect((await listChapterBackups('author', 'work', chapter._id))[0]?.conflict?.content).toBe(chapter.content);
   });
   it('lists and opens a fully synced chapter after memory is cleared, then preserves new offline writing', async () => {
     const client = await import('../src/api'); client.configureSession('token'); client.setAccountId('author');
@@ -65,6 +75,7 @@ describe('device studio after an offline restart', () => {
 
     // Keep serialized device storage but discard the module-level engine map.
     vi.resetModules(); state.online = false; fetch.mockClear();
+    (await import('../src/api')).setAccountId('author');
     const { readDeviceStudio } = await import('../src/studioStorage');
     const saved = await readDeviceStudio('author');
     const { LocalDraftShelf } = await import('../src/components/LocalDraftShelf');
@@ -79,21 +90,25 @@ describe('device studio after an offline restart', () => {
     await reopened.edit('Üç şehir', html + '<p>Çevrimdışı yeni cümle.</p>');
     expect(fetch).not.toHaveBeenCalled();
     vi.resetModules();
+    (await import('../src/api')).setAccountId('author');
     const thirdSession = await import('../src/sync');
     const again = await thirdSession.openDraft('author', 'chapter-1', 'work-1');
     expect(again.draft.content).toContain('Çevrimdışı yeni cümle.'); expect(again.draft.dirty).toBe(true);
   });
 
   it('keeps clean, pending and conflicted chapters visible, without another account or backups', async () => {
+    const { setAccountId } = await import('../src/api'); setAccountId('author');
     const { fromChapter, draftKey } = await import('../src/draftEngine');
     const { draftStorage } = await import('../src/storage');
     for (const [id, patch] of [
       ['clean', {}], ['pending', { dirty: true }], ['conflict', { dirty: true, conflict: chapter }],
     ] as const) await draftStorage.write(draftKey('author', id), { ...fromChapter({ ...chapter, _id: id, title: id }, 'author', 'work'), ...patch });
-    await draftStorage.write(draftKey('other', 'private'), fromChapter({ ...chapter, title: 'Başkasının metni' }, 'other', 'private-work'));
     await draftStorage.write(draftKey('author', 'clean') + ':backup:1', fromChapter(chapter, 'author', 'work'));
+    setAccountId('other');
+    await draftStorage.write(draftKey('other', 'private'), fromChapter({ ...chapter, title: 'Başkasının metni' }, 'other', 'private-work'));
     const { cacheStudioIndex, readDeviceStudio } = await import('../src/studioStorage');
     await cacheStudioIndex('other', [{ _id: 'work', title: 'Başkasının eseri' }]);
+    setAccountId('author');
     const saved = await readDeviceStudio('author');
     const { LocalDraftShelf } = await import('../src/components/LocalDraftShelf');
     const markup = renderToStaticMarkup(<LocalDraftShelf drafts={saved.drafts} works={saved.works}/>);
@@ -103,6 +118,7 @@ describe('device studio after an offline restart', () => {
   });
 
   it('opens old local chapters without an index and survives an unreadable title cache', async () => {
+    (await import('../src/api')).setAccountId('author');
     const { fromChapter, draftKey } = await import('../src/draftEngine');
     const { draftStorage } = await import('../src/storage');
     const { readDeviceStudio, studioIndexKey } = await import('../src/studioStorage');
@@ -114,20 +130,25 @@ describe('device studio after an offline restart', () => {
     state.disk.set(studioIndexKey('author'), '{"unexpected":"shape"}');
     expect((await readDeviceStudio('author')).drafts).toHaveLength(1);
     state.online = false;
+    (await import('../src/api')).setAccountId('author');
     const { openDraft } = await import('../src/sync');
     expect((await openDraft('author', chapter._id, 'work')).draft.content).toBe(chapter.content);
   });
 
   it('clears only the selected account’s local chapters and cached work labels', async () => {
+    const { setAccountId } = await import('../src/api');
     const { fromChapter, draftKey } = await import('../src/draftEngine');
     const { draftStorage } = await import('../src/storage');
     const { cacheStudioIndex, readDeviceStudio } = await import('../src/studioStorage');
     for (const user of ['author', 'other']) {
+      setAccountId(user);
       await draftStorage.write(draftKey(user, chapter._id), fromChapter(chapter, user, 'work'));
       await cacheStudioIndex(user, [{ _id: 'work', title: user }]);
     }
+    setAccountId('author');
     const { discardLocalDrafts } = await import('../src/sync'); await discardLocalDrafts('author');
     expect(await readDeviceStudio('author')).toEqual({ drafts: [], works: [], indexError: null });
+    setAccountId('other');
     expect((await readDeviceStudio('other')).drafts).toHaveLength(1);
     expect((await readDeviceStudio('other')).works[0]?.title).toBe('other');
   });

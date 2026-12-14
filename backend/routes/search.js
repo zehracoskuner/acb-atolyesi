@@ -6,7 +6,7 @@ import CharacterProfile from "../models/CharacterProfile.js";
 import { CHARACTER_ACCOUNT, humanAccounts } from "../config/accountTypes.js";
 import { characterWorkPopulation, publicCharacter } from "../services/publicCharacter.js";
 
-import { discoverWorks, searchText, literalRegex, listPage, writerCard } from "../services/discovery.js";
+import { discoverWorks, searchText, turkishSearchRegex, listPage, writerCard } from "../services/discovery.js";
 
 const router = Router();
 router.use(readerAccess);
@@ -22,7 +22,7 @@ async function searchPeople(filter, page, limit, viewerId) {
 }
 
 async function searchCharacters(term, regex, page, limit, viewer) {
-  const usernameRegex = term.startsWith("@") ? literalRegex(term.slice(1)) : regex;
+  const usernameRegex = term.startsWith("@") ? turkishSearchRegex(term.slice(1)) : regex;
   const [result] = await CharacterProfile.aggregate([
     { $match: { status: { $ne: "archived" }, user: { $nin: viewer?.blockedCharacters || [] } } },
     { $lookup: { from: User.collection.name, localField: "user", foreignField: "_id", as: "account",
@@ -77,7 +77,7 @@ router.get("/users", async (req, res) => {
     const term = searchText(req.query.q);
     if (term.length < 2) return res.json({ items: [], pagination: { page: 1, total: 0, totalPages: 0 } });
     const { page, limit } = listPage(req.query, 15);
-    const regex = literalRegex(term);
+    const regex = turkishSearchRegex(term);
     const filter = { ...humanAccounts, $or: [{ kullaniciAdi: regex }, { bio: regex }] };
     if (req.query.scope === "characters") return res.json(await searchCharacters(term, regex, page, limit, req.user));
     if (req.query.scope === "all") {

@@ -3,13 +3,18 @@ import readerAccess from "../middlewares/readerAccess.js";
 import express from "express";
 import Quote   from "../models/Quote.js";
 import Work from "../models/Work.js";
+import Chapter from "../models/Chapter.js";
 import ensureAuth from "../middlewares/ensureAuth.js";
 import { QUOTE_POLICY } from '../config/reader.js';
 import { serializeWorkAuthor } from '../services/publicWork.js';
+import { readerPayload } from '../services/readerContent.js';
+import { normalizeQuote } from '../../shared/quoteSource.js';
+import { quotePoint, quoteWorkAllowed, quoteWorkFields, sourceRange, visibleQuotes } from '../services/quoteSources.js';
 
 const router = express.Router();
 router.use(readerAccess);
 router.get('/policy', (_req, res) => res.json(QUOTE_POLICY));
+const validId = value => typeof value === 'string' && /^[a-f\d]{24}$/i.test(value);
 
 /* ────────────────────────────────────────
    POST /api/quotes
@@ -17,31 +22,42 @@ router.get('/policy', (_req, res) => res.json(QUOTE_POLICY));
 ──────────────────────────────────────── */
 router.post("/", ensureAuth, async (req, res) => {
   try {
-    const { workId, text, genre, tags } = req.body;
-    const work = await Work.findOne({ _id: workId, status: 'published' }).select('title user isAnonymous universe.genres').populate('user', 'kullaniciAdi');
+    const { workId, chapterId, text, contentVersion, start, end } = req.body;
+    if (!validId(workId) || !validId(chapterId) || typeof text !== 'string' || text.length > QUOTE_POLICY.max * 6 ||
+        typeof contentVersion !== 'string' || !/^[a-f\d]{64}$/.test(contentVersion) || !quotePoint(start) || !quotePoint(end))
+      return res.status(400).json({ message: 'Alıntı eklemek için güncel okur ekranından bir pasaj seç.' });
+    const work = await Work.findOne({ _id: workId, status: 'published' })
+      .select(quoteWorkFields).populate('user', 'kullaniciAdi username').lean();
     if (!work) return res.status(404).json({ error: "Eser bulunamadı." });
-
-    if (!workId || typeof text !== 'string' || !text.trim()) {
-      return res.status(400).json({ error: "workId ve text zorunludur." });
+    if (!quoteWorkAllowed(work, req.user)) {
+      return res.status(428).json({ code: "MATURE_ACKNOWLEDGEMENT_REQUIRED", workId: String(work._id) });
     }
-    if (text.trim().length < QUOTE_POLICY.min) {
-      return res.status(400).json({ error: "Alıntı en az 10 karakter olmalıdır." });
-    }
-    if (text.trim().length > QUOTE_POLICY.max) {
-      return res.status(400).json({ error: "Alıntı en fazla 500 karakter olabilir." });
+    if (!work.publishedChapterIds.some(id => String(id) === chapterId.toLowerCase())) return res.status(404).json({ message: 'Bölüm bulunamadı.' });
+    const chapter = await Chapter.findOne({ _id: chapterId, work: work._id, status: 'published' })
+      .select('title content').lean();
+    if (!chapter) return res.status(404).json({ message: 'Bölüm bulunamadı.' });
+    const payload = readerPayload(chapter);
+    if (payload.contentVersion !== contentVersion) return res.status(409).json({ message: 'Bölüm güncellendi. Güncel metinden tekrar seç.' });
+    const excerpt = sourceRange(payload, start, end);
+    if (!excerpt || excerpt.text !== normalizeQuote(text)) return res.status(422).json({ message: 'Seçim bölümün kaynak metniyle eşleşmiyor.' });
+    if (excerpt.text.length < QUOTE_POLICY.min || excerpt.text.length > QUOTE_POLICY.max)
+      return res.status(422).json({ message: `Alıntı ${QUOTE_POLICY.min}–${QUOTE_POLICY.max} karakter olmalı.` });
+    if (excerpt.wholeChapter && work.publishedChapterIds.length === 1) return res.status(422).json({ message: 'Eserin tamamı alıntılanamaz.' });
+
+    const key = { user: req.user.id, work: work._id, text: excerpt.text };
+    const snapshot = { ...key, workTitle: work.title, authorName: serializeWorkAuthor(work)?.kullaniciAdi || 'Anonim yazar',
+      genre: work.universe?.genres?.[0] || 'belirtilmemiş', source: { chapter: chapter._id, chapterTitle: chapter.title, contentVersion, start, end } };
+    let quote;
+    try { quote = await Quote.create(snapshot); }
+    catch (error) {
+      if (error.code !== 11000) throw error;
+      const existing = await Quote.findOne(key).lean();
+      const [item] = existing ? await visibleQuotes([existing], req.user, true) : [];
+      return res.status(200).json({ item, existing: true });
     }
 
-    const quote = await Quote.create({
-      user:       req.user.id,
-      work:       workId,
-      text:       text.trim(),
-      workTitle:  work.title,
-      authorName: serializeWorkAuthor(work)?.kullaniciAdi || 'Anonim yazar',
-      genre:      genre || "belirtilmemiş",
-      tags:       Array.isArray(tags) ? tags.slice(0, 10) : [],
-    });
-
-    return res.status(201).json({ item: quote });
+    const [item] = await visibleQuotes([quote.toObject()], req.user, true);
+    return res.status(201).json({ item });
 
   } catch (err) {
     if (err.code === 11000) {
@@ -60,7 +76,7 @@ router.post("/", ensureAuth, async (req, res) => {
 router.get("/my", ensureAuth, async (req, res) => {
   try {
     const page  = Math.max(1, parseInt(req.query.page)  || 1);
-    const limit = Math.min(50, parseInt(req.query.limit) || 20);
+    const limit = Math.max(1, Math.min(50, parseInt(req.query.limit) || 20));
     const skip  = (page - 1) * limit;
 
     const filter = { user: req.user.id };
@@ -77,7 +93,7 @@ router.get("/my", ensureAuth, async (req, res) => {
     ]);
 
     return res.json({
-      items,
+      items: await visibleQuotes(items, req.user, true),
       total,
       page,
       totalPages: Math.ceil(total / limit),
@@ -107,7 +123,7 @@ router.get("/user/:userId", async (req, res) => {
     }
 
     const page  = Math.max(1, parseInt(req.query.page)  || 1);
-    const limit = Math.min(50, parseInt(req.query.limit) || 20);
+    const limit = Math.max(1, Math.min(50, parseInt(req.query.limit) || 20));
     const skip  = (page - 1) * limit;
 
     const filter = { user: userId };
@@ -124,7 +140,7 @@ router.get("/user/:userId", async (req, res) => {
     ]);
 
     return res.json({
-      items,
+      items: await visibleQuotes(items, req.user, String(req.user.id) === userId),
       total,
       page,
       totalPages: Math.ceil(total / limit),
@@ -154,7 +170,8 @@ router.patch("/:id/tags", ensureAuth, async (req, res) => {
     );
 
     if (!quote) return res.status(404).json({ error: "Alıntı bulunamadı." });
-    return res.json({ item: quote });
+    const [item] = await visibleQuotes([quote.toObject()], req.user, true);
+    return res.json({ item });
 
   } catch (err) {
     console.error("Quote PATCH tags hatası:", err);
@@ -168,12 +185,13 @@ router.patch("/:id/tags", ensureAuth, async (req, res) => {
 ──────────────────────────────────────── */
 router.delete("/:id", ensureAuth, async (req, res) => {
   try {
-    const quote = await Quote.findOneAndDelete({
+    if (!validId(req.params.id)) return res.status(404).json({ error: 'Alıntı bulunamadı.' });
+    const quote = await Quote.deleteOne({
       _id:  req.params.id,
       user: req.user.id,
     });
 
-    if (!quote) return res.status(404).json({ error: "Alıntı bulunamadı." });
+    if (!quote.deletedCount) return res.status(404).json({ error: "Alıntı bulunamadı." });
     return res.json({ success: true });
 
   } catch (err) {

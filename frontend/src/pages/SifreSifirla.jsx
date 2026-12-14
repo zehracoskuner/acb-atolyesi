@@ -1,13 +1,17 @@
 // src/pages/SifreSifirla.jsx
 import { useState, useEffect } from "react";
-import { useSearchParams, useNavigate, Link } from "react-router-dom";
+import { useLocation, useSearchParams, useNavigate, Link } from "react-router-dom";
 
 import { API_BASE as API } from "../lib/apiBase";
 
 export default function SifreSifirla() {
   const [searchParams] = useSearchParams();
   const navigate       = useNavigate();
-  const token          = searchParams.get("token");
+  const { state }      = useLocation();
+  const oldLink        = searchParams.has("token");
+
+  const [email, setEmail] = useState(state?.email || '');
+  const [otp, setOtp] = useState('');
 
   const [pw,      setPw]      = useState("");
   const [conf,    setConf]    = useState("");
@@ -30,14 +34,14 @@ export default function SifreSifirla() {
     e.preventDefault();
     if (pw.length < 6)  { setError("Şifre en az 6 karakter olmalı."); return; }
     if (pw !== conf)     { setError("Şifreler eşleşmiyor."); return; }
-    if (!token)          { setError("Geçersiz bağlantı."); return; }
+    if (!/^\d{6}$/.test(otp)) { setError("E-postadaki 6 haneli kodu gir."); return; }
 
     setLoading(true); setError("");
     try {
       const res = await fetch(`${API}/auth/reset-password`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token, newPassword: pw }),
+        body: JSON.stringify({ email: email.trim(), otp, newPassword: pw }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || "İşlem başarısız.");
@@ -49,24 +53,6 @@ export default function SifreSifirla() {
       setLoading(false);
     }
   }
-
-  // Token yoksa
-  if (!token) return (
-    <div style={pg.wrap}>
-      <div style={pg.card}>
-        <div style={pg.logoRow}><span style={pg.dot}/><span style={pg.logoText}>ACB Atölyesi</span></div>
-        <div style={{ textAlign: "center" }}>
-          <div style={{ fontSize: "2rem", marginBottom: "1rem", opacity: .5 }}>⚠</div>
-          <h2 style={{ ...pg.title, fontSize: "1.3rem" }}>Geçersiz <em style={pg.em}>bağlantı</em></h2>
-          <p style={{ ...pg.sub, marginBottom: "1.5rem" }}>Bu şifre sıfırlama bağlantısı geçersiz veya süresi dolmuş.</p>
-          <Link to="/sifremi-unuttum" style={{ ...pg.btn, display: "block", textAlign: "center", textDecoration: "none" }}>
-            Yeni bağlantı iste
-          </Link>
-        </div>
-      </div>
-      <style>{fonts}</style>
-    </div>
-  );
 
   // Başarılı
   if (done) return (
@@ -89,22 +75,31 @@ export default function SifreSifirla() {
         <div style={pg.logoRow}><span style={pg.dot}/><span style={pg.logoText}>ACB Atölyesi</span></div>
 
         <h1 style={pg.title}>Yeni <em style={pg.em}>şifre</em> belirle</h1>
-        <p style={pg.sub}>Güçlü bir şifre seç ve bir daha unutma 😄</p>
+        <p style={pg.sub}>{oldLink ? 'Bu bağlantının yerine yeni bir sıfırlama kodu iste.' : 'E-postana gelen kodla yeni şifreni belirle.'}</p>
 
         {error && <div style={pg.errBox}>{error}</div>}
 
         <form onSubmit={handle}>
           <div style={pg.group}>
-            <label style={pg.label}>Yeni Şifre</label>
+            <label htmlFor="reset-email" style={pg.label}>E-posta</label>
+            <input id="reset-email" type="email" autoComplete="email" style={pg.input} value={email} onChange={e => setEmail(e.target.value)} required />
+          </div>
+          <div style={pg.group}>
+            <label htmlFor="reset-code" style={pg.label}>E-postadaki 6 haneli kod</label>
+            <input id="reset-code" inputMode="numeric" autoComplete="one-time-code" style={pg.input} value={otp} onChange={e => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))} required />
+          </div>
+          <div style={pg.group}>
+            <label htmlFor="reset-password" style={pg.label}>Yeni Şifre</label>
             <div style={{ position: "relative" }}>
               <input
+                id="reset-password"
+                autoComplete="new-password"
                 type={showPw ? "text" : "password"}
                 style={{ ...pg.input, paddingRight: "2.5rem" }}
                 placeholder="En az 6 karakter"
                 value={pw}
                 onChange={e => setPw(e.target.value)}
                 required
-                autoFocus
               />
               <button
                 type="button"
@@ -128,8 +123,10 @@ export default function SifreSifirla() {
           </div>
 
           <div style={{ ...pg.group, marginBottom: 0 }}>
-            <label style={pg.label}>Şifre Tekrar</label>
+            <label htmlFor="reset-confirmation" style={pg.label}>Şifre Tekrar</label>
             <input
+              id="reset-confirmation"
+              autoComplete="new-password"
               type="password"
               style={{ ...pg.input, borderColor: conf && conf !== pw ? "#a32d2d" : "#e2ddd6" }}
               placeholder="••••••••"
@@ -148,7 +145,8 @@ export default function SifreSifirla() {
         </form>
 
         <p style={pg.footer}>
-          <Link to="/login" style={pg.link}>← Giriş sayfasına dön</Link>
+          <Link to="/sifremi-unuttum" state={{ email }} style={pg.link}>Yeni kod iste</Link>
+          {' · '}<Link to="/login" style={pg.link}>Giriş sayfasına dön</Link>
         </p>
       </div>
       <style>{fonts}</style>

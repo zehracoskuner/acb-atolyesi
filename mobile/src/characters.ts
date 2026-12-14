@@ -1,8 +1,9 @@
 import { api } from './api';
 import type { Character } from './types';
+import { legacyRelationshipName, RELATION_TYPES, relationshipTypeIdentity } from '../../shared/relationshipTypes.js';
 export type CharacterFields = { name: string; role: string; color: string; notes: string };
-export type CharacterRelation = { _id: string; from: string; to: string; type: string; label?: string; directed?: boolean; strength?: number };
-export const relationshipTypes: Record<string, string> = { love: 'Aşk', conflict: 'Çatışma', manip: 'Manipülasyon', protect: 'Koruma', trauma: 'Travma', alliance: 'İttifak', secret: 'Sır', rivalry: 'Rekabet', unknown: 'Belirsiz' };
+export type CharacterRelation = { _id: string; from: string; to: string; type: string; typeName?: string; label?: string; directed?: boolean; strength?: number };
+export const relationshipTypes: Record<string, string> = Object.fromEntries(RELATION_TYPES.map(({ key, label }) => [key, label]));
 export function characterFields(c?: Character): CharacterFields { return { name: c?.name || '', role: c?.role || '', color: c?.color || '', notes: c?.notes || '' }; }
 export function characterPatch(before: CharacterFields, after: CharacterFields) {
   const patch: Partial<CharacterFields> = {};
@@ -20,13 +21,23 @@ export function relationshipBody(workId: string, source: string, target: string,
   return { workId, from: direction === 'incoming' ? target : source, to: direction === 'incoming' ? source : target, type: type.trim(), directed: direction !== 'mutual', strength, label: label.trim() };
 }
 
-export type MapCharacter = Character & { x?: number; y?: number };
+export type MapCharacter = Character & { x?: number; y?: number; positionMode?: 'manual' | 'auto' };
+export const characterColorPresets = ['#7dd3fc', '#c780a7', '#d6a36d', '#b2a1cf', '#e39b9b'];
+
+export function characterDisplayColor(color: string | undefined, fallback: string) {
+  // Keep older palette selections compatible without modifying stored character data.
+  if (color?.toLowerCase() === '#86b89e') return '#c780a7';
+  return color && /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(color) ? color : fallback;
+}
 
 const relationStyles: Record<string, { emoji: string; color: string }> = {
+  family: { emoji: '◈', color: '#a78bfa' },
+  friendship: { emoji: '◇', color: '#60a5fa' },
+  enemy: { emoji: '×', color: '#fb923c' },
   love: { emoji: '❤️', color: '#fb7185' },
   conflict: { emoji: '⚡', color: '#f97316' },
   manip: { emoji: '🧠', color: '#a78bfa' },
-  protect: { emoji: '🛡️', color: '#22c55e' },
+  protect: { emoji: '🛡️', color: '#edb494' },
   trauma: { emoji: '💔', color: '#60a5fa' },
   alliance: { emoji: '🤝', color: '#facc15' },
   secret: { emoji: '🤫', color: '#e879f9' },
@@ -34,9 +45,23 @@ const relationStyles: Record<string, { emoji: string; color: string }> = {
   unknown: { emoji: '❓', color: '#94a3b8' },
 };
 
-export function relationMeta(type: string) {
-  if (!Object.hasOwn(relationStyles, type)) return { label: type, emoji: '🧵', color: '#94a3b8' };
-  return { ...relationStyles[type]!, label: relationshipTypes[type]! };
+function readableType(value: string) {
+  const text = value.trim();
+  if (!/^custom_/i.test(text)) return text;
+  const name = legacyRelationshipName(text) ?? text
+    .replace(/^custom_/i, '')
+    .replace(/_(?=[a-z\d]*\d)[a-z\d]+$/i, '')
+    .replaceAll('_', ' ');
+  return /\p{L}/u.test(name) ? name : '';
+}
+
+export function relationMeta(type: string, typeName?: string) {
+  const name = (typeName ? readableType(typeName) : '') || readableType(type);
+  const key = relationshipTypeIdentity(name);
+  const known = Object.hasOwn(relationshipTypes, key) ? relationshipTypes[key] : undefined;
+  const label = known ?? (name ? name.charAt(0).toLocaleUpperCase('tr') + name.slice(1) : 'Özel bağ');
+  const style = Object.hasOwn(relationStyles, key) ? relationStyles[key]! : { emoji: '◇', color: '#94a3b8' };
+  return { ...style, label, key: key || type };
 }
 
 export function saveCharacterPosition(workId: string, id: string, x: number, y: number) {

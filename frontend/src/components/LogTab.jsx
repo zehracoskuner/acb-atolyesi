@@ -9,7 +9,7 @@ import { useMembership } from "../lib/membershipContext";
 // src/components/LogTab.jsx
 
 import { useCallback, useState, useEffect, useRef } from "react";
-import { apiGet, apiPost } from "../lib/api";
+import { apiGet, apiPost, apiPut } from "../lib/api";
 
 const MAX_CHARS = 800;
 
@@ -190,7 +190,7 @@ export function CommentSection({ logId, isLoggedIn, logAuthorId, initialCount = 
 }
 
 /* ── Tek girdi ── */
-function LogEntry({ log, isOwner, onDelete, isLoggedIn, highlighted }) {
+function LogEntry({ log, isOwner, onDelete, onUpdate, pinAction, isLoggedIn, highlighted }) {
   const { requireMember } = useMembership();
   const { likeCount, liked: likedByMe, busy: liking, error: likeError, toggle } = useLike({
     path: `/logs/${log._id}/like`, initialLiked: log.likedByMe, initialCount: log.likeCount,
@@ -207,6 +207,10 @@ function LogEntry({ log, isOwner, onDelete, isLoggedIn, highlighted }) {
       {likeError && <p role="alert">{likeError}</p>}
       <div className="log-entry-dot" />
       <div className="log-entry-card">
+        {log.isPinned && log.visibility === "public" && <span className="log-pin-label">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="m14 4 6 6-3 1-3 5v2l-2 2-3-3-5 5 .5-2.5L8 16l-3-3 2-2h2l5-3z"/></svg>
+          Sabitlenen günlük
+        </span>}
         {highlighted && <span className="log-notification-label">Bildirimdeki günlük girdisi</span>}
         <div className="log-entry-top">
           <span className="log-entry-time">{timeAgo(log.createdAt)}</span>
@@ -215,10 +219,18 @@ function LogEntry({ log, isOwner, onDelete, isLoggedIn, highlighted }) {
               <span className="log-vis-badge">{vis.icon} {vis.label}</span>
             )}
 
+            {pinAction && <details className="log-pin-options">
+              <summary aria-label="Günlük seçenekleri">···</summary>
+              <button type="button" className="log-btn-ghost" disabled={pinAction.busy} onClick={event => {
+                event.currentTarget.closest("details").open = false;
+                pinAction.apply();
+              }}>{pinAction.label}</button>
+            </details>}
           </div>
         </div>
 
-        <LogContent content={log.content} mentions={log.mentions} endpoint={`/logs/${log._id}`} maxLength={800} className="log-entry-content" canEdit={isOwner} canDelete={isOwner} onDeleted={() => onDelete(log._id)} />
+        <LogContent content={log.content} mentions={log.mentions} endpoint={`/logs/${log._id}`} maxLength={800} className="log-entry-content" canEdit={isOwner} canDelete={isOwner}
+          visibility={isOwner ? log.visibility : undefined} onUpdated={onUpdate} onDeleted={() => onDelete(log._id)} />
 
         {log.relatedWork && (
           <div className="log-work-tag">
@@ -346,28 +358,32 @@ export default function LogTab({ userId, isOwner, works, targetLogId, targetScro
   const [error, setError] = useState("");
   const [targetMissing, setTargetMissing] = useState(false);
   const [retry, setRetry] = useState(0);
+  const [pinError, setPinError] = useState("");
+  const [pinBusy, setPinBusy] = useState(false);
+  const changingPin = useRef(false);
   const requestVersion = useRef(0);
+  const invalidateRequests = useCallback(() => ++requestVersion.current, []);
   const scrolledTarget = useRef(null);
 
   const isLoggedIn = useMembership().status === "authenticated";
 
-  const loadLogs = useCallback(async (p = 1, reset = false) => {
-    const version = requestVersion.current;
+  const loadLogs = useCallback(async (p = 1) => {
+    const version = invalidateRequests();
     try {
       setError("");
       setLoading(true);
       const res = await apiGet(`/logs/${userId}?page=${p}&limit=10`);
       if (version !== requestVersion.current) return;
-      setLogs(prev => reset ? res.items : [...new Map([...prev, ...res.items].map(log => [log._id, log])).values()]);
+      setLogs(prev => [...new Map([...prev, ...res.items].map(log => [log._id, log])).values()]);
       setHasMore(res.hasMore);
       setPage(p);
     } catch { if (version === requestVersion.current) setError("Günlük yüklenemedi. Lütfen yeniden dene."); }
     finally { if (version === requestVersion.current) setLoading(false); }
-  }, [userId]);
+  }, [userId, invalidateRequests]);
 
   useEffect(() => {
     scrolledTarget.current = null;
-    const version = ++requestVersion.current;
+    const version = invalidateRequests();
     const active = () => requestVersion.current === version;
     setLogs([]); setPage(1); setLoading(true); setError(""); setTargetMissing(false); setHasMore(false);
     loadLogTarget(p => apiGet(`/logs/${userId}?page=${p}&limit=10`), targetLogId, active)
@@ -378,8 +394,8 @@ export default function LogTab({ userId, isOwner, works, targetLogId, targetScro
       })
       .catch(() => { if (active()) setError("Günlük yüklenemedi. Lütfen yeniden dene."); })
       .finally(() => { if (active()) setLoading(false); });
-    return () => { requestVersion.current = version + 1; };
-  }, [userId, targetLogId, retry]);
+    return () => { invalidateRequests(); };
+  }, [userId, targetLogId, retry, invalidateRequests]);
 
   useEffect(() => {
     if (loading || !targetLogId || targetMissing || error || scrolledTarget.current === targetLogId) return;
@@ -398,11 +414,48 @@ export default function LogTab({ userId, isOwner, works, targetLogId, targetScro
     if (String(logId) === targetLogId) setTargetMissing(true);
   }
 
+  const pinnedId = logs.find(log => log.isPinned && log.visibility === "public")?._id;
+  async function refreshKnownPages() {
+    const version = invalidateRequests();
+    setLoading(true);
+    try {
+      const pages = await Promise.all(Array.from({ length: page }, (_, i) => apiGet(`/logs/${userId}?page=${i + 1}&limit=10`)));
+      if (requestVersion.current !== version) return;
+      setLogs([...new Map(pages.flatMap(result => result.items).map(log => [log._id, log])).values()]);
+      setHasMore(pages.at(-1).hasMore);
+    } catch {
+      if (requestVersion.current === version) setPinError("Günlüğün son sırası yüklenemedi.");
+    } finally { if (requestVersion.current === version) setLoading(false); }
+  }
+
+  function handleUpdate(item) {
+    setLogs(previous => previous.map(log => log._id === item._id ? { ...log, ...item, isPinned: log.isPinned && item.visibility === 'public' } : log));
+    void refreshKnownPages();
+  }
+
+  async function togglePin(log) {
+    if (changingPin.current) return;
+    changingPin.current = true;
+    setPinBusy(true); setPinError("");
+    try {
+      const { pinnedLogId } = await apiPut(`/logs/${log._id}/pin`, { pinned: pinnedId !== log._id });
+      setLogs(previous => previous.map(item => ({ ...item, isPinned: item._id === pinnedLogId }))
+        .sort((a, b) => Number(b.isPinned) - Number(a.isPinned) || Date.parse(b.createdAt) - Date.parse(a.createdAt) || b._id.localeCompare(a._id)));
+      await refreshKnownPages();
+    } catch (failure) { setPinError(failure.message || "Sabitleme kaydedilemedi."); }
+    finally { changingPin.current = false; setPinBusy(false); }
+  }
+
   return (
     <div className="log-tab">
-      {isOwner && <LogComposer works={works} onPost={log => setLogs(p => [log, ...p])} />}
+      {isOwner && <LogComposer works={works} onPost={log => setLogs(previous => {
+        const items = previous.filter(item => item._id !== log._id);
+        const pinned = items.find(item => item._id === pinnedId);
+        return pinned ? [pinned, log, ...items.filter(item => item._id !== pinnedId)] : [log, ...items];
+      })} />}
 
       {error && <p role="alert" className="log-error">{error} <button onClick={() => setRetry(v => v + 1)}>Yeniden dene</button></p>}
+      {pinError && <p role="alert" className="log-error">{pinError}</p>}
       {targetMissing && <p role="status" className="log-target-notice">Bildirimdeki girdi bu günlükte bulunamadı. Silinmiş veya görünürlüğü değişmiş olabilir. Diğer girdilerini aşağıda görebilirsin.</p>}
       {loading && logs.length === 0 ? (
         <div className="log-empty">
@@ -424,6 +477,9 @@ export default function LogTab({ userId, isOwner, works, targetLogId, targetScro
                 isOwner={isOwner}
                 isLoggedIn={isLoggedIn}
                 onDelete={handleDelete}
+                onUpdate={handleUpdate}
+                pinAction={isOwner && log.visibility === 'public' ? { busy: pinBusy, apply: () => togglePin(log), label:
+                  log._id === pinnedId ? 'Sabitlemeyi kaldır' : pinnedId ? 'Önceki sabitlemenin yerine sabitle' : 'Günlüğü sabitle' } : undefined}
               />
             ))}
           </div>

@@ -1,6 +1,7 @@
 import ImageReportButton from "../components/ImageReportButton";
+import LiveWritingProfileResults from "../components/LiveWritingProfileResults";
 import { useMembership } from "../lib/membershipContext";
-import { logoutSession } from "../lib/session";
+import { logoutSession, refreshSession } from "../lib/session";
 // src/pages/ProfilePage.jsx
 import { useEffect, useState, useRef, useCallback } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -577,21 +578,23 @@ function QuoteCard({ quote, isOwner, onDelete }) {
 
   return (
     <div className="pf-quote-card">
-      <blockquote className="pf-quote-text">
+      {quote.text && <blockquote className="pf-quote-text">
         <svg className="pf-quote-mark" width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
           <path d="M14.017 21v-7.391c0-5.704 3.731-9.57 8.983-10.609l.995 2.151c-2.432.917-3.995 3.638-3.995 5.849h4v10h-9.983zm-14.017 0v-7.391c0-5.704 3.748-9.57 9-10.609l.996 2.151c-2.433.917-3.996 3.638-3.996 5.849h3.983v10h-9.983z" />
         </svg>
         {quote.text}
-      </blockquote>
+      </blockquote>}
 
       <div className="pf-quote-source">
-        <button
+        {quote.work ? <button
           className="pf-quote-work-link"
-          onClick={() => quote.work && navigate(`/story/${quote.work}`)}
+          onClick={() => navigate(quote.source
+            ? `/read/${quote.work}?${new URLSearchParams({ chapter: quote.source.chapter, passage: quote.source.start.paragraphId })}`
+            : `/story/${quote.work}`)}
         >
           {quote.workTitle}
-        </button>
-        <span className="pf-quote-author">— {quote.authorName}</span>
+        </button> : <span>{quote.sourceStatus === 'unverified' ? 'Kaynağı doğrulanmamış eski alıntı' : 'Alıntının kaynağına erişilemiyor'}</span>}
+        {quote.authorName && <span className="pf-quote-author">{quote.authorName}{quote.chapterTitle && ` · ${quote.chapterTitle}`}</span>}
       </div>
 
       <div className="pf-quote-footer">
@@ -926,7 +929,7 @@ export default function ProfilePage() {
           setIsOwner(true);
           const [profileRes, worksRes, libRes, listRes] = await Promise.allSettled([
             apiGet("/user/profile"),
-            apiGet("/user/works"),
+            apiGet("/user/works?metrics=1"),
             apiGet("/library"),
             apiGet("/user/reading-lists"),
           ]);
@@ -1074,7 +1077,6 @@ export default function ProfilePage() {
       formData.append("avatar", file);
       const res = await fetch(`${API_BASE}/user/avatar`, {
         method: "POST",
-        headers: localStorage.getItem("token") ? { Authorization: `Bearer ${localStorage.getItem("token")}` } : {},
         credentials: "include",
         body: formData,
       });
@@ -1104,7 +1106,6 @@ export default function ProfilePage() {
       formData.append("banner", file);
       const res = await fetch(`${API_BASE}/user/banner`, {
         method: "POST",
-        headers: localStorage.getItem("token") ? { Authorization: `Bearer ${localStorage.getItem("token")}` } : {},
         credentials: "include",
         body: formData,
       });
@@ -1161,17 +1162,7 @@ export default function ProfilePage() {
       setEditLocation(serverUser?.location ?? editLocation.trim());
       setEditWebsite(serverUser?.website   ?? editWebsite.trim());
 
-      try {
-        const stored = localStorage.getItem("user");
-        if (stored) {
-          const parsed = JSON.parse(stored);
-          localStorage.setItem("user", JSON.stringify({
-            ...parsed,
-            kullaniciAdi: newUsername,
-            username:     newUsername,
-          }));
-        }
-      } catch { /* kritik değil */ }
+      void refreshSession({ force: true });
 
       setEditMsg({ ok: true, text: "Kaydedildi ✓" });
     } catch (e) {
@@ -1752,6 +1743,7 @@ export default function ProfilePage() {
       {hasUniverseBanner && <img src={profile.bannerImage} alt="" className="pf-universe-backdrop" />}
       {banner}
       {profileIdentity}
+      {!fictionalCharacter && profileId && <LiveWritingProfileResults key={`${profileId}:${isOwner}`} id={profileId} owner={isOwner}/>}
       {hasUniverseBanner ? (
         <section className="pf-universe-content" aria-label="Profil içeriği" tabIndex={0}>
           {profileContent}

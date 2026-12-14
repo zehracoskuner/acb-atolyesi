@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { apiPost } from "../lib/api";
 
@@ -809,7 +809,6 @@ export default function CreateWorkModal({ isOpen, onClose, onSuccess }) {
         formData.append("file", coverFile);
         const uploadRes = await fetch(`${API_BASE}/upload`, {
           method: "POST",
-          headers: localStorage.getItem("token") ? { Authorization: `Bearer ${localStorage.getItem("token")}` } : {},
           credentials: "include",
           body: formData,
         });

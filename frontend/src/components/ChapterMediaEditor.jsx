@@ -28,9 +28,8 @@ export default function ChapterMediaEditor({ media = [], disabled, onChange, onU
     busyRef.current = true; setUploading(true); onUploading(true);
     try {
       const body = new FormData(); body.append("file", file);
-      const token = localStorage.getItem("token");
       const res = await fetch(`${API_BASE}/upload`, { method: "POST", body, credentials: "include",
-        headers: token ? { Authorization: `Bearer ${token}` } : {} });
+      });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || "Görsel yüklenemedi.");
       const item = normalizeMediaItem({ type: "image", url: data.url, caption: "" });

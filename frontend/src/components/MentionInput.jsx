@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { createElement, useEffect, useId, useRef, useState } from "react";
 import { apiGet } from "../lib/api";
 import "../styles/Mentions.css";
 
@@ -42,13 +42,15 @@ export default function MentionInput({ as: Tag = "textarea", ref, value = "", on
   }
   const open = enabled && token && (users.length > 0 || message);
   return <div className="mention-input-wrap">
-    <Tag {...props} ref={element => { input.current = element; if (typeof ref === "function") ref(element); else if (ref) ref.current = element; }}
-      value={value} aria-autocomplete="list" aria-controls={open ? listId : undefined}
-      aria-activedescendant={open && users[active] ? `${listId}-${active}` : undefined}
-      onChange={event => { onChange(event); locate(event.target); }}
-      onSelect={event => { locate(event.target); onSelect?.(event); }}
-      onBlur={event => { if (!event.currentTarget.parentElement.contains(event.relatedTarget)) setToken(null); props.onBlur?.(event); }}
-      onKeyDown={event => {
+    {createElement(Tag, {
+      ...props,
+      ref: element => { input.current = element; if (typeof ref === "function") ref(element); else if (ref) ref.current = element; },
+      value, "aria-autocomplete": "list", "aria-controls": open ? listId : undefined,
+      "aria-activedescendant": open && users[active] ? `${listId}-${active}` : undefined,
+      onChange: event => { onChange(event); locate(event.target); },
+      onSelect: event => { locate(event.target); onSelect?.(event); },
+      onBlur: event => { if (!event.currentTarget.parentElement.contains(event.relatedTarget)) setToken(null); props.onBlur?.(event); },
+      onKeyDown: event => {
         if (open && event.key === "Escape") { event.preventDefault(); setToken(null); return; }
         if (open && users.length && ["ArrowDown", "ArrowUp", "Enter"].includes(event.key)) {
           event.preventDefault();
@@ -57,7 +59,8 @@ export default function MentionInput({ as: Tag = "textarea", ref, value = "", on
           return;
         }
         onKeyDown?.(event);
-      }} />
+      },
+    })}
     {open && <div className="mention-suggestions">
       <div id={listId} role="listbox" aria-label="Etiketlenecek kişi">
         {users.map((user, index) => <button type="button" role="option" aria-selected={index === active} id={`${listId}-${index}`} key={user._id}

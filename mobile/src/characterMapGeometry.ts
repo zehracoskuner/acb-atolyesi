@@ -1,8 +1,8 @@
 export const NODE_W = 126; // web kart boyutuyla aynı: iki taraf aynı haritayı görür
 export const NODE_H = 56;
-export const WORLD = 4000;
-export const MIN_SCALE = 0.25;
+export const MIN_SCALE = 0.05;
 export const MAX_SCALE = 2.5;
+export const READING_SCALE = 1.18;
 
 const BEND = 38;
 const ARROW = 12;
@@ -14,34 +14,44 @@ export type View2D = { s: number; tx: number; ty: number };
 
 export const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 export const centerOf = (p: Pt): Pt => ({ x: p.x + NODE_W / 2, y: p.y + NODE_H / 2 });
+export const screenPoint = (p: Pt, v: View2D): Pt => ({ x: p.x * v.s + v.tx, y: p.y * v.s + v.ty });
+export const draggedPosition = (origin: Pt, delta: Pt, scale: number): Pt =>
+  ({ x: origin.x + delta.x / scale, y: origin.y + delta.y / scale });
 
 /** Web ile aynı varsayılan ızgara: konumu olmayan karakterler için. */
 export function defaultPosition(index: number): Pt {
-  return { x: 160 + (index % 4) * 160, y: 120 + Math.floor(index / 4) * 160 };
+  return { x: 96 + (index % 5) * 156, y: 96 + Math.floor(index / 5) * 120 };
 }
 
-/** Give characters that share stored coordinates separate positions without changing their saved layout. */
-export function layoutPositions(characters: readonly { _id: string; x?: number; y?: number }[]): Record<string, Pt> {
-  const positions: Record<string, Pt> = {};
-  const placed = new Set<string>();
-  const unplaced: string[] = [];
-  const ordered = [...characters].sort((a, b) => a._id.localeCompare(b._id));
-  for (const { _id, x, y } of ordered) {
-    if (x === undefined || y === undefined || !Number.isFinite(x) || !Number.isFinite(y) || placed.has([x, y].join(','))) {
-      unplaced.push(_id);
-      continue;
-    }
-    positions[_id] = { x, y };
-    placed.add([x, y].join(','));
-  }
+/** Keep saved coordinates. Only old, unpositioned records shared the same default. */
+export function layoutPositions(characters: readonly { _id: string; x?: number; y?: number; positionMode?: string }[]): Record<string, Pt> {
+  const legacy = ({ x, y, positionMode }: (typeof characters)[number]) =>
+    positionMode == null && x === 240 && y === 200;
+  const occupied = new Set(characters.filter(character => !legacy(character)).map(({ x, y }) => `${x},${y}`));
   let index = 0;
-  for (const id of unplaced) {
-    let candidate = defaultPosition(index++);
-    while (placed.has([candidate.x, candidate.y].join(','))) candidate = defaultPosition(index++);
-    positions[id] = candidate;
-    placed.add([candidate.x, candidate.y].join(','));
-  }
-  return positions;
+  return Object.fromEntries(characters.map(character => {
+    const { _id, x, y } = character;
+    if (x !== undefined && Number.isFinite(x) && y !== undefined && Number.isFinite(y) &&
+        (!legacy(character) || !occupied.has(`${x},${y}`))) {
+      occupied.add(`${x},${y}`);
+      return [_id, { x, y }];
+    }
+    if (!legacy(character)) {
+      const fallback = defaultPosition(index++);
+      const point = {
+        x: x !== undefined && Number.isFinite(x) ? x : fallback.x,
+        y: y !== undefined && Number.isFinite(y) ? y : fallback.y,
+      };
+      occupied.add(`${point.x},${point.y}`);
+      return [_id, point];
+    }
+    let point: Pt;
+    do {
+      point = defaultPosition(index++);
+    } while (occupied.has(`${point.x},${point.y}`));
+    occupied.add(`${point.x},${point.y}`);
+    return [_id, point];
+  }));
 }
 
 const rotate = (v: Pt, angle: number): Pt => ({
@@ -100,23 +110,6 @@ export function edgeShape(fromPos: Pt, toPos: Pt, directed: boolean) {
 
 export const strokeFor = (strength = 3) => 1.2 + strength * 0.6;
 
-/**
- * İplerin çizildiği SVG'nin kapladığı alan. Android'de büyük SVG bellek yer,
- * bu yüzden tüm dünyayı değil, kartların bulunduğu bölgeyi (200px adımlarla) kaplar.
- */
-export function svgBox(points: Pt[]) {
-  if (!points.length) return { x: 0, y: 0, w: 400, h: 400 };
-  const Q = 200;
-  const PAD = 200;
-  const xs = points.map((p) => p.x);
-  const ys = points.map((p) => p.y);
-  const x0 = Math.floor((Math.min(...xs) - PAD) / Q) * Q;
-  const y0 = Math.floor((Math.min(...ys) - PAD) / Q) * Q;
-  const x1 = Math.ceil((Math.max(...xs) + NODE_W + PAD) / Q) * Q;
-  const y1 = Math.ceil((Math.max(...ys) + NODE_H + PAD) / Q) * Q;
-  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
-}
-
 export function fitView(points: Pt[], vw: number, vh: number, topInset: number, bottomInset: number): View2D {
   if (!points.length || !vw || !vh) return { s: 1, tx: 0, ty: 0 };
   const xs = points.map((p) => p.x);
@@ -125,21 +118,40 @@ export function fitView(points: Pt[], vw: number, vh: number, topInset: number, 
   const minY = Math.min(...ys);
   const bw = Math.max(...xs) + NODE_W - minX;
   const bh = Math.max(...ys) + NODE_H - minY;
-  const availH = vh - topInset - bottomInset;
+  const availH = Math.max(1, vh - topInset - bottomInset);
   const s = clamp(Math.min((vw - 48) / bw, (availH - 24) / bh), MIN_SCALE, 1.1);
   const cx = minX + bw / 2;
   const cy = minY + bh / 2;
   return { s, tx: vw / 2 - s * cx, ty: topInset + availH / 2 - s * cy };
 }
 
-/** Odak noktasının altındaki dünya noktası sabit kalacak şekilde yakınlaştır. */
-export function zoomAbout(v: View2D, focal: Pt, factor: number): View2D {
-  const s = clamp(v.s * factor, MIN_SCALE, MAX_SCALE);
-  const wx = (focal.x - v.tx) / v.s;
-  const wy = (focal.y - v.ty) / v.s;
-  return { s, tx: focal.x - s * wx, ty: focal.y - s * wy };
+export function mapViewportCenter(w: number, h: number, top: number, bottom: number): Pt {
+  return { x: w / 2, y: Math.min(h / 2 + top / 2, top + Math.max(0, h - top - bottom) / 2) };
 }
 
-export function centerOn(v: View2D, world: Pt, vw: number, vh: number): View2D {
-  return { s: v.s, tx: vw / 2 - v.s * world.x, ty: vh / 2 - v.s * world.y };
+export function cameraAt(world: Pt, center: Pt, s: number): View2D {
+  return { s, tx: center.x - s * world.x, ty: center.y - s * world.y };
+}
+
+export function initialMapView(points: Pt[], width: number, height: number, top: number, bottom: number, preferred?: Pt): View2D {
+  const fitted = fitView(points, width, height, top, bottom);
+  const center = mapViewportCenter(width, height, top, bottom);
+  const world = { x: (center.x - fitted.tx) / fitted.s, y: (center.y - fitted.ty) / fitted.s };
+  const closest = points.map(centerOf).reduce<Pt | undefined>((nearest, next) => {
+    const distance = (point: Pt) => Math.hypot(point.x - world.x, point.y - world.y);
+    return !nearest || distance(next) < distance(nearest) ? next : nearest;
+  }, undefined);
+  if (!closest) return fitted;
+  if (!preferred && fitted.s >= 1) return fitted;
+  return cameraAt(preferred ? centerOf(preferred) : closest, center, READING_SCALE);
+}
+
+/** Odak noktasının altındaki dünya noktası sabit kalacak şekilde yakınlaştır. */
+export function zoomAbout(v: View2D, focal: Pt, factor: number): View2D {
+  return pinchView(v, focal, focal, factor);
+}
+
+export function pinchView(v: View2D, start: Pt, focus: Pt, factor: number): View2D {
+  const world = { x: (start.x - v.tx) / v.s, y: (start.y - v.ty) / v.s };
+  return cameraAt(world, focus, clamp(v.s * factor, MIN_SCALE, MAX_SCALE));
 }

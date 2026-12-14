@@ -392,17 +392,17 @@ export async function setCharacterActivity(adminId, userId, status) {
   });
 }
 
-// Internal meter for the future worker. Units are determined by backend code.
-export async function consumeCharacterAiQuota(userId, units) {
+// Internal meter. Units are determined by backend code.
+export async function consumeCharacterAiQuota(userId, units, { session, allowPending = false, now = new Date() } = {}) {
   if (!Number.isSafeInteger(units) || units < 1) fail(400, "INVALID_USAGE", "Geçersiz kullanım miktarı.");
-  return transact(async session => {
+  const consume = async session => {
     const profile = await characterProfile(userId, session);
     await lockAuthor(profile.author, session);
     if (profile.status !== "active") fail(409, "CHARACTER_PAUSED", "Karakter duraklatılmış.");
-    if (profile.aiState !== "ready") fail(409, "CHARACTER_AI_PENDING", "Karakter yapay zekâ hazırlığını bekliyor.");
+    if (!allowPending && profile.aiState !== "ready") fail(409, "CHARACTER_AI_PENDING", "Karakter yapay zekâ hazırlığını bekliyor.");
     await requirePublishedWork(profile.work, profile.author, session);
     const subscription = await Subscription.findOne({
-      _id: profile.subscription, author: profile.author, ...validSubscription(new Date()),
+      _id: profile.subscription, author: profile.author, ...validSubscription(now),
     }).session(session);
     if (!subscription || units > subscription.aiUsageLimit - subscription.aiUsageUsed) {
       fail(409, "AI_QUOTA_EXHAUSTED", "Geçerli bir yapay zekâ kullanım hakkı bulunamadı.");
@@ -410,5 +410,6 @@ export async function consumeCharacterAiQuota(userId, units) {
     subscription.aiUsageUsed += units;
     await subscription.save({ session });
     return { remaining: subscription.aiUsageLimit - subscription.aiUsageUsed };
-  });
+  };
+  return session ? consume(session) : transact(consume);
 }

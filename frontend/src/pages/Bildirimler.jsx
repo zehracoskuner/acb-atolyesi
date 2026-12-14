@@ -2,11 +2,33 @@ import NotificationContext from "../components/NotificationContext";
 import WebPushSettings from '../components/WebPushSettings';
 import { notificationTarget } from "../lib/notificationTarget";
 // src/pages/Bildirimler.jsx
-import { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import TopBar from "../components/TopBar";
 import Footer from "../components/Footer";
-import { apiGet, apiPatch } from "../lib/api";
+import { apiGet, apiPatch, apiPut } from "../lib/api";
+import { workshopAnnouncementPreference } from '../../../shared/liveWritingOrganization.js';
+
+function WorkshopAnnouncementSetting() {
+  const path = `/notifications/preferences/workshop/${workshopAnnouncementPreference}`;
+  const [enabled,setEnabled] = useState(null);
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    apiGet(path).then(data => { if (active) setEnabled(data.enabled); }).catch(error => { if (active) setError(error.message); });
+    return () => { active = false; };
+  }, [path]);
+  async function change(value) {
+    setBusy(true); setError('');
+    try { await apiPut(path, { enabled:value }); setEnabled(value); }
+    catch (error) { setError(error.message); }
+    finally { setBusy(false); }
+  }
+  return <div><label><input type="checkbox" disabled={busy || enabled === null} checked={enabled === true}
+    onChange={event => void change(event.target.checked)}/> Birlikte Yazıyoruz genel duyuruları</label>
+    {error && <p role="alert">{error}</p>}</div>;
+}
 
 function timeAgo(iso) {
   if (!iso) return "";
@@ -33,37 +55,84 @@ const NOTIF_ICON = {
 
 export default function Bildirimler() {
   const navigate                  = useNavigate();
+  const [query] = useSearchParams();
+  const tapped = query.get('open');
   const [notifications, setNotifications] = useState([]);
   const [loading,       setLoading]       = useState(true);
   const [filter,        setFilter]        = useState("all"); // all | unread
+  const [unreadCount, setUnreadCount] = useState(null);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const generation = useRef(0);
+  const writing = useRef(false);
+
+  const refresh = useCallback(async () => {
+    const request = ++generation.current;
+    setError("");
+    try {
+      const res = await apiGet("/notifications?limit=100");
+      if (request !== generation.current) return;
+      setNotifications(res.items || []);
+      setUnreadCount(res.unreadCount);
+    } catch (error) {
+      if (request !== generation.current) return;
+      if (error.status === 401) navigate("/login");
+      else setError("Bildirimler yüklenemedi.");
+    } finally {
+      if (request === generation.current) setLoading(false);
+    }
+  }, [navigate]);
 
   useEffect(() => {
     document.title = "Bildirimler · ACB Atölyesi";
-    let active = true;
-    const refresh = () => apiGet("/notifications")
-      .then(res => { if (active) setNotifications(res.items || []); })
-      .catch(error => { if (error.status === 401) navigate("/login"); })
-      .finally(() => { if (active) setLoading(false); });
     refresh();
     const receive = event => { if (event.data?.type === 'acb-push') refresh(); };
+    window.addEventListener('focus', refresh);
     navigator.serviceWorker?.addEventListener('message', receive);
-    return () => { active = false; navigator.serviceWorker?.removeEventListener('message', receive); };
-  }, [navigate]);
+    const requests = generation;
+    return () => {
+      requests.current++;
+      window.removeEventListener('focus', refresh);
+      navigator.serviceWorker?.removeEventListener('message', receive);
+    };
+  }, [refresh]);
 
-  const unreadCount = notifications.filter(n => !n.read).length;
+  useEffect(() => {
+    if (!/^[a-f\d]{24}$/i.test(tapped ?? '')) return;
+    let active = true;
+    apiGet(`/notifications?eventNotice=${tapped}`).then(({ items }) => {
+      if (!active) return;
+      const target = items?.[0] && notificationTarget(items[0]);
+      navigate(target?.path || '/bildirimler', { replace:true });
+    }).catch(() => { if (active) navigate('/bildirimler', { replace:true }); });
+    return () => { active = false; };
+  }, [navigate, tapped]);
 
   const displayed = filter === "unread"
     ? notifications.filter(n => !n.read)
     : notifications;
 
-  async function markRead(id) {
-    setNotifications(prev => prev.map(n => n._id === id ? { ...n, read: true } : n));
-    await apiPatch(`/notifications/${id}/read`).catch(() => {});
-  }
-
-  async function markAllRead() {
-    setNotifications(prev => prev.map(n => ({ ...n, read: true })));
-    await apiPatch("/notifications/read-all").catch(() => {});
+  async function markRead(notification) {
+    if (writing.current) return;
+    const target = notification && notificationTarget(notification);
+    if (notification?.read) {
+      if (target) navigate(target.path);
+      return;
+    }
+    writing.current = true;
+    setSaving(true);
+    setError("");
+    try {
+      const result = await apiPatch(notification ? `/notifications/${notification._id}/read` : "/notifications/read-all");
+      if (result.ok !== true) throw new Error("Eksik bildirim yanıtı");
+      if (target) navigate(target.path);
+      else await refresh();
+    } catch {
+      setError("Bildirim okundu olarak işaretlenemedi. Tekrar dene.");
+    } finally {
+      writing.current = false;
+      setSaving(false);
+    }
   }
 
   return (
@@ -79,7 +148,7 @@ export default function Bildirimler() {
               Bildirimler
             </h1>
             <p style={{ fontSize: ".8rem", color: "#9a8e80", margin: 0 }}>
-              {unreadCount > 0 ? `${unreadCount} okunmamış bildirim` : "Tümü okundu"}
+              {unreadCount === null ? "" : unreadCount > 0 ? `${unreadCount} okunmamış bildirim` : "Tümü okundu"}
             </p>
             <p style={{ fontSize: ".8rem", color: "#9a8e80", margin: ".5rem 0 0" }}>
               Bildirimler 90 gün sonra otomatik silinir.
@@ -112,7 +181,8 @@ export default function Bildirimler() {
 
             {unreadCount > 0 && (
               <button
-                onClick={markAllRead}
+                onClick={() => markRead()}
+                disabled={saving}
                 style={{
                   padding:    "5px 14px",
                   background: "transparent",
@@ -132,12 +202,14 @@ export default function Bildirimler() {
         </div>
 
         <WebPushSettings />
+        <WorkshopAnnouncementSetting />
+        {error && <p role="alert">{error} <button onClick={refresh}>Yenile</button></p>}
         {/* Liste */}
         {loading ? (
           <div style={{ textAlign: "center", padding: "3rem 0", color: "#9a8e80", fontSize: ".85rem", fontStyle: "italic" }}>
             Yükleniyor…
           </div>
-        ) : displayed.length === 0 ? (
+        ) : displayed.length === 0 && !error ? (
           <div style={{ textAlign: "center", padding: "4rem 0" }}>
             <div style={{ fontSize: "2.5rem", marginBottom: "1rem", opacity: .4 }}>🔔</div>
             <p style={{ fontFamily: "'Playfair Display', serif", fontStyle: "italic", fontSize: ".95rem", color: "#9a8e80" }}>
@@ -151,7 +223,8 @@ export default function Bildirimler() {
               return (
                 <button type="button" className="notification-card"
                   key={n._id}
-                  onClick={() => { if (!n.read) markRead(n._id); const target = notificationTarget(n); if (target) navigate(target.path); }}
+                  disabled={saving}
+                  onClick={() => markRead(n)}
                   style={{
                     display:       "flex",
                     alignItems:    "flex-start",

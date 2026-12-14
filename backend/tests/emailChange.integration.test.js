@@ -111,7 +111,7 @@ describe('pending email changes on real account routes and MongoDB', () => {
     expect((await request('/email-change/verify', 'POST', { otp: code() })).status).toBe(400);
   });
   it('supports Google-only accounts and exposes first-password state without allowing replacement', async () => {
-    await User.updateOne({ _id: user._id }, { $set: { sifreHash: null, authProvider: 'google' } });
+    await User.updateOne({ _id: user._id }, { $set: { sifreHash: null, authProvider: 'google', googleId: 'fixture-google-sub' } });
     user = await User.findById(user._id); token = await createNativeSession(user);
     expect((await request('/email-change')).data.hasPassword).toBe(false);
     expect((await request('/change-email', 'PATCH', { newEmail: `${randomUUID()}@google.test` })).status).toBe(202);

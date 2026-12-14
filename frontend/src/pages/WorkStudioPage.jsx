@@ -51,7 +51,6 @@ const S = {
 import { API_BASE } from "../lib/apiBase";
 
 async function safePatch(path, body) {
-  const token = localStorage.getItem("token") || sessionStorage.getItem("token");
   const url   = `${API_BASE}${path}`;
 
   const res = await fetch(url, {
@@ -59,7 +58,6 @@ async function safePatch(path, body) {
     credentials: "include",
     headers: {
       "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
     body: JSON.stringify(body),
   });
@@ -160,11 +158,9 @@ export default function WorkStudioPage() {
     try {
       const formData = new FormData();
       formData.append("file", file);
-      const token = localStorage.getItem("token") || sessionStorage.getItem("token");
 
       const uploadRes = await fetch(`${API_BASE}/upload`, {
         method: "POST",
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
         credentials: "include",
         body: formData,
       });

@@ -1,0 +1,52 @@
+def mode = System.getenv('ACB_ANDROID_SIGNING_MODE') ?: 'release'
+def api = System.getenv('EXPO_PUBLIC_API_URL') ?: ''
+def localTest = api ==~ /http:\/\/127\.0\.0\.1:\d{1,5}\/api\/?/
+def names = ['ACB_ANDROID_KEYSTORE_FILE', 'ACB_ANDROID_KEYSTORE_PASSWORD', 'ACB_ANDROID_KEY_ALIAS', 'ACB_ANDROID_KEY_PASSWORD']
+def values = names.collectEntries { [(it): System.getenv(it)] }
+def available = values.values().every { it?.trim() } && file(values.ACB_ANDROID_KEYSTORE_FILE).isFile()
+
+android {
+    signingConfigs {
+        acbRelease {
+            if (available) {
+                storeFile file(values.ACB_ANDROID_KEYSTORE_FILE)
+                storePassword values.ACB_ANDROID_KEYSTORE_PASSWORD
+                keyAlias values.ACB_ANDROID_KEY_ALIAS
+                keyPassword values.ACB_ANDROID_KEY_PASSWORD
+            }
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig mode == 'test' && localTest ? signingConfigs.debug : signingConfigs.acbRelease
+        }
+    }
+}
+
+def checkAcbSigning = tasks.register('checkAcbReleaseSigning') {
+    doLast {
+        if (mode == 'test') {
+            if (!localTest) throw new GradleException('ACB test signing requires the loopback HTTP API URL used by adb reverse.')
+            return
+        }
+        if (mode != 'release' || !available) {
+            throw new GradleException('ACB release signing requires an existing release keystore and all ACB_ANDROID_KEY* settings.')
+        }
+        if (!(api ==~ /https:\/\/[^\s]+\/api\/?/)) throw new GradleException('ACB release builds require an HTTPS API URL.')
+        if (file('src/main/AndroidManifest.xml').text.contains('android:usesCleartextTraffic="true"')) {
+            throw new GradleException('ACB release builds require a native prebuild with cleartext disabled.')
+        }
+        def store = java.security.KeyStore.getInstance(file(values.ACB_ANDROID_KEYSTORE_FILE), values.ACB_ANDROID_KEYSTORE_PASSWORD.toCharArray())
+        def key = store.getKey(values.ACB_ANDROID_KEY_ALIAS, values.ACB_ANDROID_KEY_PASSWORD.toCharArray())
+        if (!(key instanceof java.security.PrivateKey)) throw new GradleException('ACB release signing alias must identify a private key.')
+        def candidate = store.getCertificate(values.ACB_ANDROID_KEY_ALIAS)
+        def debug = java.security.KeyStore.getInstance(file('debug.keystore'), 'android'.toCharArray()).getCertificate('androiddebugkey')
+        if (!candidate || candidate == debug) throw new GradleException('ACB release signing cannot use the test certificate.')
+    }
+}
+
+tasks.configureEach {
+    if (name in ['validateSigningRelease', 'assembleRelease', 'bundleRelease', 'packageRelease', 'packageReleaseBundle', 'signReleaseBundle']) {
+        dependsOn checkAcbSigning
+    }
+}

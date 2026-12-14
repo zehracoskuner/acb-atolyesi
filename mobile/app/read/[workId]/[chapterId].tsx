@@ -1,1 +1,1 @@
-﻿export { default } from '../../../src/ReaderScreen';
+export { default } from '../../../src/ReaderScreen';

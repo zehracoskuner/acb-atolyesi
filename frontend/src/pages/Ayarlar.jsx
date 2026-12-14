@@ -1,13 +1,15 @@
-import { useSession } from "../lib/session";
+import { clearBrowserSession, refreshSession, useSession } from "../lib/session";
+import { clearLiveWritingAccount } from '../lib/liveWriting';
 // src/pages/Ayarlar.jsx
 import { useState, useEffect } from "react";
-import { useNavigate, useLocation, Link } from "react-router-dom";
+import { useNavigate, useLocation, useSearchParams, Link } from "react-router-dom";
 import FeedbackForm from "../components/FeedbackForm";
 import DevelopmentCoachPreference from "../components/DevelopmentCoachPreference";
+import { WorkshopPublicationPreferences } from "../components/LiveWritingAnnouncement";
 import TopBar from "../components/TopBar";
 import Footer from "../components/Footer";
-import { apiPatch, apiDelete } from "../lib/api";
-import { clearAuth } from "../lib/auth";
+import { apiPatch, apiDelete, apiPost } from "../lib/api";
+import { API_BASE } from "../lib/apiBase";
 import { useBreakpoint } from "../hooks/useBreakpoint";
 
 function Msg({ msg }) {
@@ -20,25 +22,58 @@ function Msg({ msg }) {
   );
 }
 
-/* ── Şifre Değiştir ── */
-// Ayarlar.jsx içindeki PasswordSection'ı bu versiyonla değiştir.
-// authProvider bilgisini localStorage'dan okur.
-// Google kullanıcısına "Mevcut Şifre" alanı göstermez.
+function GoogleLinkSection({ s }) {
+  const { user } = useSession();
+  const [params] = useSearchParams();
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const result = params.get('google');
+  const notice = result === 'linked' && user?.googleLinked ? 'Google hesabın bağlandı.' : result === 'conflict'
+    ? 'Bu Google hesabı bağlanamadı. Mevcut giriş yöntemini kullan veya desteğe başvur.'
+    : result === 'retry' ? 'Google bağlama tamamlanamadı. Tekrar deneyebilirsin.' : '';
 
+  async function start(event) {
+    event.preventDefault();
+    setBusy(true); setError('');
+    try {
+      await apiPost('/auth/google/link/start', { currentPassword: password });
+      setPassword('');
+      window.location.assign(`${API_BASE}/auth/google/link/authorize`);
+    } catch (err) {
+      setError(err.message);
+      setBusy(false);
+    }
+  }
+
+  if (!user) return null;
+  return <section style={s.section}>
+    <div style={s.secHead}><h2 style={{ ...s.secTitle, margin: 0 }}>Google hesabı</h2></div>
+    <div style={s.secBody}>
+      {notice && <p role="status">{notice}</p>}
+      {user.googleLinked ? (!notice && <p>Google hesabın bağlı.</p>) : user.hasPassword ? <form onSubmit={start}>
+        <div style={s.group}>
+          <label htmlFor="google-link-password" style={s.label}>Mevcut ACB şifren</label>
+          <input id="google-link-password" type="password" autoComplete="current-password" style={s.input}
+            value={password} onChange={event => setPassword(event.target.value)} required />
+        </div>
+        {error && <p role="alert">{error}</p>}
+        <button style={s.btnPri} disabled={busy || !password}>{busy ? 'Doğrulanıyor…' : 'Google hesabını bağla'}</button>
+      </form> : <Link to="/sifremi-unuttum">Bağlamak için e-postanla şifre belirle</Link>}
+    </div>
+  </section>;
+}
+
+/* ── Şifre Değiştir ── */
 function PasswordSection({ s }) {
+  const { user } = useSession();
   const [cur,    setCur]    = useState("");
   const [next,   setNext]   = useState("");
   const [conf,   setConf]   = useState("");
   const [saving, setSaving] = useState(false);
   const [msg,    setMsg]    = useState(null);
 
-  // Google kullanıcısı mı? (daha önce hiç şifre belirlememiş)
-  const isGoogle = (() => {
-    try {
-      const u = JSON.parse(localStorage.getItem("user") || "{}");
-      return u.authProvider === "google";
-    } catch { return false; }
-  })();
+  const isGoogle = user?.authProvider === "google" && !user.hasPassword;
 
   const pwScore = (() => {
     const v = next;
@@ -67,13 +102,7 @@ function PasswordSection({ s }) {
       setMsg({ ok: true, text: isGoogle ? "Şifre belirlendi! Artık e-posta ile de giriş yapabilirsin." : "Şifre güncellendi." });
       setCur(""); setNext(""); setConf("");
 
-      // localStorage'daki authProvider'ı güncelle
-      if (isGoogle) {
-        try {
-          const stored = JSON.parse(localStorage.getItem("user") || "{}");
-          localStorage.setItem("user", JSON.stringify({ ...stored, authProvider: "both" }));
-        } catch { /* The server remains authoritative if the optional local cache is unavailable. */ }
-      }
+      await refreshSession({ force: true });
     } catch (e) { setMsg({ ok: false, text: e.message }); }
     finally { setSaving(false); setTimeout(() => setMsg(null), 5000); }
   }
@@ -129,33 +158,26 @@ function PasswordSection({ s }) {
 
 /* ── E-posta Güncelle ── */
 function EmailSection({ s }) {
+  const { user } = useSession();
+  const currentEmail = user?.email ?? "";
   const [email, setEmail]   = useState("");
   const [cur,    setCur]    = useState("");
   const [saving, setSave]   = useState(false);
   const [msg, setMsg]       = useState(null);
 
   // Şifresi olan hesaplarda mevcut şifre zorunlu (Google-only kullanıcılarda değil)
-  const needsPassword = (() => {
-    try {
-      const u = JSON.parse(localStorage.getItem("user") || "{}");
-      return u.authProvider !== "google";
-    } catch { return true; }
-  })();
+  const needsPassword = user?.hasPassword !== false;
 
-  useEffect(() => {
-    try { const u = JSON.parse(localStorage.getItem("user")); if (u?.email) setEmail(u.email); } catch { /* The server remains authoritative if the optional local cache is unavailable. */ }
-  }, []);
+  useEffect(() => { setEmail(currentEmail); }, [currentEmail]);
 
   async function handle() {
     if (!email.includes("@")) { setMsg({ ok: false, text: "Geçerli bir e-posta girin." }); return; }
     if (needsPassword && !cur) { setMsg({ ok: false, text: "Mevcut şifrenizi girin." }); return; }
     setSave(true); setMsg(null);
     try {
-      await apiPatch("/user/change-email", { newEmail: email, currentPassword: cur });
-      setMsg({ ok: true, text: "E-posta adresi güncellendi." });
+      const result = await apiPatch("/user/change-email", { newEmail: email, currentPassword: cur });
+      setMsg({ ok: true, text: result.message });
       setCur("");
-      const stored = localStorage.getItem("user");
-      if (stored) localStorage.setItem("user", JSON.stringify({ ...JSON.parse(stored), email }));
     } catch (e) { setMsg({ ok: false, text: e.message }); }
     finally { setSave(false); setTimeout(() => setMsg(null), 5000); }
   }
@@ -191,17 +213,39 @@ function EmailSection({ s }) {
 /* ── Tehlike Bölgesi ── */
 function DangerSection({ s }) {
   const navigate = useNavigate();
-  const [confirm, setConfirm]   = useState("");
+  const { user } = useSession();
   const [modal, setModal]       = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [password, setPassword] = useState('');
+  const [code, setCode] = useState('');
+  const [codeSent, setCodeSent] = useState(false);
+  const [grant, setGrant] = useState('');
+  const [error, setError] = useState('');
+  const hasPassword = user?.hasPassword ?? user?.authProvider !== 'google';
+
+  function cancel() {
+    setModal(false); setGrant(''); setCode(''); setPassword(''); setCodeSent(false); setError('');
+  }
+
+  async function verify(body) {
+    setDeleting(true); setError('');
+    try {
+      const result = await apiPost('/user/account/confirmation', body);
+      if (result.codeSent) setCodeSent(true);
+      if (result.grant) { setGrant(result.grant); setPassword(''); setCode(''); }
+    } catch (e) { setError(e.message); }
+    finally { setDeleting(false); }
+  }
 
   async function handleDelete() {
-    setDeleting(true);
+    setDeleting(true); setError('');
     try {
-      await apiDelete("/user/account");
-      await clearAuth();
-      navigate("/login");
-    } catch (e) { alert("Hesap silinemedi: " + e.message); }
+      const result = await apiDelete('/user/account', { grant });
+      if (result.deleted !== true) throw new Error('Sunucu silme işlemini doğrulayamadı.');
+      clearBrowserSession();
+      if (user?._id) clearLiveWritingAccount(user._id);
+      navigate('/login', { replace: true });
+    } catch (e) { setGrant(''); setError(e.message); }
     finally { setDeleting(false); }
   }
 
@@ -230,23 +274,31 @@ function DangerSection({ s }) {
 
       {modal && (
         <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.4)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000, padding: 20 }}>
-          <div style={{ background: "#fff", borderRadius: 12, padding: "1.75rem", maxWidth: 400, width: "100%", boxShadow: "0 20px 60px rgba(0,0,0,.15)" }}>
-            <h3 style={{ fontFamily: "'Playfair Display',serif", fontSize: "1.15rem", fontWeight: 700, color: "#1a1209", margin: "0 0 .5rem" }}>Emin misin?</h3>
+          <div role="dialog" aria-modal="true" aria-labelledby="delete-account-heading" style={{ background: "#fff", borderRadius: 12, padding: "1.75rem", maxWidth: 400, width: "100%", boxShadow: "0 20px 60px rgba(0,0,0,.15)" }}>
+            <h3 id="delete-account-heading" style={{ fontFamily: "'Playfair Display',serif", fontSize: "1.15rem", fontWeight: 700, color: "#1a1209", margin: "0 0 .5rem" }}>Hesabını sil</h3>
             <p style={{ fontSize: ".82rem", color: "#7a6e5f", lineHeight: 1.6, margin: "0 0 1.25rem" }}>
-              Devam etmek için aşağıya <strong style={{ color: "#a32d2d" }}>HESABIMI SİL</strong> yaz.
+              {grant ? 'Hesabın doğrulandı. Eserlerin ve hesabın kalıcı olarak silinecek.' : 'Devam etmek için hesabını yeniden doğrula.'}
             </p>
-            <input
-              style={{ ...s.input, marginBottom: 14, borderColor: confirm === "HESABIMI SİL" ? "#a32d2d" : "#e2ddd6" }}
-              placeholder="HESABIMI SİL" value={confirm} onChange={e => setConfirm(e.target.value)}
-            />
+            {error && <p role="alert" style={{ color: '#a32d2d' }}>{error}</p>}
+            {!grant && <div style={s.group}>
+              {hasPassword ? <>
+                <label htmlFor="erase-password" style={s.label}>Mevcut ACB parolan</label>
+                <input id="erase-password" type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} style={s.input}/>
+              </> : <>
+                <button type="button" disabled={deleting} onClick={() => verify({ sendCode: true })} style={s.btnPri}>{codeSent ? 'Yeni kod iste' : 'Doğrulanmış e-postama kod gönder'}</button>
+                {codeSent && <>
+                  <label htmlFor="erase-code" style={{ ...s.label, marginTop: 14 }}>E-postadaki silme kodu</label>
+                  <input id="erase-code" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={e => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} style={s.input}/>
+                </>}
+              </>}
+            </div>}
             <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
               <button style={{ padding: ".6rem 1rem", background: "transparent", border: "1px solid #e2ddd6", borderRadius: 6, fontFamily: "'DM Sans',sans-serif", fontSize: ".78rem", color: "#9a8e80", cursor: "pointer" }}
-                onClick={() => { setModal(false); setConfirm(""); }}>Vazgeç</button>
-              <button
-                style={{ padding: ".6rem 1.25rem", background: confirm === "HESABIMI SİL" ? "#a32d2d" : "transparent", color: confirm === "HESABIMI SİL" ? "#fff" : "#a32d2d", border: "1px solid rgba(163,45,45,.3)", borderRadius: 6, fontFamily: "'DM Sans',sans-serif", fontSize: ".78rem", fontWeight: 500, cursor: "pointer", opacity: deleting ? .6 : 1 }}
-                onClick={handleDelete} disabled={confirm !== "HESABIMI SİL" || deleting}>
-                {deleting ? "Siliniyor…" : "Kalıcı Olarak Sil"}
-              </button>
+                onClick={cancel} disabled={deleting}>Vazgeç</button>
+              {grant ? <button style={{ ...s.btnPri, background: '#a32d2d' }} onClick={handleDelete} disabled={deleting}>
+                {deleting ? 'Siliniyor…' : 'Kalıcı olarak sil'}
+              </button> : <button style={s.btnPri} disabled={deleting || (hasPassword ? !password : code.length !== 6)}
+                onClick={() => verify(hasPassword ? { currentPassword: password } : { code })}>Kimliğimi doğrula</button>}
             </div>
           </div>
         </div>
@@ -257,7 +309,7 @@ function DangerSection({ s }) {
 
 /* ══ Ana Sayfa ══ */
 export default function Ayarlar() {
-  const { status: sessionStatus } = useSession();
+  const { status: sessionStatus, user } = useSession();
   const { hash } = useLocation();
   useEffect(() => { if (hash === '#geri-bildirim') document.getElementById('geri-bildirim')?.scrollIntoView({ block: 'start' }); }, [hash]);
   const bp       = useBreakpoint();
@@ -302,7 +354,9 @@ export default function Ayarlar() {
         <p style={s.subhead}>Hesap güvenliği ve tercihlerini buradan yönet.</p>
         <div style={s.section}><DevelopmentCoachPreference /></div>
         <PasswordSection s={s} />
+        <GoogleLinkSection s={s} />
         <EmailSection    s={s} />
+        {user && <WorkshopPublicationPreferences key={user._id} />}
         <section className="support-card"><h2>Başvurularım</h2><p>Eser ve görsel bildirimlerinin durumunu takip et.</p><Link to="/basvurular">Başvurularımı görüntüle →</Link></section>
         <FeedbackForm />
         <DangerSection   s={s} />

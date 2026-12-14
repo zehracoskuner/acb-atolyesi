@@ -1,1 +1,1 @@
-export const QUOTE_POLICY = Object.freeze({ min: 10, max: 500, visibility: 'public' });
+export { quotePolicy as QUOTE_POLICY } from '../../shared/quoteSource.js';

@@ -2,7 +2,7 @@ import { message } from './api';
 import NetInfo from '@react-native-community/netinfo';
 
 export interface SyncIssue {
-  kind: 'chapter' | 'reading' | 'storage';
+  kind: 'chapter' | 'reading' | 'storage' | 'form';
   id: string;
   label: string;
   message: string;

@@ -42,4 +42,24 @@ describe.skipIf(!uri)("development preference HTTP persistence with real authent
     expect((await fetch(base, { method: "PATCH", headers, body: '{"preference":"undecided"}' })).status).toBe(400);
     expect((await User.findById(id).lean()).settings.developmentCoach).toBe("disabled");
   });
+
+  it("requires separate explicit consent for chapter reading and lets the author revoke it", async () => {
+    const path = base.replace(/development-coach$/, "chapter-ai-consent");
+    const update = enabled => fetch(path, { method: "PATCH", headers, body: JSON.stringify({ enabled }) });
+    expect((await fetch(path)).status).toBe(401);
+    expect((await fetch(path, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: '{"enabled":true}' })).status).toBe(401);
+    await User.updateOne({ _id: id }, { $set: { "settings.developmentCoach": "enabled" } });
+    expect(await (await fetch(path, { headers })).json()).toEqual({ enabled: false });
+    expect((await update("true")).status).toBe(400);
+    const granted = await update(true);
+    expect(granted.status).toBe(200);
+    expect(await granted.json()).toEqual({ enabled: true });
+    expect(await (await fetch(path, { headers })).json()).toEqual({ enabled: true });
+    expect((await User.findById(id).lean()).chapterAiConsentAt).toBeUndefined();
+    expect((await User.findById(id).select("chapterAiConsentAt").lean()).chapterAiConsentAt).toBeInstanceOf(Date);
+    expect((await update(false)).status).toBe(200);
+    expect(await (await fetch(path, { headers })).json()).toEqual({ enabled: false });
+    expect((await User.findById(id).select("chapterAiConsentAt").lean()).chapterAiConsentAt).toBeUndefined();
+    expect((await User.findById(id).lean()).settings.developmentCoach).toBe("enabled");
+  });
 });

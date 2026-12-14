@@ -5,7 +5,7 @@ import CharacterApplicationPreview from "./CharacterApplicationPreview";
 import "../styles/AdminCharactersOnline.css";
 
 const base = "/characters-online";
-const sections = { profiles: "Karakterler", applications: "Başvurular", plans: "Paketler", grants: "Ücretsiz haklar" };
+const sections = { profiles: "Karakterler", applications: "Başvurular", plans: "Paketler", grants: "Ücretsiz haklar", ai: "Yapay zekâ" };
 const applicationStates = { pending: "Bekleyen", approved: "Onaylanan", rejected: "Reddedilen", withdrawn: "Geri çekilen" };
 const dates = new Intl.DateTimeFormat("tr-TR", { dateStyle: "medium", timeStyle: "short" });
 const displayDate = value => value ? dates.format(new Date(value)) : "—";
@@ -481,7 +481,76 @@ function Grants() {
   </>;
 }
 
-const views = { profiles: CharacterProfiles, applications: Applications, plans: Plans, grants: Grants };
+const aiTasks = { initial: "İlk analiz", chapter: "Bölüm analizi", post: "Gönderi", interaction: "Yorum veya cevap" };
+const aiStates = {
+  queued: "Kuyrukta", running: "Çalışıyor", completed: "Tamamlandı", failed: "Başarısız", skipped: "Atlandı",
+  reserved: "Ayrıldı", success: "Tamamlandı", no_action: "İçerik üretilmedi", unknown: "Maliyet bilinmiyor",
+};
+const usd = new Intl.NumberFormat("tr-TR", { style: "currency", currency: "USD", maximumFractionDigits: 6 });
+const formatMicros = amount => usd.format(amount / 1_000_000);
+const nameOfPilot = profile => profile?.displayName || profile?.characterName || "Karakter bulunamadı";
+
+function CharacterAiBudget() {
+  const [revision, refresh] = useState(0);
+  const result = useAdminRead("/ai/budget", revision);
+  const mutation = useMutation();
+  const update = async (operation, message) => {
+    if (await mutation.run(operation, message)) refresh(value => value + 1);
+  };
+  const budget = result.data;
+  function save(event) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    return update(() => adminPatch(`${base}/ai/budget`, {
+      limitCents: Math.round(Number(fields.get("limit")) * 100), bufferCents: Math.round(Number(fields.get("buffer")) * 100),
+    }), "Aylık bütçe kaydedildi.");
+  }
+  return <>
+    <h3 className="adm-section-title">Aylık yapay zekâ bütçesi</h3>
+    <Feedback result={result} />
+    <Feedback result={mutation} />
+    {budget && <>
+      <form className="adm-co-form" onSubmit={save}>
+        <label>Aylık limit (USD)<input className="adm-search" name="limit" type="number" min="0" step="0.01" required defaultValue={budget.limitCents / 100} /></label>
+        <label>Güvenlik payı (USD)<input className="adm-search" name="buffer" type="number" min="0" step="0.01" required defaultValue={budget.bufferCents / 100} /></label>
+        <div className="adm-btn-row"><button type="submit" className="adm-btn adm-btn--primary" disabled={mutation.busy}>Bütçeyi kaydet</button></div>
+      </form>
+      <p className="adm-co-message">{budget.month} · Hesaplanan harcama {formatMicros(budget.spentMicros)} · Ayrılan {formatMicros(budget.reservedMicros)}
+        {budget.unknownMicros > 0 && ` · Maliyeti bilinmeyen çağrılar için ayrılan ${formatMicros(budget.unknownMicros)}`}
+        {budget.stopped && " · Bütçe üretime kapalı"}</p>
+      <h3 className="adm-section-title">Pilot karakterler</h3>
+      {!budget.enabled && <p className="adm-co-message">Yapay zekâ pilotu kapalı.</p>}
+      {budget.enabled && budget.pilots.length === 0 && <p className="adm-co-message">Pilot listesinde karakter hesabı yok.</p>}
+      {budget.pilots.map(profile => <div className="adm-btn-row" key={profile.user}>
+        <span>{nameOfPilot(profile)}</span>
+        {profile.analyzed ? <small>Analiz arşivlendi</small> : budget.enabled && profile.status === "active" &&
+          <button type="button" className="adm-btn" disabled={mutation.busy} onClick={() => update(
+            () => adminPost(`${base}/ai/profiles/${profile.user}/analysis`, {}), "İlk analiz için görev durumu güncellendi.",
+          )}>İlk analizi kuyruğa al</button>}
+      </div>)}
+    </>}
+    <h3 className="adm-section-title">Görevler</h3>
+    <Records path="/ai/jobs" revision={revision} headings={["Karakter", "Görev", "Durum", "Tarih", "İşlem"]}
+      render={item => <tr key={item._id}>
+        <td>{nameOfPilot(item.profile)}</td><td>{aiTasks[item.task]}</td>
+        <td>{aiStates[item.state]}{item.outcome && <small>{item.outcome}</small>}</td><td>{displayDate(item.createdAt)}</td>
+        <td>{budget?.enabled && item.state === "failed" && ["initial", "chapter"].includes(item.task) &&
+          <button type="button" className="adm-btn" disabled={mutation.busy} onClick={() => update(
+            () => adminPost(`${base}/ai/jobs/${encodeURIComponent(item._id)}/retry`, {}), "Görev tekrar kuyruğa alındı.",
+          )}>Yeniden dene</button>}</td>
+      </tr>} />
+    <h3 className="adm-section-title">API kullanımı</h3>
+    <Records path="/ai/usage" revision={revision} headings={["Karakter", "Görev ve model", "Durum", "Giriş", "Çıkış", "Düşünme", "Önbellek", "Hesaplanan maliyet"]}
+      render={item => <tr key={item._id}>
+        <td>{nameOfPilot(item.profile)}<small>{displayDate(item.createdAt)}</small></td><td>{aiTasks[item.task]}<small>{item.model}</small></td>
+        <td>{aiStates[item.status]}{item.errorCode && <small>{item.errorCode}</small>}</td>
+        <td>{item.inputTokens ?? "—"}</td><td>{item.outputTokens ?? "—"}</td><td>{item.thinkingTokens ?? "—"}</td><td>{item.cachedTokens ?? "—"}</td>
+        <td>{item.costMicros == null ? "—" : formatMicros(item.costMicros)}</td>
+      </tr>} />
+  </>;
+}
+
+const views = { profiles: CharacterProfiles, applications: Applications, plans: Plans, grants: Grants, ai: CharacterAiBudget };
 
 export default function AdminCharactersOnline() {
   const [section, setSection] = useState("profiles");

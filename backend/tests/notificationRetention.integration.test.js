@@ -6,16 +6,20 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import mongoose from 'mongoose';
 import User from '../models/User.js';
-import '../models/Work.js';
-import '../models/Chapter.js';
+import Work from '../models/Work.js';
+import Chapter from '../models/Chapter.js';
+import Log from '../models/Log.js';
 import AuthSession from '../models/AuthSession.js';
 import Notification from '../models/Notification.js';
+import NotificationPreference from '../models/NotificationPreference.js';
 import PushDelivery from '../models/PushDelivery.js';
 import WebPushDelivery from '../models/WebPushDelivery.js';
 import router from '../routes/notifications.js';
 import { createNativeSession, createWebSession } from '../services/authSession.js';
 import { newTermsAcceptance } from '../config/terms.js';
 import { prepareNotificationRetention } from '../services/notificationRetention.js';
+import { notifyNewChapter } from '../services/activityNotifications.js';
+import { notifyReply } from '../services/notificationService.js';
 
 let mongo, server, base, user, now, cutoff;
 const retainedModels = [Notification, PushDelivery, WebPushDelivery];
@@ -42,7 +46,7 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   await mongoose.connection.db.admin().command({ setParameter: 1, ttlMonitorEnabled: false });
-  await Promise.all([...retainedModels, User, AuthSession].map(model => model.deleteMany({})));
+  await Promise.all([...retainedModels, User, AuthSession, NotificationPreference, Work, Chapter, Log].map(model => model.deleteMany({})));
   now = Date.now();
   cutoff = now - 90 * 86400 * 1000;
   user = await User.create({ email: 'retention@test.example', kullaniciAdi: 'retention',
@@ -54,6 +58,99 @@ async function seedNotification(age, read = false, recipient = user._id) {
   return Notification.create({ recipient, type: 'follow', text: 'Test notification', read,
     createdAt: new Date(age), updatedAt: new Date(now) });
 }
+
+it('returns readable context, filters unread notices and withholds inaccessible content', async () => {
+  const author = await User.create({ email: 'avatar@test.example', kullaniciAdi: 'kalem', avatarUrl: 'https://example.test/avatar.png',
+    birthYear: 1990, profileComplete: true, ...newTermsAcceptance() });
+  const work = await Work.create({ user: author._id, title: 'Kıyı', status: 'published' });
+  const chapter = await Chapter.create({ work: work._id, title: 'İlk bölüm', order: 1, status: 'published', content: 'Yayımlanan içerik' });
+  const draft = await Chapter.create({ work: work._id, title: 'DRAFT_SECRET', order: 2, status: 'draft', content: '' });
+  await Work.updateOne({ _id: work._id }, { publishedChapterIds: [chapter._id] });
+  const reportId = new mongoose.Types.ObjectId();
+  const [follow, published, hidden, report, staff] = await Notification.create([
+    { recipient: user._id, sender: author._id, type: 'follow', text: 'kalem seni takip etmeye başladı.', read: true },
+    { recipient: user._id, sender: author._id, type: 'new_chapter', work: work._id, chapter: chapter._id, text: 'Yeni bölüm' },
+    { recipient: user._id, sender: author._id, type: 'new_chapter', work: work._id, chapter: draft._id, text: 'DRAFT_SECRET' },
+    { recipient: user._id, type: 'report_update', report: reportId, text: `Başvuru ${reportId}: Karar yayımlandı.` },
+    { recipient: user._id, sender: author._id, type: 'new_registration', text: 'Yönetim bildirimi' },
+  ]);
+  const headers = { Authorization: `Bearer ${await createNativeSession(user)}` };
+  const inbox = (suffix = '') => fetch(base + suffix, { headers }).then(response => response.json());
+  const all = await inbox();
+  const byId = Object.fromEntries(all.items.map(item => [item._id, item]));
+  expect(byId[follow.id].sender).toMatchObject({ kullaniciAdi: 'kalem', avatarUrl: 'https://example.test/avatar.png' });
+  expect(byId[published.id]).toMatchObject({ work: { title: 'Kıyı' }, chapter: { title: 'İlk bölüm' } });
+  expect(byId[hidden.id]).toMatchObject({ unavailable: true, sender: null, chapter: null });
+  expect(byId[staff.id]).toMatchObject({ unavailable: true, sender: null });
+  expect(JSON.stringify(all)).not.toContain('DRAFT_SECRET');
+  expect(byId[report.id].text).toBe('Başvurunuz: Karar yayımlandı.');
+  expect((await inbox('?unread=1&limit=1')).unreadCount).toBe(4);
+  expect((await inbox('?unread=1')).items.map(item => item._id)).not.toContain(follow.id);
+  await Work.updateOne({ _id: work._id }, { isAnonymous: true });
+  expect((await inbox()).items.find(item => item._id === published.id).sender).toBeNull();
+  const other = await Notification.create({ recipient: author._id, type: 'warning', text: 'Uyarı' });
+  expect((await fetch(`${base}/read-all`, { headers, method: 'PATCH' })).status).toBe(200);
+  expect(await inbox('?unread=1')).toEqual({ items: [], unreadCount: 0 });
+  expect((await Notification.findById(other.id)).read).toBe(false);
+});
+
+it('honors per-account subscriptions and thread mutes from the authenticated mobile endpoint', async () => {
+  const author = await User.create({ email: 'author@test.example', kullaniciAdi: 'writer', birthYear: 1990, profileComplete: true, ...newTermsAcceptance() });
+  const work = { _id: new mongoose.Types.ObjectId(), title: 'Test work', user: author._id, status: 'published' };
+  const chapter = { _id: new mongoose.Types.ObjectId(), status: 'published' };
+  await Work.collection.insertOne(work);
+  const token = await createNativeSession(user);
+  const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+  const pref = (kind, id, enabled) => fetch(`${base}/preferences/${kind}/${id}`, { headers,
+    ...(enabled === undefined ? {} : { method: 'PUT', body: JSON.stringify({ enabled }) }) });
+  expect((await fetch(`${base}/preferences/chapters/${work._id}`)).status).toBe(401);
+  expect(await (await pref('chapters', work._id)).json()).toEqual({ enabled: null });
+  expect((await pref('chapters', work._id, true)).status).toBe(200);
+  const authorHeaders = { Authorization: `Bearer ${await createNativeSession(author)}` };
+  expect(await (await fetch(`${base}/preferences/chapters/${work._id}`, { headers: authorHeaders })).json()).toEqual({ enabled: null });
+  await notifyNewChapter(chapter, work, null);
+  expect(await Notification.countDocuments({ recipient: user._id, type: 'new_chapter' })).toBe(1);
+  await User.updateOne({ _id: user._id }, { $addToSet: { following: author._id } });
+  await pref('chapters', work._id, false);
+  await notifyNewChapter(chapter, work, null);
+  expect(await Notification.countDocuments({ recipient: user._id, type: 'new_chapter' })).toBe(1);
+  await pref('chapter', chapter._id, false);
+  await notifyReply({ senderId: author._id, recipientId: user._id, workId: work._id, chapterId: chapter._id });
+  expect(await Notification.countDocuments({ recipient: user._id, type: 'comment' })).toBe(0);
+  await pref('chapter', chapter._id, null);
+  await notifyReply({ senderId: author._id, recipientId: user._id, workId: work._id, chapterId: chapter._id });
+  expect(await Notification.countDocuments({ recipient: user._id, type: 'comment' })).toBe(1);
+});
+
+it('lists saved preferences and accessible recent discussions only for the current account', async () => {
+  const author = await User.create({ email: 'author@test.example', kullaniciAdi: 'writer', birthYear: 1990, profileComplete: true, ...newTermsAcceptance() });
+  const chapter = new mongoose.Types.ObjectId(), work = new mongoose.Types.ObjectId(), missing = new mongoose.Types.ObjectId();
+  await Work.collection.insertOne({ _id: work, title: 'Yeraltı Bahçesi', user: author._id, status: 'published', publishedChapterIds: [chapter] });
+  await Chapter.collection.insertOne({ _id: chapter, title: 'Kapı', work, user: author._id, status: 'published' });
+  const publicLog = await Log.create({ author: author._id, content: 'Bir günlük paylaşımı', visibility: 'public' });
+  const privateLog = await Log.create({ author: author._id, content: 'Gizli paylaşım', visibility: 'private' });
+  const headers = { Authorization: `Bearer ${await createNativeSession(user)}`, 'Content-Type': 'application/json' };
+  const update = (target, enabled) => fetch(`${base}/preferences/${target}`, { method: 'PUT', headers, body: JSON.stringify({ enabled }) });
+  await update(`chapters/${work}`, true);
+  await update(`chapter/${chapter}`, false);
+  await update(`log/${missing}`, false);
+  expect((await fetch(`${base}/preferences`)).status).toBe(401);
+  expect((await fetch(`${base}/preferences?page=-1`, { headers })).status).toBe(400);
+  const works = await (await fetch(`${base}/preferences?section=works`, { headers })).json();
+  expect(works).toEqual({ items: [{ kind: 'chapters', id: String(work), title: 'Yeraltı Bahçesi', enabled: true }], recent: [], hasMore: false });
+  const path = `${base}/preferences?section=threads&recent=chapter:${chapter},log:${publicLog.id},log:${privateLog.id}`;
+  const read = () => fetch(path, { headers }).then(response => response.json());
+  const initial = await read();
+  expect(initial.items).toEqual(expect.arrayContaining([
+    { kind: 'chapter', id: String(chapter), title: 'Kapı', subtitle: 'Yeraltı Bahçesi', enabled: false },
+    { kind: 'log', id: String(missing), title: null, enabled: false },
+  ]));
+  expect(initial.recent).toEqual([{ kind: 'log', id: publicLog.id, title: 'Bir günlük paylaşımı', subtitle: 'Günlük sohbeti', enabled: null }]);
+  await update(`chapter/${chapter}`, null);
+  expect((await read()).recent.map(item => item.id)).toEqual([String(chapter), publicLog.id]);
+  const other = { Authorization: `Bearer ${await createNativeSession(author)}` };
+  expect((await (await fetch(path, { headers: other })).json()).items).toEqual([]);
+});
 
 it('installs 90-day TTL indexes even with autoIndex disabled and can run again', async () => {
   await prepareNotificationRetention();

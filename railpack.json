@@ -28,11 +28,11 @@
         { "step": "install" },
         {
           "local": true,
-          "include": ["backend", "shared", "package.json"],
-          "exclude": [
-            "backend/node_modules", "backend/tests", "backend/scripts",
-            "backend/vitest.config.js", "backend/*.md", "backend/DEVELOPMENT_PROVIDER_COMPARISON.json",
-            "backend/.env", "backend/.env.*"
+          "include": [
+            "backend/server.js", "backend/package.json", "backend/package-lock.json",
+            "backend/config", "backend/controllers", "backend/middlewares", "backend/models",
+            "backend/prompts", "backend/routes", "backend/services", "backend/utils",
+            "shared", "package.json"
           ]
         }
       ],

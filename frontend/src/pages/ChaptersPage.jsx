@@ -9,6 +9,7 @@ import DevelopmentCoachDialog from "../components/DevelopmentCoachDialog";
 import DevelopmentCoachPreference from "../components/DevelopmentCoachPreference";
 import DevelopmentCoachArchive from "../components/DevelopmentCoachArchive";
 import { DEVELOPMENT_COACH_LAUNCH_ENABLED } from "../../../shared/features.js";
+import { chapterNumber, orderedChapters } from "../../../shared/chapterOrder.js";
 import { createParagraphTracker } from "../../../shared/chapterParagraphEditor.js";
 import BookDownload from "../components/BookDownload";
 import { saveBeforeBookDownload } from "../lib/bookDownload";
@@ -59,7 +60,7 @@ function normalizeChapter(ch) {
     title:      ch.title       || "",
     status:     ch.status      || "draft",
     reviewNote: ch.reviewNote  || "",
-    order:      ch.order       ?? 0,
+    order:      chapterNumber(ch.order),
     _baseTitle: ch.title || "", _baseContent: fullContent, _baseMedia: ch.media || [],
     _dirty:     false,
     revision: ch.revision ?? 0,
@@ -432,7 +433,7 @@ function ChapterDocument({ chapter, chapterIndex, onContentChange, onTitleChange
   const count = useMemo(() => wcFromHtml(chapter.content), [chapter.content]);
   return <article className="chapter-document" data-chapter-id={chapter._id}>
     <header className="chapter-document-head">
-      <span className="ch-order-label">Bölüm {chapterIndex + 1}</span>
+      <span className="ch-order-label">Bölüm {chapter.order ?? chapterIndex + 1}</span>
       <span className={`status-badge status-badge--${chapter.status}`}>
         {({ draft: "taslak", published: "yayında", pending_review: "inceleniyor", rejected: "reddedildi" })[chapter.status]}
       </span>
@@ -486,7 +487,7 @@ function ChapterItem({ chapter, index, isActive, onJump, onDelete }) {
   const dotClass = chapter.status === "published" ? "pub" : chapter.status === "pending_review" ? "pending" : chapter.status === "rejected" ? "rejected" : "";
   return <div className={"cp-ch-item" + (isActive ? " cp-ch-item--active" : "")}>
     <button className="cp-ch-btn" onClick={() => onJump(chapter._id)} disabled={chapter._deleting}>
-      <div className="cp-ch-eyebrow">bölüm {index + 1}</div>
+      <div className="cp-ch-eyebrow">bölüm {chapter.order ?? index + 1}</div>
       <div className="cp-ch-name">{chapter.title || "Başlıksız"}</div>
       <div className="cp-ch-meta">{chWc.toLocaleString("tr-TR")} kelime · {readTime(chWc)}</div>
     </button>
@@ -496,21 +497,6 @@ function ChapterItem({ chapter, index, isActive, onJump, onDelete }) {
   </div>;
 }
 
-const ILHAM_NOTES = [
-  "Sadece Başla: 300 kelime kötü yazmak, hiç yazmamaktan iyidir.",
-  "Göster, Anlatma: 'Mutlu' deme — mutluluğun nasıl göründüğünü betimle.",
-  "Başlık En Sona Kalır. Şimdilik yaz.",
-  "Karakterinin elini tut, nereye gittiğini sen de merak et.",
-];
-const CONSTRAINTS = [
-  "Sadece diyalog yazarak aynı sahneyi anlat.",
-  "Her cümle tam 7 kelime olsun.",
-  "Bir koku metaforunu mutlaka kullan.",
-  "Zaman kipini geçmişten şimdiye çevir.",
-  "Bir nesneyi karakter gibi konuştur.",
-  "Renk adı kullanmadan rengi anlat.",
-  "Sessizliği aktif bir karakter gibi yaz.",
-];
 /* ── Ana Sayfa ── */
 const saveLabel = status => ({ saved: "Kaydedildi", saving: "Kaydediliyor…", error: "Kaydedilemedi", conflict: "Kayıt çakışması", recovery: "Yerel taslak bulundu", unsaved: "Kaydedilmedi" })[status];
 const PAGE_TABS = { BOLUMLER:"bolumler", ATOLYE:"atolye" };
@@ -675,10 +661,7 @@ function ChapterEditor({ userId }) {
       const res = await apiGet(`/chapters?workId=${workId}`);
       const metadata = res.items || res || [];
       const raw = await Promise.all(metadata.map(async ch => (await apiGet(`/chapters/${ch._id}?editor=1`)).item));
-      const sorted = [...raw].sort((a,b) => {
-        const ao=a.order??9999, bo=b.order??9999;
-        return ao!==bo ? ao-bo : new Date(a.createdAt||0)-new Date(b.createdAt||0);
-      });
+      const sorted = orderedChapters(raw);
       if (!mounted.current || generation !== fetchGeneration.current) return;
       const items = sorted.map((ch) => {
         const item = normalizeChapter(ch);
@@ -764,14 +747,30 @@ useEffect(() => {
       eligibleWords: eligible ? Math.max(0, wcFromHtml(value) - wcFromHtml(before)) : 0 });
     pushUndoSnapshot(chapterId, chaptersRef.current.find(c => c._id === chapterId).content, undoStacksRef);
   }, [dispatch]);
+  const appendAtelierText = async (chapterId, html) => {
+    const chapter = chaptersRef.current.find(item => item._id === chapterId);
+    if (!chapter || chapter._deleting || chapter._saving || chapter._mediaUploading || publishingIds.current.has(chapterId))
+      throw new Error("Bölüm şu anda düzenlenemiyor. Tekrar dene.");
+    if (chapter._recovery || chapter._conflict)
+      throw new Error("Aktarımdan önce Bölümler sekmesindeki kayıt çakışmasını çöz.");
+    const next = chapter.content + `<div>${html}</div>`;
+    handleContentChange(chapterId, next);
+    const saved = await saveChapter(chapterId);
+    if (!saved && !readDrafts(localStorage, userId, workId, chapterId).some(draft => draft.content === next))
+      throw new Error("Bölüm taslağı kaydı doğrulanamadı. Yazı Atölyesi’ndeki metni kullanarak yeniden aktarabilirsin.");
+    return saved;
+  };
+  const openAtelierChapter = chapterId => {
+    setActiveChapterId(chapterId);
+    setPageTab(PAGE_TABS.BOLUMLER);
+  };
   const handleTitleChange = useCallback((chapterId, title) => dispatch({ type:"UPDATE_TITLE", id:chapterId, title }), [dispatch]);
 
   const handleCreateChapter = async () => {
     if (creatingRef.current) return;
     creatingRef.current = true;
-    const cur = chaptersRef.current;
     try {
-      const res = await apiPost("/chapters", { workId, title:`Bölüm ${cur.length+1}`, status:"draft" });
+      const res = await apiPost("/chapters", { workId });
       const newCh = normalizeChapter({...res.item, content:res.item?.content||""});
       dispatch({ type:"ADD", chapter:newCh });
       pushUndoSnapshot(newCh._id, "", undoStacksRef);
@@ -954,7 +953,7 @@ useEffect(() => {
             </>
           )}
           {pageTab===PAGE_TABS.ATOLYE&&(
-            <div className="cp-atelier-hint"><p>Egzersizlerin notlara kaydedilir ve esere bağlanır.</p><p>Yazma rutinini sağ panelden başlat.</p></div>
+            <div className="cp-atelier-hint"><p>Egzersiz çalışmalarını Yazı Atölyesi’nde, eserine ait serbest taslağı ise yazı araçlarında bulabilirsin.</p></div>
           )}
         </div>
         {DEVELOPMENT_COACH_LAUNCH_ENABLED && coachPreference === "enabled" && <DevelopmentCoachArchive key={workId} workId={workId} refresh={archiveRefresh} onOpen={item => { setDevelopmentState(item); setDevelopmentOpen(true); }} />}
@@ -1052,16 +1051,19 @@ useEffect(() => {
 
             </div>
           )}
-          <div className="cp-atelier-container" hidden={pageTab!==PAGE_TABS.ATOLYE}><AtelierTab key={userId + ":" + workId} userId={userId} workId={workId}/></div>
+          <div className="cp-atelier-container" hidden={pageTab!==PAGE_TABS.ATOLYE}>
+            <AtelierTab key={userId + ":" + workId} userId={userId} workId={workId} visible={pageTab===PAGE_TABS.ATOLYE}
+              chapters={chapters} onAppend={appendAtelierText} onOpenChapter={openAtelierChapter}/>
+          </div>
         </div>
 
-        <div className="cp-statusbar">
+        {pageTab===PAGE_TABS.BOLUMLER && <div className="cp-statusbar">
           <span className="cp-sb-item"><strong>{totalWc.toLocaleString("tr-TR")}</strong> kelime</span>
           <span className="cp-sb-sep"/><span className="cp-sb-item">⏱ {readTime(totalWc)}</span>
           <span className="cp-sb-sep"/><span className="cp-sb-item">bölüm <strong>{chapters.findIndex(c=>c._id===activeChapterId)+1}</strong> / <strong>{chapters.length}</strong></span>
           <span className="cp-sb-spacer"/>
           <span className="cp-sb-hint">ctrl+s · ctrl+z · F11 odak · ctrl+↑↓ bölüm</span>
-        </div>
+        </div>}
       </div>
 
     </div>

@@ -6,8 +6,8 @@
   "scripts": {
     "test": "vitest run",
     "test:all": "node scripts/test-all.mjs",
-    "start": "node server.js",
-    "dev": "nodemon server.js",
+    "start": "node --experimental-strip-types server.js",
+    "dev": "nodemon --exec \"node --experimental-strip-types\" server.js",
     "test:watch": "vitest"
   },
   "keywords": [],
@@ -26,6 +26,7 @@
     "google-auth-library": "^10.9.1",
     "helmet": "^8.2.0",
     "htmlparser2": "^10.1.0",
+    "jszip": "^3.10.2",
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^8.24.5",
     "multer": "^2.4.0",

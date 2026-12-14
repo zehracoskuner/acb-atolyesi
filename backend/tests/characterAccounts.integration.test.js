@@ -54,7 +54,7 @@ import { verifyMobileEmail } from "../services/mobile.js";
 import { prepareCharacterAccountIndexes } from "../services/prepareCharacterAccountIndexes.js";
 import { sweepCharacterImages } from "../services/characterApplicationImages.js";
 import { prepareUploadRateLimits } from "../services/uploadRateStore.js";
-import { googleUpsert } from "../utils/googleUpsert.js";
+import { confirmGoogleLinkPassword, googleUpsert, linkGoogleIdentity } from "../utils/googleUpsert.js";
 
 vi.mock("../services/emailService.js", async importOriginal => ({
   ...await importOriginal(),
@@ -179,6 +179,20 @@ describe.skipIf(!uri)("character accounts with an isolated replica set", () => {
     work = await Work.create({ user: author._id, status: "published" });
     pilotWork = await Work.create({ user: admin._id, status: "published" });
     plan = await createCharacterPlan(admin._id, { code: "free", name: "Free", kind: "free", activeCharacterLimit: 1, aiUsageLimit: 3 });
+  });
+
+  it("allows only admins to read and edit the character AI budget, independently of package limits", async () => {
+    const token = await createNativeSession(admin);
+    const member = await createNativeSession(author);
+    const path = `${management}/ai/budget`;
+    const setBudget = (actor, limitCents, bufferCents) => request(path, { token: actor, method: "PATCH", body: { limitCents, bufferCents } });
+    expect((await request(path, { token: member })).status).toBe(403);
+    expect((await setBudget(member, 900, 100)).status).toBe(403);
+    expect((await request(path, { token })).data).toMatchObject({ limitCents: 500, bufferCents: 50 });
+    expect((await setBudget(token, 90, 100)).status).toBe(400);
+    expect((await setBudget(token, 750, 60)).data).toMatchObject({ limitCents: 750, bufferCents: 60 });
+    expect((await request(path, { token })).data).toMatchObject({ limitCents: 750, bufferCents: 60 });
+    expect((await request(`${management}/plans`, { token })).data.items[0].aiUsageLimit).toBe(3);
   });
 
   it("lets only admins choose, rename, archive and restore a character profile without changing its identity", async () => {
@@ -770,9 +784,11 @@ describe.skipIf(!uri)("character accounts with an isolated replica set", () => {
     const login = await request("/auth/login", { method: "POST", body: { email: author.email, sifre: password, client: "native" } });
     expect(login.status).toBe(200);
     expect((await request("/auth/me", { token: login.data.token })).status).toBe(200);
-    const linked = await googleUpsert({ email: author.email, googleId: "legacy-google", avatarUrl: "" });
+    const reauthenticated = await confirmGoogleLinkPassword(author._id, password);
+    const linked = await linkGoogleIdentity(reauthenticated, "legacy-google");
     expect(linked._id).toEqual(author._id);
     expect(linked.authProvider).toBe("both");
+    expect((await googleUpsert({ googleId: "legacy-google" }))._id).toEqual(author._id);
   });
 
   it("blocks character credentials and roles at the model and member-admin mutations", async () => {
@@ -817,8 +833,9 @@ describe.skipIf(!uri)("character accounts with an isolated replica set", () => {
     expect((await request("/auth/reset-password", { method: "POST", body: { email, otp: "123456", newPassword: "replacement" } })).status).toBe(400);
     expect((await request(`/auth/verify-email?token=${credential}`)).headers.get("location")).toContain("status=invalid");
     await expect(verifyMobileEmail(credential)).rejects.toMatchObject({ status: 400 });
-    const linked = await googleUpsert({ email: author.email, googleId: character.googleId });
-    expect(linked._id).toEqual(author._id);
+    await expect(googleUpsert({ email: author.email, googleId: character.googleId, emailVerified: true }))
+      .rejects.toMatchObject({ code: 'GOOGLE_LINK_REQUIRED' });
+    expect((await User.findById(author._id)).googleId).not.toEqual(character.googleId);
 
     await EmailChange.create({
       user: character._id, from: email, to: "changed@example.test", codeHash: hash("123456"),

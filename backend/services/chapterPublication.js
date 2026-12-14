@@ -4,6 +4,7 @@ import Work from '../models/Work.js';
 import User from '../models/User.js';
 import { txOptions } from './imageAssets.js';
 import { pinPublishedInlineComments } from './inlineCommentPublication.js';
+import { databaseNow } from './databaseClock.js';
 
 // Only owner/editor/export paths opt into the private draft field.
 export function ownerChapter(chapter) {
@@ -69,6 +70,9 @@ export async function updateChapterPublication({ id, userId, expectedRevision, s
         chapter.reviewNote = 'Moderatör onayı bekleniyor.';
         pending = true;
       } else {
+        if (chapter.firstPublishedAt && (!wasPublished || chapter.hasUnpublishedChanges)) {
+          chapter.lastPublicRevisionAt = await databaseNow();
+        }
         if (wasPublished && working.content !== chapter.content) await pinPublishedInlineComments(chapter, session);
         applyChapterDraft(chapter);
         chapter.publishedRevision = chapter.revision ?? 0;

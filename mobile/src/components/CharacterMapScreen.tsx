@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, Fragment, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -10,60 +10,72 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { router } from 'expo-router';
-import Svg, { Path } from 'react-native-svg';
+import Svg, { G, Path } from 'react-native-svg';
+import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { message } from '../api';
-import { deleteCharacterRelation, relationMeta, relationPerspective, saveCharacterPosition } from '../characters';
+import { characterDisplayColor, deleteCharacterRelation, relationMeta, saveCharacterPosition } from '../characters';
 import type { CharacterRelation, MapCharacter } from '../characters';
 import {
   NODE_H,
   NODE_W,
-  WORLD,
   MAX_SCALE,
   MIN_SCALE,
   centerOf,
-  centerOn,
+  cameraAt,
+  initialMapView,
+  mapViewportCenter,
+  pinchView,
+  READING_SCALE,
   clamp,
   edgeShape,
+  draggedPosition,
   fitView,
   layoutPositions,
+  screenPoint,
   strokeFor,
-  svgBox,
   zoomAbout,
 } from '../characterMapGeometry';
 import type { Pt, View2D } from '../characterMapGeometry';
 import { useResource } from '../useResource';
+import { overlayColors, type AppColors } from '../palette';
+import { useUI } from '../ui';
+import { CharacterDialog, type DialogState } from './CharacterScreens';
 
-const C = {
-  board: '#0f1724',
-  panel: '#182234',
-  panelHi: '#223250',
-  line: '#2a3850',
-  text: '#e8edf5',
-  muted: '#8e9bb0',
-  accent: '#7dd3fc',
-  onAccent: '#0b1220',
-  danger: '#f87171',
-  card: '#e9edf2',
-  cardInk: '#1a2233',
-};
+function createMapLook(colors: AppColors) {
+  const C = { board: colors.paper, panel: colors.card, panelHi: colors.soft, line: colors.line, text: colors.ink,
+    muted: colors.muted, accent: colors.accent, onAccent: colors.onAccent, danger: colors.rust };
+  return { C, styles: makeStyles(C) };
+}
+const MapLookContext = createContext<ReturnType<typeof createMapLook> | null>(null);
 const ROTATIONS = [-2, 1.5, -1, 2, -1.5, 1, -2.5, 0.5];
 const TOP_UI = 104;
 const BOTTOM_UI = 96;
 const noCharacters: MapCharacter[] = [];
 const noRelations: CharacterRelation[] = [];
 
-const colorOf = (c?: MapCharacter) => c?.color || '#7dd3fc';
-const arrowOf = (direction: string) => (direction === 'Giden ilişki' ? '→' : direction === 'Gelen ilişki' ? '←' : '↔');
-
 /* ── Küçük bileşenler ───────────────────────────────────── */
 
 function Avatar({ name, color, size }: { name: string; color: string; size: number }) {
+  const { C } = useContext(MapLookContext)!;
   const shape = { width: size, height: size, borderRadius: size / 2, backgroundColor: color };
+  // The swatch may be a stored translucent character color. Match the initial
+  // to the swatch as it appears on the current panel.
+  const channels = (hex: string) => {
+    const digits = hex.slice(1);
+    return (digits.length <= 4 ? [...digits].map(digit => digit + digit) : digits.match(/../g)!)
+      .map(pair => parseInt(pair, 16) / 255);
+  };
+  const [r, g, b, alpha = 1] = channels(color);
+  const panel = channels(C.panel);
+  const luminance = [r!, g!, b!].reduce((sum, colorChannel, index) => {
+    const channel = colorChannel * alpha + panel[index]! * (1 - alpha);
+    const weight = [0.2126, 0.7152, 0.0722][index]!;
+    return sum + weight * (channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
+  }, 0);
   return (
     <View style={[shape, { alignItems: 'center', justifyContent: 'center' }]}>
-      <Text style={{ color: C.onAccent, userSelect: 'none', fontWeight: '700', fontSize: size * 0.42 }}>
+      <Text style={{ color: luminance > 0.179 ? '#000000' : '#FFFFFF', userSelect: 'none', fontWeight: '700', fontSize: size * 0.42 }}>
         {name.trim().charAt(0).toLocaleUpperCase('tr') || '?'}
       </Text>
     </View>
@@ -71,6 +83,7 @@ function Avatar({ name, color, size }: { name: string; color: string; size: numb
 }
 
 function Btn({ label, onPress, kind = 'ghost', disabled }: { label: string; onPress: () => void; kind?: 'primary' | 'ghost' | 'danger'; disabled?: boolean }) {
+  const { C, styles } = useContext(MapLookContext)!;
   return (
     <Pressable
       accessibilityRole="button"
@@ -92,7 +105,7 @@ type NodeProps = {
   index: number;
   selected: boolean;
   opacity: number;
-  scaleRef: { current: number };
+  view: View2D;
   canDrag: (id: string) => boolean;
   onCancel: (id: string) => void;
   onMove: (id: string, x: number, y: number) => void;
@@ -101,10 +114,12 @@ type NodeProps = {
 };
 
 const NodeCard = memo(function NodeCard(props: NodeProps) {
-  const { char, x, y, index, selected, opacity } = props;
+  const { C, styles } = useContext(MapLookContext)!;
+  const { char, x, y, index, selected, opacity, view } = props;
   const latest = useRef(props);
   latest.current = props;
   const origin = useRef<Pt>({ x: 0, y: 0 });
+  const dragScale = useRef(1);
   const dragging = useRef(false);
 
   const responder = useMemo(
@@ -114,15 +129,17 @@ const NodeCard = memo(function NodeCard(props: NodeProps) {
         onPanResponderTerminationRequest: (event) => event.nativeEvent.touches.length >= 2,
         onPanResponderGrant: () => {
           origin.current = { x: latest.current.x, y: latest.current.y };
+          dragScale.current = latest.current.view.s;
           dragging.current = false;
         },
-        onPanResponderMove: (_e, g) => {
+        onPanResponderMove: (event, g) => {
+          if (event.nativeEvent.touches.length > 1) return;
           if (!dragging.current && Math.hypot(g.dx, g.dy) < 6) return;
           dragging.current = true;
           const p = latest.current;
           if (!p.canDrag(p.char._id)) return;
-          const s = p.scaleRef.current;
-          p.onMove(p.char._id, origin.current.x + g.dx / s, origin.current.y + g.dy / s);
+          const point = draggedPosition(origin.current, { x: g.dx, y: g.dy }, dragScale.current);
+          p.onMove(p.char._id, point.x, point.y);
         },
         onPanResponderRelease: () => {
           const p = latest.current;
@@ -137,7 +154,8 @@ const NodeCard = memo(function NodeCard(props: NodeProps) {
     [],
   );
 
-  const color = colorOf(char);
+  const color = characterDisplayColor(char.color, C.accent);
+  const screen = screenPoint({ x, y }, view);
   return (
     <View
       {...responder.panHandlers}
@@ -146,25 +164,30 @@ const NodeCard = memo(function NodeCard(props: NodeProps) {
       accessibilityLabel={char.name}
       accessibilityState={{ selected }}
       onAccessibilityTap={() => props.onTap(char._id)}
-      style={[
-        styles.node,
-        { left: x, top: y, opacity, zIndex: selected ? 5 : 2, transform: [{ rotate: `${ROTATIONS[index % ROTATIONS.length]}deg` }] },
-        selected && { borderColor: color, borderWidth: 2 },
-      ]}
+      style={{ position: 'absolute', left: screen.x, top: screen.y, width: NODE_W * view.s, height: NODE_H * view.s,
+        zIndex: selected ? 5 : 2 }}
     >
-      <View style={[styles.nodeStripe, { backgroundColor: color }]} />
-      <Avatar name={char.name} color={color} size={34} />
-      <View style={{ flex: 1 }}>
-        <Text numberOfLines={1} style={styles.nodeName}>{char.name}</Text>
-        {char.role ? <Text numberOfLines={1} style={styles.nodeRole}>{char.role}</Text> : null}
+      <View pointerEvents="none" style={[
+        styles.node, { opacity, transformOrigin: 'top left', transform: [{ scale: view.s }, { rotate: `${ROTATIONS[index % ROTATIONS.length]}deg` }] },
+        selected && { borderColor: color, borderWidth: 2 },
+      ]}>
+        <View style={[styles.nodeStripe, { backgroundColor: color }]} />
+        <Avatar name={char.name} color={color} size={34} />
+        <View style={{ flex: 1 }}>
+          <Text numberOfLines={2} style={styles.nodeName}>{char.name}</Text>
+          {char.role ? <Text numberOfLines={1} style={styles.nodeRole}>{char.role}</Text> : null}
+        </View>
       </View>
     </View>
   );
 });
 
-export default function CharacterMapScreen({ workId }: { workId: string }) {
+export default function CharacterMapScreen({ workId, initial }: { workId: string; initial?: DialogState }) {
+  const { colors } = useUI();
+  const look = useMemo(() => createMapLook(colors), [colors]);
+  const { C, styles } = look;
   const insets = useSafeAreaInsets();
-  const characterPath = '/characters/' + encodeURIComponent(workId);
+  const bottomInset = BOTTOM_UI + insets.bottom;
   const workQuery = '?workId=' + encodeURIComponent(workId);
   const people = useResource<{ items: MapCharacter[] }>('/characters' + workQuery);
   const relationships = useResource<{ items: CharacterRelation[] }>('/relationships' + workQuery);
@@ -175,7 +198,6 @@ export default function CharacterMapScreen({ workId }: { workId: string }) {
 
   const [view, setView] = useState<View2D>({ s: 1, tx: 0, ty: 0 });
   const viewRef = useRef(view);
-  const scaleRef = useRef(1);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const offset = useRef<Pt>({ x: 0, y: 0 });
   const viewportRef = useRef<View>(null);
@@ -185,9 +207,10 @@ export default function CharacterMapScreen({ workId }: { workId: string }) {
   const dragPositions = useRef(dragging);
   const savingPositions = useRef(new Set<string>());
   const deletingRelation = useRef(false);
-  const [selectedNode, setSelectedNode] = useState<string | null>(null);
+  const [selectedNode, setSelectedNode] = useState<string | null>(initial && 'id' in initial ? initial.id : null);
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
   const [linkFrom, setLinkFrom] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<DialogState | null>(initial ?? null);
   const [hiddenTypes, setHiddenTypes] = useState<string[]>([]);
   const [query, setQuery] = useState('');
   const [toast, setToast] = useState<string | null>(null);
@@ -198,7 +221,6 @@ export default function CharacterMapScreen({ workId }: { workId: string }) {
 
   const applyView = useCallback((v: View2D) => {
     viewRef.current = v;
-    scaleRef.current = v.s;
     setView(v);
   }, []);
 
@@ -211,20 +233,28 @@ export default function CharacterMapScreen({ workId }: { workId: string }) {
 
   const fit = useCallback(() => {
     const { w, h } = size;
-    if (w && h) applyView(fitView(Object.values(pos), w, h, TOP_UI, BOTTOM_UI + insets.bottom));
-  }, [applyView, pos, size, insets.bottom]);
+    if (w && h) applyView(fitView(Object.values(pos), w, h, TOP_UI, bottomInset));
+  }, [applyView, pos, size, bottomInset]);
   useEffect(() => {
-    if (status === 'ready' && chars.length && size.w && size.h && fitSize.current !== size) {
-      fitSize.current = size;
-      fit();
+    if (!chars.length) { fitSize.current = null; return; }
+    if (status !== 'ready' || !size.w || !size.h || fitSize.current === size) return;
+    const previousSize = fitSize.current;
+    fitSize.current = size;
+    if (!previousSize) {
+      applyView(initialMapView(Object.values(pos), size.w, size.h, TOP_UI, bottomInset, selectedNode ? pos[selectedNode] : undefined));
+    } else {
+      const current = viewRef.current;
+      const previousCenter = mapViewportCenter(previousSize.w, previousSize.h, TOP_UI, bottomInset);
+      const currentCenter = mapViewportCenter(size.w, size.h, TOP_UI, bottomInset);
+      applyView(pinchView(current, previousCenter, currentCenter, 1));
     }
-    if (!chars.length) fitSize.current = null;
-  }, [status, chars.length, size, fit]);
+  }, [status, chars.length, size, applyView, pos, bottomInset, selectedNode]);
 
   const charById = useMemo(() => new Map(chars.map((c) => [c._id, c])), [chars]);
+  const relationMetas = useMemo(() => new Map(rels.map((r) => [r._id, relationMeta(r.type, r.typeName)])), [rels]);
   const visibleRels = useMemo(
-    () => rels.filter((r) => !hiddenTypes.includes(r.type) && pos[r.from] && pos[r.to] && charById.has(r.from) && charById.has(r.to)),
-    [rels, hiddenTypes, pos, charById],
+    () => rels.filter((r) => !hiddenTypes.includes(relationMetas.get(r._id)!.key) && pos[r.from] && pos[r.to] && charById.has(r.from) && charById.has(r.to)),
+    [rels, hiddenTypes, pos, charById, relationMetas],
   );
   const shapes = useMemo(
     () => visibleRels.flatMap((rel) => {
@@ -234,15 +264,15 @@ export default function CharacterMapScreen({ workId }: { workId: string }) {
     }),
     [visibleRels, pos],
   );
-  const shapeById = useMemo(() => new Map(shapes.map((s) => [s.rel._id, s.shape])), [shapes]);
-  const box = useMemo(() => svgBox(Object.values(pos)), [pos]);
   const typeCounts = useMemo(() => {
-    const counts = new Map<string, number>();
+    const counts = new Map<string, { count: number; meta: ReturnType<typeof relationMeta> }>();
     rels.forEach((r) => {
-      if (charById.has(r.from) && charById.has(r.to)) counts.set(r.type, (counts.get(r.type) ?? 0) + 1);
+      if (!charById.has(r.from) || !charById.has(r.to)) return;
+      const meta = relationMetas.get(r._id)!;
+      counts.set(meta.key, { meta, count: (counts.get(meta.key)?.count ?? 0) + 1 });
     });
-    return [...counts.entries()];
-  }, [rels, charById]);
+    return [...counts.values()];
+  }, [rels, charById, relationMetas]);
   const relatedIds = useMemo(() => {
     if (!selectedNode) return null;
     const ids = new Set([selectedNode]);
@@ -260,17 +290,12 @@ export default function CharacterMapScreen({ workId }: { workId: string }) {
     );
   }, [query, chars]);
 
-  const nodeObj = selectedNode ? charById.get(selectedNode) : undefined;
   const edgeObj = selectedEdge ? visibleRels.find((r) => r._id === selectedEdge) : undefined;
-  const nodeRels = useMemo(
-    () => (selectedNode ? visibleRels.filter((r) => r.from === selectedNode || r.to === selectedNode) : []),
-    [selectedNode, visibleRels],
-  );
 
   const canDrag = useCallback((id: string) => !savingPositions.current.has(id), []);
 
   const moveNode = useCallback((id: string, x: number, y: number) => {
-    const next = { ...dragPositions.current, [id]: { x: clamp(x, 0, WORLD - NODE_W), y: clamp(y, 0, WORLD - NODE_H) } };
+    const next = { ...dragPositions.current, [id]: { x, y } };
     dragPositions.current = next;
     setDragging(next);
   }, []);
@@ -292,7 +317,7 @@ export default function CharacterMapScreen({ workId }: { workId: string }) {
       const y = Math.round(point.y);
       await saveCharacterPosition(workId, id, x, y);
       setPeople(previous => previous && {
-        items: previous.items.map(character => character._id === id ? { ...character, x, y } : character),
+        items: previous.items.map(character => character._id === id ? { ...character, x, y, positionMode: 'manual' } : character),
       });
     } catch (error) {
       showToast('Konum kaydedilemedi: ' + message(error));
@@ -307,15 +332,20 @@ export default function CharacterMapScreen({ workId }: { workId: string }) {
     if (linkFrom) {
       if (linkFrom === id) return;
       setLinkFrom(null);
-      router.push(characterPath + '/' + encodeURIComponent(linkFrom) + '/relation?target=' + encodeURIComponent(id));
+      setDialog({ mode: 'relation', id: linkFrom, target: id });
       return;
     }
     setSelectedNode(id);
-  }, [characterPath, linkFrom]);
+    setDialog({ mode: 'detail', id });
+  }, [linkFrom]);
 
   /* Tuval hareketleri: tek parmak kaydır, iki parmak yakınlaştır */
 
   const gesture = useRef({ count: 0, base: view, d0: 1, mid0: { x: 0, y: 0 } as Pt, origin: { x: 0, y: 0 } as Pt });
+  const pinchPoints = useCallback((a: { pageX: number; pageY: number }, b: { pageX: number; pageY: number }) => ({
+    distance: Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY) || 1,
+    middle: { x: (a.pageX + b.pageX) / 2 - offset.current.x, y: (a.pageY + b.pageY) / 2 - offset.current.y },
+  }), []);
 
   const tapBackground = () => {
     setSelectedNode(null);
@@ -330,10 +360,14 @@ export default function CharacterMapScreen({ workId }: { workId: string }) {
         onMoveShouldSetPanResponder: (e, state) => e.nativeEvent.touches.length >= 2 || Math.hypot(state.dx, state.dy) > 6,
         onPanResponderTerminationRequest: () => false,
         onPanResponderGrant: (e) => {
-          const first = e.nativeEvent.touches[0];
+          const [first, second] = e.nativeEvent.touches;
           gesture.current.count = first ? 1 : 0;
           gesture.current.base = viewRef.current;
           if (first) gesture.current.origin = { x: first.pageX, y: first.pageY };
+          if (first && second) {
+            const { distance, middle } = pinchPoints(first, second);
+            Object.assign(gesture.current, { count: 2, d0: distance, mid0: middle });
+          }
         },
         onPanResponderMove: (e) => {
           const t = e.nativeEvent.touches;
@@ -341,18 +375,14 @@ export default function CharacterMapScreen({ workId }: { workId: string }) {
           if (t.length >= 2) {
             const a = t[0]!;
             const b = t[1]!;
-            const d = Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY) || 1;
-            const mid = { x: (a.pageX + b.pageX) / 2 - offset.current.x, y: (a.pageY + b.pageY) / 2 - offset.current.y };
+            const { distance, middle } = pinchPoints(a, b);
             if (g.count !== 2) {
               g.count = 2;
               g.base = viewRef.current;
-              g.d0 = d;
-              g.mid0 = mid;
+              g.d0 = distance;
+              g.mid0 = middle;
             }
-            const s = clamp((g.base.s * d) / g.d0, MIN_SCALE, MAX_SCALE);
-            const wx = (g.mid0.x - g.base.tx) / g.base.s;
-            const wy = (g.mid0.y - g.base.ty) / g.base.s;
-            applyView({ s, tx: mid.x - s * wx, ty: mid.y - s * wy });
+            applyView(pinchView(g.base, g.mid0, middle, distance / g.d0));
           } else if (t.length === 1) {
             if (g.count !== 1) {
               g.count = 1;
@@ -369,7 +399,7 @@ export default function CharacterMapScreen({ workId }: { workId: string }) {
           gesture.current.count = 0;
         },
       }),
-    [applyView],
+    [applyView, pinchPoints],
   );
 
   const onViewportLayout = useCallback(
@@ -384,29 +414,30 @@ export default function CharacterMapScreen({ workId }: { workId: string }) {
   );
 
   const zoomBy = (factor: number) =>
-    applyView(zoomAbout(viewRef.current, { x: size.w / 2, y: size.h / 2 }, factor));
-
-  const focusPoint = (p: Pt) => applyView(centerOn(viewRef.current, p, size.w, size.h - 40));
+    applyView(zoomAbout(viewRef.current, mapViewportCenter(size.w, size.h, TOP_UI, bottomInset), factor));
 
   /* Arama / filtre */
 
   const submitSearch = () => {
-    const first = chars.find((c) => matchIds?.has(c._id));
+    const exact = query.trim().toLocaleLowerCase('tr');
+    const first = chars.find(c => exact && c.name.toLocaleLowerCase('tr') === exact) ?? chars.find(c => matchIds?.has(c._id));
     if (!first) return showToast('Eşleşen karakter yok.');
     setLinkFrom(null);
     setSelectedNode(first._id);
     setSelectedEdge(null);
     const p = pos[first._id];
-    if (p) focusPoint(centerOf(p));
+    if (p) applyView(cameraAt(centerOf(p), mapViewportCenter(size.w, size.h, TOP_UI, bottomInset), Math.max(viewRef.current.s, READING_SCALE)));
   };
   const toggleType = (type: string) => {
-    if (edgeObj?.type === type) setSelectedEdge(null);
+    if (edgeObj && relationMetas.get(edgeObj._id)?.key === type) setSelectedEdge(null);
     setHiddenTypes((hidden) => hidden.includes(type) ? hidden.filter((item) => item !== type) : [...hidden, type]);
   };
 
-  const openNew = () => router.push(characterPath + '/new');
-  const openDetail = (id: string) => router.push(characterPath + '/' + encodeURIComponent(id));
-  const openEdit = (id: string) => router.push(characterPath + '/' + encodeURIComponent(id) + '/edit');
+  const showDialog = (next: DialogState) => {
+    setDialog(next);
+    setSelectedNode('id' in next ? next.id : null);
+    setSelectedEdge(null);
+  };
 
   const confirmDeleteRelation = (rel: CharacterRelation) => {
     const a = charById.get(rel.from)?.name ?? '?';
@@ -441,31 +472,28 @@ export default function CharacterMapScreen({ workId }: { workId: string }) {
 
   /* ── Çizim ─────────────────────────────────────────────── */
 
-  const c0 = WORLD / 2;
-  const worldStyle = {
-    transform: [{ translateX: view.tx - c0 * (1 - view.s) }, { translateY: view.ty - c0 * (1 - view.s) }, { scale: view.s }],
-  };
-  const pinScale = 1 / clamp(view.s, 0.6, 1.6);
+  const pinScale = view.s / clamp(view.s, 0.6, 1.6);
   const bottomPad = insets.bottom + 12;
-  const showFab = status === 'ready' && !nodeObj && !edgeObj && !linkFrom;
-  const edgeMeta = edgeObj ? relationMeta(edgeObj.type) : null;
+  const showFab = status === 'ready' && !edgeObj && !linkFrom;
+  const edgeMeta = edgeObj ? relationMetas.get(edgeObj._id) : null;
   const edgeStrength = clamp(Math.round(edgeObj?.strength ?? 3), 1, 5);
 
   return (
+    <MapLookContext.Provider value={look}>
     <SafeAreaView style={styles.root} edges={['left', 'right']}>
       {/* Tuval */}
-      <View ref={viewportRef} style={styles.viewport} onLayout={onViewportLayout} {...background.panHandlers}>
+      <View ref={viewportRef} testID="graph-canvas" style={styles.viewport} onLayout={onViewportLayout} {...background.panHandlers}>
         <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={tapBackground} />
-        <View style={[styles.world, worldStyle]} pointerEvents="box-none">
+        <View style={StyleSheet.absoluteFill} testID="character-map-world" pointerEvents="box-none">
           <Svg
             pointerEvents="none"
-            style={{ position: 'absolute', left: box.x, top: box.y }}
-            width={box.w}
-            height={box.h}
-            viewBox={`${box.x} ${box.y} ${box.w} ${box.h}`}
+            style={StyleSheet.absoluteFill}
+            width={size.w}
+            height={size.h}
           >
+            <G transform={`translate(${view.tx}, ${view.ty}) scale(${view.s})`}>
             {shapes.map(({ rel, shape }) => {
-              const meta = relationMeta(rel.type);
+              const meta = relationMetas.get(rel._id)!;
               const isSelected = selectedEdge === rel._id;
               const related = selectedNode ? rel.from === selectedNode || rel.to === selectedNode : false;
               const opacity = isSelected ? 1 : selectedNode ? (related ? 0.95 : 0.12) : selectedEdge ? 0.3 : 0.75;
@@ -479,6 +507,7 @@ export default function CharacterMapScreen({ workId }: { workId: string }) {
                 </Fragment>
               );
             })}
+            </G>
           </Svg>
 
           {chars.map((c, i) => {
@@ -494,7 +523,7 @@ export default function CharacterMapScreen({ workId }: { workId: string }) {
                 index={i}
                 selected={selectedNode === c._id || linkFrom === c._id}
                 opacity={dimmed ? 0.3 : 1}
-                scaleRef={scaleRef}
+                view={view}
                 canDrag={canDrag}
                 onCancel={cancelDrag}
                 onMove={moveNode}
@@ -505,7 +534,8 @@ export default function CharacterMapScreen({ workId }: { workId: string }) {
           })}
 
           {shapes.map(({ rel, shape }) => {
-            const meta = relationMeta(rel.type);
+            const pin = screenPoint(shape.mid, view);
+            const meta = relationMetas.get(rel._id)!;
             const isSelected = selectedEdge === rel._id;
             const related = selectedNode ? rel.from === selectedNode || rel.to === selectedNode : false;
             const dim = !!selectedNode && !related;
@@ -516,7 +546,7 @@ export default function CharacterMapScreen({ workId }: { workId: string }) {
                 accessibilityLabel={[charById.get(rel.from)?.name, charById.get(rel.to)?.name, meta.label].join(' · ')}
                 onPress={() => selectEdge(rel)}
                 hitSlop={8}
-                style={[styles.pin, { left: shape.mid.x - 18, top: shape.mid.y - 18, opacity: dim ? 0.15 : 1, transform: [{ scale: pinScale }] }]}
+                style={[styles.pin, { left: pin.x - 18, top: pin.y - 18, opacity: dim ? 0.15 : 1, transform: [{ scale: pinScale }] }]}
               >
                 <View style={[styles.pinDot, { backgroundColor: meta.color }, isSelected && styles.pinDotSelected]} />
                 {isSelected || related ? (
@@ -547,18 +577,21 @@ export default function CharacterMapScreen({ workId }: { workId: string }) {
             style={styles.searchInput}
           />
           {query ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="Aramayı temizle" onPress={() => setQuery('')} hitSlop={10}>
-              <Text style={styles.clear}>✕</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel="Aramayı temizle" onPress={() => setQuery('')} style={styles.searchAction}>
+              <Ionicons name="close-outline" color={C.muted} size={20}/>
             </Pressable>
           ) : null}
+          <Pressable accessibilityRole="button" accessibilityLabel="Karakteri haritada bul" accessibilityState={{ disabled: !query.trim() }}
+            disabled={!query.trim()} onPress={submitSearch} style={styles.searchAction}>
+            <Ionicons name="search-outline" color={query.trim() ? C.accent : C.muted} size={20}/>
+          </Pressable>
         </View>
         {typeCounts.length ? (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingRight: 12 }} keyboardShouldPersistTaps="handled">
-            {typeCounts.map(([type, count]) => {
-              const m = relationMeta(type);
-              const off = hiddenTypes.includes(type);
+          <ScrollView horizontal accessibilityLabel="İlişki filtreleri" showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingHorizontal: 1 }} keyboardShouldPersistTaps="handled">
+            {typeCounts.map(({ meta: m, count }) => {
+              const off = hiddenTypes.includes(m.key);
               return (
-                <Pressable key={type} accessibilityRole="button" accessibilityLabel={m.label} accessibilityState={{ selected: !off }} onPress={() => toggleType(type)} style={[styles.chip, { borderColor: m.color }, off && { opacity: 0.4 }]}>
+                <Pressable key={m.key} accessibilityRole="checkbox" accessibilityLabel={m.label} aria-checked={!off} accessibilityState={{ checked: !off }} onPress={() => toggleType(m.key)} style={[styles.chip, { borderColor: off ? C.line : m.color }, off && { backgroundColor: C.panelHi }]}>
                   <Text style={styles.chipText}>
                     {m.emoji} {m.label} {count}
                   </Text>
@@ -571,10 +604,12 @@ export default function CharacterMapScreen({ workId }: { workId: string }) {
 
       {/* Yakınlaştırma */}
       <View style={styles.tools}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Yakınlaştır" style={styles.tool} onPress={() => zoomBy(1.3)}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Yakınlaştır" accessibilityState={{ disabled: view.s >= MAX_SCALE }}
+          disabled={view.s >= MAX_SCALE} style={[styles.tool, view.s >= MAX_SCALE && { opacity: .5 }]} onPress={() => zoomBy(1.3)}>
           <Text style={styles.toolText}>+</Text>
         </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Uzaklaştır" style={styles.tool} onPress={() => zoomBy(1 / 1.3)}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Uzaklaştır" accessibilityState={{ disabled: view.s <= MIN_SCALE }}
+          disabled={view.s <= MIN_SCALE} style={[styles.tool, view.s <= MIN_SCALE && { opacity: .5 }]} onPress={() => zoomBy(1 / 1.3)}>
           <Text style={styles.toolText}>−</Text>
         </Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel="Haritayı ekrana sığdır" style={styles.tool} onPress={fit}>
@@ -582,7 +617,7 @@ export default function CharacterMapScreen({ workId }: { workId: string }) {
         </Pressable>
       </View>
 
-      {/* Alt çubuk: bağ kurma / bağ / karakter */}
+      {/* Alt çubuk: bağ kurma / bağ */}
       {linkFrom ? (
         <View style={[styles.bar, { bottom: bottomPad }]}>
           <Text style={styles.barTitle}>Bağ kurulacak karakteri seç</Text>
@@ -606,50 +641,10 @@ export default function CharacterMapScreen({ workId }: { workId: string }) {
             <Btn label="Kapat" onPress={() => setSelectedEdge(null)} />
           </View>
         </View>
-      ) : nodeObj ? (
-        <View style={[styles.bar, { bottom: bottomPad }]}>
-          <View style={styles.row}>
-            <Avatar name={nodeObj.name} color={colorOf(nodeObj)} size={38} />
-            <View style={{ flex: 1 }}>
-              <Text numberOfLines={1} style={styles.barTitle}>{nodeObj.name}</Text>
-              <Text numberOfLines={1} style={styles.barSub}>
-                {nodeObj.role ? nodeObj.role + ' · ' : ''} {nodeRels.length} ilişki
-              </Text>
-            </View>
-          </View>
-          {nodeRels.length ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }} keyboardShouldPersistTaps="handled">
-              {nodeRels.map((rel) => {
-                const p = relationPerspective(rel, nodeObj._id);
-                const m = relationMeta(rel.type);
-                return (
-                  <Pressable
-                    key={rel._id}
-                    style={[styles.chip, { borderColor: m.color }]}
-                    onPress={() => {
-                      selectEdge(rel);
-                      const shape = shapeById.get(rel._id);
-                      if (shape) focusPoint(shape.mid);
-                    }}
-                  >
-                    <Text style={styles.chipText}>
-                      {arrowOf(p.direction)} {charById.get(p.otherId)?.name ?? '?'} · {m.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          ) : null}
-          <View style={styles.actions}>
-            <Btn label="Bağ kur" kind="primary" disabled={chars.length < 2} onPress={() => setLinkFrom(nodeObj._id)} />
-            <Btn label="Detay" onPress={() => openDetail(nodeObj._id)} />
-            <Btn label="Düzenle" onPress={() => openEdit(nodeObj._id)} />
-          </View>
-        </View>
       ) : null}
 
       {showFab ? (
-        <Pressable accessibilityRole="button" accessibilityLabel="Yeni karakter ekle" style={[styles.fab, { bottom: bottomPad }]} onPress={openNew}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Yeni karakter ekle" style={[styles.fab, { bottom: bottomPad }]} onPress={() => showDialog({ mode: 'new' })}>
           <Text style={styles.fabText}>+ Karakter</Text>
         </Pressable>
       ) : null}
@@ -665,7 +660,6 @@ export default function CharacterMapScreen({ workId }: { workId: string }) {
       {status === 'ready' && chars.length === 0 ? (
         <View style={styles.empty} pointerEvents="none">
           <Text style={styles.barTitle}>Henüz karakter yok</Text>
-          <Text style={styles.barSub}>Sağ alttaki “+ Karakter” ile ilk karakteri ekle.</Text>
         </View>
       ) : null}
 
@@ -682,15 +676,30 @@ export default function CharacterMapScreen({ workId }: { workId: string }) {
           )}
         </View>
       ) : null}
+      {dialog && status === 'ready' && <CharacterDialog
+        key={dialog.mode + ('id' in dialog ? ':' + dialog.id : '')}
+        dialog={dialog} workId={workId} characters={chars} relations={rels}
+        onClose={() => setDialog(null)} onShow={showDialog}
+        onStartLink={id => { setDialog(null); setSelectedNode(id); setLinkFrom(id); }}
+        onSaved={item => setPeople(previous => previous && { items: previous.items.some(c => c._id === item._id)
+          ? previous.items.map(c => c._id === item._id ? { ...c, ...item, imageUrl: item.imageUrl } : c) : [...previous.items, item] })}
+        onDeleted={id => {
+          setPeople(previous => previous && { items: previous.items.filter(c => c._id !== id) });
+          relationships.setData(previous => previous && { items: previous.items.filter(r => r.from !== id && r.to !== id) });
+          setSelectedNode(null); setDialog(null);
+        }}
+        onRelationSaved={item => relationships.setData(previous => previous && { items: [item, ...previous.items.filter(r => r._id !== item._id)] })}
+        onRelationDeleted={id => relationships.setData(previous => previous && { items: previous.items.filter(r => r._id !== id) })}
+      />}
 
     </SafeAreaView>
+    </MapLookContext.Provider>
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (C: { board: string; panel: string; panelHi: string; line: string; text: string; muted: string; accent: string; onAccent: string; danger: string }) => StyleSheet.create({
   root: { flex: 1, backgroundColor: C.board },
   viewport: { flex: 1, overflow: 'hidden' },
-  world: { position: 'absolute', left: 0, top: 0, width: WORLD, height: WORLD },
 
   node: {
     position: 'absolute',
@@ -702,22 +711,22 @@ const styles = StyleSheet.create({
     paddingLeft: 12,
     paddingRight: 8,
     borderRadius: 8,
-    backgroundColor: C.card,
+    backgroundColor: C.panel,
     borderWidth: 1,
-    borderColor: '#cfd6e0',
-    shadowColor: '#000',
+    borderColor: C.line,
+    shadowColor: overlayColors.shadow,
     shadowOpacity: 0.35,
     shadowRadius: 6,
     shadowOffset: { width: 0, height: 3 },
     elevation: 4,
   },
   nodeStripe: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 5, borderTopLeftRadius: 8, borderBottomLeftRadius: 8 },
-  nodeName: { color: C.cardInk, userSelect: 'none', fontWeight: '700', fontSize: 12.5 },
-  nodeRole: { color: '#5b6779', userSelect: 'none', fontSize: 11 },
+  nodeName: { color: C.text, userSelect: 'none', fontWeight: '700', fontSize: 12.5 },
+  nodeRole: { color: C.muted, userSelect: 'none', fontSize: 11 },
 
   pin: { position: 'absolute', width: 36, height: 36, alignItems: 'center', justifyContent: 'center', zIndex: 6 },
   pinDot: { width: 12, height: 12, borderRadius: 6, borderWidth: 2, borderColor: C.board },
-  pinDotSelected: { width: 18, height: 18, borderRadius: 9, borderColor: '#ffffff' },
+  pinDotSelected: { width: 18, height: 18, borderRadius: 9, borderColor: C.text },
   pinChip: {
     position: 'absolute',
     left: 30,
@@ -737,15 +746,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     height: 44,
-    paddingHorizontal: 12,
+    paddingLeft: 12,
     borderRadius: 12,
     borderWidth: 1,
     borderColor: C.line,
     backgroundColor: C.panel,
   },
   searchInput: { flex: 1, color: C.text, fontSize: 15 },
-  clear: { color: C.muted, fontSize: 16 },
-  chip: { borderWidth: 1, borderRadius: 16, paddingHorizontal: 10, paddingVertical: 6, backgroundColor: C.panel },
+  searchAction: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  chip: { minHeight: 44, justifyContent: 'center', borderWidth: 1, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 6, backgroundColor: C.panel },
   chipText: { color: C.text, fontSize: 13 },
 
   tools: { position: 'absolute', right: 12, top: TOP_UI + 8, gap: 8 },
@@ -763,7 +772,7 @@ const styles = StyleSheet.create({
 
   fab: {
     position: 'absolute',
-    right: 16,
+    left: 12,
     height: 48,
     paddingHorizontal: 18,
     borderRadius: 24,
@@ -789,7 +798,6 @@ const styles = StyleSheet.create({
   barSub: { color: C.muted, fontSize: 13 },
   barNote: { color: C.text, fontSize: 13 },
 
-  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
 
   btn: {

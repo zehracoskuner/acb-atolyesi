@@ -2,7 +2,7 @@ import jwt from "jsonwebtoken";
 import bcrypt from "bcryptjs";
 import { createNativeSession } from "../services/authSession.js";
 import { beforeAll, afterAll, beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
-import { randomBytes, randomUUID, randomInt } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import express from 'express';
 import cookieParser from 'cookie-parser';
@@ -19,6 +19,7 @@ import commentRouter from '../routes/comments.js';
 import inlineRouter from '../routes/inlineComments.js';
 import cookieOrigin from '../middlewares/cookieOrigin.js';
 import { newTermsAcceptance } from '../config/terms.js';
+import { sendPasswordResetEmail } from '../services/emailService.js';
 
 vi.mock('../services/emailService.js', () => ({ sendVerificationEmail: vi.fn(), sendPasswordResetEmail: vi.fn(), sendEmailVerifyOtp: vi.fn() }));
 let server, base, owner, work, chapter;
@@ -112,16 +113,17 @@ it('password change invalidates every previously issued credential and new login
   expect((await request('/auth/me', { headers: { Authorization: 'Bearer ' + fresh.data.token } })).status).toBe(200);
 });
 
-it.each(['otp', 'link'])('password reset through %s invalidates issued sessions and consumes the reset credential', async mode => {
+it.each(['web', 'native'])('%s password reset invalidates browser and native sessions and consumes the code', async mode => {
   owner.sifreHash = await bcrypt.hash('initial-password', 4);
-  const reset = mode === 'otp' ? String(randomInt(100000, 1000000)) : randomBytes(16).toString('hex');
-  if (mode === 'otp') { owner.passwordResetOtp = reset; owner.passwordResetOtpExpires = new Date(Date.now() + 60000); }
-  else { owner.passwordResetToken = reset; owner.passwordResetExpires = new Date(Date.now() + 60000); }
   await owner.save();
   const old = await createNativeSession(owner);
-  const body = { newPassword: 'replacement-password', ...(mode === 'otp' ? { email: owner.email, otp: reset } : { token: reset }) };
+  const browser = await request('/auth/login', { method: 'POST', body: { email: owner.email, sifre: 'initial-password' } });
+  await request('/auth/forgot-password', { method: 'POST', body: { email: owner.email, ...(mode === 'native' && { client: 'native' }) } });
+  const otp = sendPasswordResetEmail.mock.lastCall[1];
+  const body = { newPassword: 'replacement-password', email: owner.email, otp };
   expect((await request('/auth/reset-password', { method: 'POST', body })).status).toBe(200);
   expect((await request('/auth/me', { headers: { Authorization: 'Bearer ' + old } })).status).toBe(401);
+  expect((await request('/auth/me', { headers: { Cookie: browser.cookie.split(';')[0] } })).status).toBe(401);
   expect((await request('/auth/reset-password', { method: 'POST', body })).status).toBe(400);
 });
 });

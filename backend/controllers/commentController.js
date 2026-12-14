@@ -74,7 +74,7 @@ export async function getComments(req, res) {
     }
 
     const page  = Math.max(1, parseInt(req.query.page) || 1);
-    if (!await publishedDiscussion(workId, chapterId)) {
+    if (!await publishedDiscussion(workId, chapterId, req.user)) {
       return res.status(404).json({ message: "İçerik bulunamadı." });
     }
     const limit = Math.max(1, Math.min(50, parseInt(req.query.limit) || 20));
@@ -142,10 +142,12 @@ export async function createComment(req, res) {
       else           paramWorkId = id;
     }
 
-    const { content, text, parentId, workId: bodyWorkId } = req.body;
+    const { content, text, parentId, workId: bodyWorkId, requestId } = req.body;
     const body = typeof (content ?? text) === 'string' ? (content ?? text).trim() : '';
     if (!body)              return res.status(400).json({ error: "Yorum boş olamaz." });
     if (body.length > 2000) return res.status(400).json({ error: "Yorum 2000 karakteri geçemez." });
+    if (requestId != null && (typeof requestId !== 'string' || !/^[a-z\d_-]{12,100}$/i.test(requestId)))
+      return res.status(400).json({ message: 'Geçersiz gönderim kimliği.' });
 
     const dbUser = await User.findById(req.user.id).select("commentBanned").lean();
     if (dbUser?.commentBanned)
@@ -171,7 +173,7 @@ export async function createComment(req, res) {
     if (!resolvedChapterId && !resolvedWorkId)
       return res.status(400).json({ error: "chapter veya work gerekli." });
 
-    if (!await publishedDiscussion(resolvedWorkId, resolvedChapterId))
+    if (!await publishedDiscussion(resolvedWorkId, resolvedChapterId, req.user))
       return res.status(404).json({ message: 'Yorum yapılabilecek yayınlanmış içerik bulunamadı.' });
 
     // Eseri bir kez çek; hem görünürlük kontrolü hem bildirim için kullanılır.
@@ -207,16 +209,26 @@ export async function createComment(req, res) {
       work:     resolvedWorkId,
       content:  body,
       parentId: parentId || null,
+      ...(requestId ? { requestId } : {}),
       status:   "published",
     };
-    const comment = parentId ? await mongoose.connection.transaction(async session => {
+    let comment;
+    try { comment = parentId ? await mongoose.connection.transaction(async session => {
       // Serialize reply creation with deletion of its root, across server instances.
       const parent = await Comment.findOneAndUpdate({ _id: parentId, parentId: null,
         work: resolvedWorkId, chapter: resolvedChapterId, status: 'published', isDeleted: false },
         { $inc: { __v: 1 } }, { session, new: true });
       if (!parent) throw Object.assign(new Error('Bu yorum artık yanıtlanamıyor.'), { status: 410 });
       return (await Comment.create([fields], { session }))[0];
-    }) : await Comment.create(fields);
+    }) : await Comment.create(fields); }
+    catch (error) {
+      if (error.code !== 11000 || !requestId) throw error;
+      const old = await Comment.findOne({ requestId, author: req.user.id }).populate('author', 'kullaniciAdi avatarUrl').lean();
+      if (!old || old.isDeleted || old.status !== 'published' || old.content !== body || String(old.work) !== String(resolvedWorkId) ||
+          String(old.chapter) !== String(resolvedChapterId) || String(old.parentId) !== String(parentId || null))
+        return res.status(409).json({ message: 'Bu gönderim daha önce farklı içerikle işlendi.' });
+      return res.json({ item: shapeComment(old, req.user.id) });
+    }
 
     await comment.populate("author", "kullaniciAdi avatarUrl");
 
@@ -236,8 +248,9 @@ export async function createComment(req, res) {
     }
 
     await notifyMentions({ senderId: me, mentions, workId: resolvedWorkId, chapterId: resolvedChapterId }).catch(console.error);
+    const item = comment.toObject(); delete item.requestId;
     res.status(201).json({
-      item:    shapeComment(comment.toObject(), req.user.id),
+      item:    shapeComment(item, req.user.id),
       message: "Yorum eklendi.",
     });
   } catch (err) {
@@ -265,7 +278,7 @@ export async function updateComment(req, res) {
     if (comment.isDeleted)                         return res.status(410).json({ error: "Bu yorum silinmiş." });
     if (comment.author.toString() !== req.user.id) return res.status(403).json({ error: "Yetkisiz." });
 
-    if (comment.status !== 'published' || !await publishedDiscussion(comment.work, comment.chapter))
+    if (comment.status !== 'published' || !await publishedDiscussion(comment.work, comment.chapter, req.user))
       return res.status(404).json({ message: 'İçerik bulunamadı.' });
     const previous = comment.mentions || [];
     const mentions = await resolveMentions(body);
@@ -340,7 +353,7 @@ export async function likeComment(req, res) {
     if (!current || hasBlockedCharacter(req.user, current.author)) return res.status(404).json({ error: "Yorum bulunamadı." });
     if (current.isDeleted)  return res.status(410).json({ error: "Bu yorum silinmiş." });
 
-    if (current.status !== "published" || !await publishedDiscussion(current.work, current.chapter))
+    if (current.status !== "published" || !await publishedDiscussion(current.work, current.chapter, req.user))
       return res.status(404).json({ message: "İçerik bulunamadı." });
     const updated = await Comment.findOneAndUpdate(
       { _id: commentId, isDeleted: false, status: "published" },

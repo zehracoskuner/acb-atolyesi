@@ -1,7 +1,9 @@
 import { beforeAll, afterAll, beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { once } from "node:events";
 import express from "express";
+import mongoose from "mongoose";
 import Note from "../models/Note.js";
+import User from "../models/User.js";
 import Work from "../models/Work.js";
 vi.mock("../middlewares/ensureAuth.js", () => ({ default: (req, res, next) => { req.user = { id: "000000000000000000000001" }; next(); } }));
 import notesRouter from "../routes/notes.js";
@@ -30,12 +32,15 @@ afterEach(() => vi.restoreAllMocks());
 const patch = body => fetch(`${base}/${noteId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 describe("general note work links (isolated storage)", () => {
   it("creates an exercise note with its owned work link and rejects another work", async () => {
-    const create = vi.spyOn(Note, "create").mockImplementation(async value => Note.hydrate({ ...value, _id: noteId }));
+    const session = {};
+    vi.spyOn(mongoose.connection, "transaction").mockImplementation(callback => callback(session));
+    vi.spyOn(User, "updateOne").mockResolvedValue({ matchedCount: 1 });
+    const create = vi.spyOn(Note, "create").mockImplementation(async ([value]) => [Note.hydrate({ ...value, _id: noteId })]);
     const post = () => fetch(base, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "Egzersiz", content: "metin", workId }) });
     const response = await post();
     expect(response.status).toBe(201);
     expect((await response.json()).item).toMatchObject({ workId, content: "metin" });
-    expect(create).toHaveBeenCalledWith(expect.objectContaining({ workId, user }));
+    expect(create).toHaveBeenCalledWith([expect.objectContaining({ workId, user })], { session });
     Work.exists.mockResolvedValue(null); create.mockClear();
     expect((await post()).status).toBe(403);
     expect(create).not.toHaveBeenCalled();

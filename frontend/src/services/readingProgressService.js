@@ -6,38 +6,54 @@ const storageKey = user => `acb_reading_progress:${user?._id || user?.id || "gue
 function all(user) { try { return JSON.parse(localStorage.getItem(storageKey(user)) || "{}"); } catch { return {}; } }
 function save(user, storyId, data) { try { const entries = all(user); if (data) entries[storyId] = data; else delete entries[storyId]; localStorage.setItem(storageKey(user), JSON.stringify(entries)); } catch { /* Storage may be unavailable. */ } }
 async function apiFetch(path, opts = {}) {
-  const token = localStorage.getItem("token") || sessionStorage.getItem("token");
-  const res = await fetch(`${API_BASE}${path}`, { ...opts, credentials: "include", headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, keepalive: opts.method === "POST" });
+  const res = await fetch(`${API_BASE}${path}`, { ...opts, credentials: "include", cache: "no-store", headers: { "Content-Type": "application/json" }, keepalive: opts.method === "POST" });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();
 }
 const queues = new Map();
-export async function trackReadingProgress(storyId, chapterId, chapterNumber, chapterTitle, scrollPosition, currentUser) {
-  if (!storyId || !chapterId || !Number.isFinite(scrollPosition)) return;
-  const data = { chapterId: String(chapterId), chapterNumber, chapterTitle, scrollPosition: Math.min(100, Math.max(0, scrollPosition)), savedAt: Date.now() };
-  save(currentUser, storyId, data);
-  if (!currentUser) return;
-  const key = `${storageKey(currentUser)}:${storyId}`;
-  // Serialize saves so a slower previous chapter cannot overwrite the next one.
-  const pending = (queues.get(key) || Promise.resolve()).catch(() => {}).then(async () => {
-    const active = getSession().user;
-    if (String(active?._id || active?.id) !== String(currentUser._id || currentUser.id)) return;
-    await apiFetch("/reading-progress", { method: "POST", body: JSON.stringify({ storyId, ...data }) });
-    const latest = all(currentUser)[storyId];
-    if (latest?.savedAt === data.savedAt && latest?.chapterId === data.chapterId) save(currentUser, storyId, { ...latest, synced: true });
-  });
+const progressKey = (user, storyId) => `${storageKey(user)}:${storyId}`;
+const isCurrentUser = user => storageKey(getSession().user) === storageKey(user);
+const cleared = (remote, local) => !remote?.found && Number.isFinite(remote?.clearedAt) && local.savedAt <= remote.clearedAt;
+const remoteTime = remote => remote.savedAt || Date.parse(remote.updatedAt);
+const sameSnapshot = (first, second) => first?.savedAt === second?.savedAt &&
+  first?.chapterId === second?.chapterId && first?.scrollPosition === second?.scrollPosition;
+function discardSnapshot(user, storyId, snapshot) {
+  if (sameSnapshot(all(user)[storyId], snapshot)) save(user, storyId, null);
+}
+async function enqueue(user, storyId, write) {
+  const key = progressKey(user, storyId);
+  const pending = (queues.get(key) || Promise.resolve()).catch(() => {}).then(write);
   queues.set(key, pending);
-  try { await pending; } catch { /* The account-scoped local copy remains available. */ }
+  try { await pending; }
   finally { if (queues.get(key) === pending) queues.delete(key); }
 }
+export async function trackReadingProgress(storyId, chapterId, chapterNumber, chapterTitle, scrollPosition, currentUser, savedAt = Date.now()) {
+  if (!storyId || !chapterId || !Number.isFinite(scrollPosition)) return;
+  const data = { chapterId: String(chapterId), chapterNumber, chapterTitle, scrollPosition: Math.min(100, Math.max(0, scrollPosition)), savedAt };
+  save(currentUser, storyId, data);
+  if (!currentUser) return;
+  try {
+    await enqueue(currentUser, storyId, async () => {
+      if (!isCurrentUser(currentUser)) return;
+      const receipt = await apiFetch("/reading-progress", { method: "POST", body: JSON.stringify({ storyId, ...data }) });
+      if (receipt.ok !== true) throw new Error("Okuma konumu doğrulanamadı.");
+      if (receipt.stale) discardSnapshot(currentUser, storyId, data);
+      else {
+        const latest = all(currentUser)[storyId];
+        if (sameSnapshot(latest, data)) save(currentUser, storyId, { ...latest, synced: true });
+      }
+    });
+  } catch { /* The account-scoped local copy remains available. */ }
+}
 export async function getProgressForStory(storyId, currentUser) {
-  const local = all(currentUser)[storyId] || null;
-  if (!currentUser) return local;
+  if (!currentUser) return all(currentUser)[storyId] || null;
   try {
     const remote = await apiFetch(`/reading-progress/${storyId}`);
-    if (local && !local.synced && (!remote?.updatedAt || local.savedAt > Date.parse(remote.updatedAt))) return local;
+    const local = all(currentUser)[storyId];
+    if (local && cleared(remote, local)) discardSnapshot(currentUser, storyId, local);
+    else if (local && !local.synced && (!remote?.found || local.savedAt > remoteTime(remote))) return local;
     return remote?.found ? remote : null;
-  } catch { return local; }
+  } catch { return all(currentUser)[storyId] || null; }
 }
 export async function syncLocalProgressToServer() {
   const user = getSession().user;
@@ -46,21 +62,25 @@ export async function syncLocalProgressToServer() {
   await Promise.all(Object.entries(all(user)).filter(([, item]) => !item.synced).map(async ([storyId, item]) => {
     try {
       const remote = await apiFetch(`/reading-progress/${storyId}`);
-      if (remote.found && Date.parse(remote.updatedAt) >= item.savedAt) {
-        if (all(user)[storyId]?.savedAt === item.savedAt) save(user, storyId, null);
+      if (cleared(remote, item) || (remote.found && remoteTime(remote) >= item.savedAt)) {
+        discardSnapshot(user, storyId, item);
         return;
       }
       // Reading may have continued while the server response was in flight.
-      if (all(user)[storyId]?.savedAt !== item.savedAt) return;
-      await trackReadingProgress(storyId, item.chapterId, item.chapterNumber, item.chapterTitle, item.scrollPosition, user);
+      if (!sameSnapshot(all(user)[storyId], item)) return;
+      await trackReadingProgress(storyId, item.chapterId, item.chapterNumber, item.chapterTitle, item.scrollPosition, user, item.savedAt);
     } catch { /* Retry on the next authenticated session. */ }
   }));
 }
 export async function clearProgressForStory(workId, user) {
-  const pending = queues.get(`${storageKey(user)}:${workId}`);
-  if (pending) await pending.catch(() => {});
-  if (user) await apiDelete(`/reading-progress/${workId}`);
-  save(user, workId, null);
+  if (!user) { save(user, workId, null); return; }
+  const snapshot = all(user)[workId];
+  await enqueue(user, workId, async () => {
+    if (!isCurrentUser(user)) throw new Error("Oturum değişti. Okuma kaydını yeniden aç.");
+    const receipt = await apiDelete(`/reading-progress/${workId}`);
+    if (receipt.ok !== true) throw new Error("Okuma kaydının silindiği doğrulanamadı.");
+    discardSnapshot(user, workId, snapshot);
+  });
 }
 export async function getMyReadingProgress() { return apiFetch("/reading-progress"); }
 

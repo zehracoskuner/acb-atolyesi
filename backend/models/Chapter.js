@@ -5,11 +5,13 @@ import { chapterMediaSchema } from "./chapterMediaSchema.js";
 import { matureFilter } from "../services/matureAccess.js";
 import Work from "./Work.js";
 import { databaseNow } from "../services/databaseClock.js";
+import { CHAPTER_PLAN_MAX_LENGTH } from "../../shared/chapterPlan.js";
 
 const chapterSchema = new mongoose.Schema(
   {
     developmentWordHighWater: { type: Number, default: null },
     firstPublishedAt: Date,
+    lastPublicRevisionAt: Date,
     publicationDateEstimated: { type: Boolean, default: false },
     revision: { type: Number, default: 0 },
     // Reader-facing title/content stay unchanged while the owner edits privately.
@@ -46,6 +48,8 @@ const chapterSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
+
+    plotPlan: { type: String, select: false, maxlength: CHAPTER_PLAN_MAX_LENGTH },
 
     order: {
       type: Number,

@@ -1,0 +1,46 @@
+.live-writer-page {
+  --writer-background: var(--cream-1, #f9f7f3);
+  --writer-surface: var(--cream-0, #fdfaf5);
+  --writer-ink: var(--ink-0, #1a1712);
+  --writer-muted: var(--ink-2, #4a453c);
+  --writer-line: var(--cream-4, #ddd6c8);
+  min-height: 100dvh;
+  background: var(--writer-background);
+  color: var(--writer-ink);
+  font-family: "DM Sans", system-ui, sans-serif;
+}
+[data-theme="dark"] .live-writer-page {
+  --writer-background: var(--cream-1, #211f1a);
+  --writer-surface: var(--cream-0, #1c1a16);
+  --writer-ink: var(--ink-0, #f0eadf);
+  --writer-muted: var(--ink-2, #c8bfb1);
+  --writer-line: var(--cream-4, #3e3a33);
+  color-scheme: dark;
+}
+.live-writer { display: flex; flex-direction: column; gap: .5rem; min-height: calc(100dvh - 4rem); width: min(100%, 850px); margin: auto; padding: .8rem clamp(.8rem, 3vw, 2rem); }
+.live-writer-focused .live-writer { width: min(100%, 960px); min-height: 100dvh; }
+.live-writer-header, .live-writer-bar, .live-writer-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem 1rem; }
+.live-writer-header { justify-content: space-between; }
+.live-writer-header h1 { margin: .35rem 0 .15rem; font: 700 clamp(1.35rem, 4vw, 2rem)/1.2 "Playfair Display", Georgia, serif; }
+.live-writer-header small { font: 500 .72rem "DM Sans", system-ui, sans-serif; vertical-align: middle; margin-inline-start: .3rem; padding: .12rem .35rem; border: 1px solid var(--writer-line); border-radius: .3rem; }
+.live-writer-bar { position: sticky; top: 0; z-index: 2; background: var(--writer-background); min-height: 2.5rem; border-bottom: 1px solid var(--writer-line); }
+.live-writer-bar [role="timer"] { font-variant-numeric: tabular-nums; font-weight: 700; min-width: 3.4em; }
+.live-writer p, .live-writer-dialog p { margin: 0; }
+.live-writer-exercise > div { max-height: min(22dvh, 10rem); overflow: auto; padding: .6rem .1rem .2rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.live-writer-exercise p + p { margin-top: .45rem; }
+.live-writer textarea { flex: 1 1 16rem; min-height: clamp(11rem, 37dvh, 28rem); width: 100%; resize: vertical; box-sizing: border-box; font: inherit; font-size: 1.04rem; line-height: 1.65; padding: .9rem; border: 1px solid var(--writer-line); border-radius: .55rem; color: inherit; background: var(--writer-surface); }
+.live-writer-focused textarea { min-height: 55dvh; }
+.live-writer button, .live-writer-dialog button { font: inherit; color: inherit; background: transparent; border: 1px solid var(--writer-line); border-radius: .4rem; padding: .35rem .65rem; min-height: 42px; cursor: pointer; }
+.live-writer :focus-visible, .live-writer-dialog :focus-visible { outline: 2px solid var(--writer-muted); outline-offset: 2px; }
+.live-writer button:disabled, .live-writer-dialog button:disabled { opacity: .6; cursor: default; }
+.live-writer .live-writer-primary, .live-writer-dialog .live-writer-primary { background: var(--writer-ink); color: var(--writer-surface); }
+.live-writer-actions .live-writer-primary { margin-inline-start: auto; }
+.live-writer-feedback { min-height: 1.4em; }
+.live-writer-feedback, .live-writer-header span { color: var(--writer-muted); font-size: .92rem; }
+.live-writer-message { font-weight: 600; }
+.live-writer-copy { white-space: pre-wrap; overflow-wrap: anywhere; padding-block: .5rem; }
+.live-writer-dialog { width: min(90vw, 430px); margin: auto; padding: 1.2rem; border: 1px solid var(--writer-line); border-radius: .65rem; color: inherit; background: var(--writer-surface); }
+.live-writer-dialog h2 { font-size: 1.3rem; margin: 0 0 .55rem; }
+.live-writer-dialog p { margin-block-end: .7rem; }
+.live-writer-dialog button { margin: 0 .4rem .35rem 0; }
+.live-writer-dialog::backdrop { background: rgb(0 0 0 / .48); }

@@ -37,7 +37,7 @@ describe.skipIf(!uri)('mobile profile HTTP contracts and privacy', () => {
     ownerToken = await createNativeSession(owner); visitorToken = await createNativeSession(visitor);
     published = await Work.create({ user: owner._id, title: 'Public work', status: 'published', universe: { genres: ['Roman'] } });
     draft = await Work.create({ user: owner._id, title: 'PRIVATE DRAFT', status: 'draft' });
-    const chapter = await Chapter.create({ work: published._id, title: 'Public chapter', status: 'published', content: 'Published text', draftContent: { content: 'PRIVATE WORKING TEXT' }, hasUnpublishedChanges: true, reviewStatus: 'pending_review' });
+    const chapter = await Chapter.create({ work: published._id, title: 'Public chapter', status: 'published', content: 'Published text', draftContent: { content: '<p>İstan<strong>bul</strong>’da yağmur — başladı.</p>' }, hasUnpublishedChanges: true, reviewStatus: 'pending_review' });
     await Work.updateOne({ _id: published._id }, { publishedChapterIds: [chapter._id] });
     // Legacy anonymous works remain private; current creation correctly disallows new ones.
     await Work.collection.insertOne({ user: owner._id, title: 'ANONYMOUS WORK', status: 'published', isAnonymous: true });
@@ -59,8 +59,9 @@ describe.skipIf(!uri)('mobile profile HTTP contracts and privacy', () => {
     expect(JSON.stringify(works.data)).not.toMatch(/PRIVATE|ANONYMOUS|pendingReviewCount|unpublishedChangesCount/);
   });
   it('keeps publication, review and working changes separate in the owner response', async () => {
-    const own = await request('/user/works', ownerToken); expect(own.status).toBe(200);
-    expect(own.data.items.find(w => w._id === String(published._id))).toMatchObject({ status: 'published', chapterCount: 1, pendingReviewCount: 1, unpublishedChangesCount: 1, genres: ['Roman'] });
+    const own = await request('/user/works?metrics=1', ownerToken); expect(own.status).toBe(200);
+    expect(own.data.items.find(w => w._id === String(published._id))).toMatchObject({ status: 'published', chapterCount: 1, totalWords: 3, pendingReviewCount: 1, unpublishedChangesCount: 1, genres: ['Roman'], stats: { views: null } });
+    expect(JSON.stringify(own.data)).not.toContain('yağmur — başladı');
     expect(own.data.items.find(w => w._id === String(draft._id)).status).toBe('draft');
     expect((await request('/user/works')).data.items).toEqual([]); expect((await request('/user/works', null)).status).toBe(401);
   });

@@ -1,11 +1,12 @@
 // src/pages/SifremiUnuttum.jsx
 import { useState, useEffect } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 
 import { API_BASE as API } from "../lib/apiBase";
 
 export default function SifremiUnuttum() {
-  const [email,   setEmail]   = useState("");
+  const { state } = useLocation();
+  const [email,   setEmail]   = useState(state?.email || "");
   const [sent,    setSent]    = useState(false);
   const [loading, setLoading] = useState(false);
   const [error,   setError]   = useState("");
@@ -17,15 +18,18 @@ export default function SifremiUnuttum() {
     if (!email.includes("@")) { setError("Geçerli bir e-posta adresi girin."); return; }
     setLoading(true); setError("");
     try {
-      await fetch(`${API}/auth/forgot-password`, {
+      const response = await fetch(`${API}/auth/forgot-password`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email }),
       });
-      // Güvenlik: hata da dönse başarılı göster (kullanıcı bilgisi sızdırma)
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.message || 'Şu anda kod istenemedi. Biraz sonra tekrar dene.');
+      }
       setSent(true);
-    } catch {
-      setError("Bir hata oluştu, lütfen tekrar dene.");
+    } catch (error) {
+      setError(error.message);
     } finally {
       setLoading(false);
     }
@@ -43,14 +47,15 @@ export default function SifremiUnuttum() {
         {!sent ? (
           <>
             <h1 style={pg.title}>Şifreni mi <em style={pg.em}>unuttun?</em></h1>
-            <p style={pg.sub}>E-posta adresini gir, sıfırlama bağlantısı gönderelim.</p>
+            <p style={pg.sub}>Şifre sıfırlama kodu istemek için e-posta adresini gir.</p>
 
             {error && <div style={pg.errBox}>{error}</div>}
 
             <form onSubmit={handle}>
               <div style={pg.group}>
-                <label style={pg.label}>E-posta</label>
+                <label htmlFor="recovery-email" style={pg.label}>E-posta</label>
                 <input
+                  id="recovery-email"
                   type="email"
                   style={pg.input}
                   placeholder="yazar@ornek.com"
@@ -61,18 +66,18 @@ export default function SifremiUnuttum() {
                 />
               </div>
               <button type="submit" style={{ ...pg.btn, opacity: loading ? .6 : 1 }} disabled={loading}>
-                {loading ? "Gönderiliyor…" : "Sıfırlama Bağlantısı Gönder"}
+                {loading ? "Gönderiliyor…" : "Sıfırlama kodu iste"}
               </button>
             </form>
           </>
         ) : (
           <div style={{ textAlign: "center" }}>
             <div style={pg.successIcon}>✉</div>
-            <h2 style={{ ...pg.title, fontSize: "1.4rem" }}>E-posta <em style={pg.em}>gönderildi</em></h2>
+            <h2 style={{ ...pg.title, fontSize: "1.4rem" }}>Sıfırlama <em style={pg.em}>kodu</em></h2>
             <p style={{ ...pg.sub, marginBottom: "1.5rem" }}>
-              <strong style={{ color: "#1a1209" }}>{email}</strong> adresine bir sıfırlama bağlantısı gönderdik.
-              Birkaç dakika içinde gelmezse spam klasörünü kontrol et.
+              Adres şifre sıfırlamaya uygunsa e-postana bir kod gelecek. Gelen kutunu ve spam klasörünü kontrol et.
             </p>
+            <Link to="/sifre-sifirla" state={{ email: email.trim() }} style={{ ...pg.btn, display: "block", textDecoration: "none", marginBottom: 12 }}>Kodu gir</Link>
             <button
               style={{ ...pg.btn, background: "transparent", color: "#8b2500", border: "1px solid rgba(139,37,0,.25)" }}
               onClick={() => setSent(false)}

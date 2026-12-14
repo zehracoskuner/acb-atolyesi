@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, BookOpen, Clapperboard, Ellipsis, Link2, Moon, Pencil, Pin, Plus, Search, Sun, Trash2, Users, Workflow, X } from "lucide-react";
-import { useNavigate, useParams } from "react-router-dom";
+import { ArrowLeft, BookOpen, ChartNoAxesCombined, Clapperboard, Ellipsis, Link2, Moon, Pencil, Pin, Plus, Search, Sun, Trash2, Users, Workflow, X } from "lucide-react";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import CharacterMap from "../components/characters/CharacterMap";
+import CharacterArcPanel from "../components/characters/CharacterArcPanel";
 import CharacterGuideEditor from "../components/characters/CharacterGuideEditor";
 import { CharacterDetails, CharacterEditor, RelationshipEditor, UniverseDialog } from "../components/characters/CharacterDialogs";
 import {
@@ -89,6 +90,8 @@ export default function CharactersUniversePage() {
 
 function CharacterUniverse({ workId }) {
   const navigate = useNavigate();
+  const { pathname, search } = useLocation();
+  const showArc = new URLSearchParams(search).get("view") === "arc";
   const canvasRef = useRef(null);
   const addRef = useRef(null);
   const searchRef = useRef(null);
@@ -462,7 +465,7 @@ function CharacterUniverse({ workId }) {
   const focus = nodesById.get(focusId);
   return (
     <main className="universe-root" data-theme={theme}>
-      <header className="cu-top">
+      <header className={showArc ? "cu-top cu-top--arc" : "cu-top"}>
         <div className="cu-heading">
           <button className="cu-icon cu-back" type="button" aria-label="Çalışmaya dön" title="Çalışmaya dön" onClick={() => navigate(`/work/${workId}`)}><ArrowLeft size={20} /></button>
           <div>
@@ -470,7 +473,7 @@ function CharacterUniverse({ workId }) {
             {!loading && !loadError && <p>{characters.length} karakter <span aria-hidden="true">·</span> {drawable.length} bağ</p>}
           </div>
         </div>
-        <div className="cu-toolbar">
+        {!showArc && <div className="cu-toolbar">
           <div className="cu-search">
             <form role="search" onSubmit={event => { event.preventDefault(); if (matches.length) jumpToSearch(matches[0][0]); }}>
               <Search size={17} aria-hidden="true" />
@@ -495,7 +498,7 @@ function CharacterUniverse({ workId }) {
             <option value="">Tüm karakterler</option>
             {characterOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
           </select>
-        </div>
+        </div>}
         <div className="cu-top-actions">
           <button className="cu-icon cu-theme" type="button" aria-label={theme === "dark" ? "Açık temaya geç" : "Koyu temaya geç"}
             title={theme === "dark" ? "Açık tema" : "Koyu tema"} onClick={() => {
@@ -503,6 +506,7 @@ function CharacterUniverse({ workId }) {
               setTheme(next);
               try { localStorage.setItem("acb_char_theme", next); } catch { /* Theme remains active for this session. */ }
             }}>{theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}</button>
+          {!showArc && <>
           <button className="cu-button cu-scene-toggle" type="button" aria-label="Sahne Modu" title="Sahne Modu" aria-pressed={sceneMode}
             data-tour="karakter-sahne-modu" disabled={characters.length < 2} onClick={() => {
               if (filteredCharacter) showCharacter("");
@@ -532,9 +536,20 @@ function CharacterUniverse({ workId }) {
               </button>
             </div>
           </details>
+          </>}
         </div>
       </header>
 
+      <nav className="cu-view-nav" aria-label="Karakter evreni görünümleri">
+        <Link to={pathname} aria-current={!showArc ? "page" : undefined}>
+          <Workflow size={16} aria-hidden="true" /> İlişki Haritası
+        </Link>
+        <Link to="?view=arc" aria-current={showArc ? "page" : undefined} data-tour="karakter-ark-tab">
+          <ChartNoAxesCombined size={16} aria-hidden="true" /> Karakter Arkı
+        </Link>
+      </nav>
+
+      {showArc && !loading && !loadError ? <CharacterArcPanel workId={workId} characters={characters} /> : (
       <section className="cu-board" aria-label="İlişki haritası" aria-busy={loading}>
         <div className={`cu-canvas${sceneMode ? " is-scene" : ""}`} ref={canvasRef}>
           {!loading && !loadError && <CharacterMap canvasRef={canvasRef} flow={flow} onInit={setFlow} characters={displayedCharacters}
@@ -580,6 +595,7 @@ function CharacterUniverse({ workId }) {
           </div>}
         </div>
       </section>
+      )}
 
       {dialog?.kind === "details" && profile && <CharacterDetails workId={workId} character={profile} origin={dialog.origin}
         portraitRatio={dialog.portraitRatio} nodesById={nodesById} types={allTypes}

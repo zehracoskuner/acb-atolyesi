@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { BookOpen, ArrowDown } from "lucide-react";
 import { apiGet } from "../../lib/api";
+import LiveWritingAnnouncement from "../LiveWritingAnnouncement";
 import { LogCard, ChapterCard } from "./FeedCards";
 import AtelierToday from "./AtelierToday";
 import FeedComposer from "./FeedComposer";
@@ -46,6 +47,7 @@ export default function WorkshopFeed({ onDiscover }) {
   return <section className="workshop-feed" aria-label="Atölye akışı">
     <div className="workshop-feed-layout">
       <div className="workshop-feed-column">
+        <LiveWritingAnnouncement />
         <div className="feed-scope-tabs" role="group" aria-label="Akış kapsamı">{[["public", "Herkese Açık"], ["following", "Takip Ettiklerim"]].map(([value, label]) => <button type="button" key={value} aria-pressed={scope === value} onClick={() => setScope(value)}>{label}</button>)}</div>
         <p className="feed-scope-note">{scope === "public" ? "Atölyenin her köşesinden, herkesle paylaşılan notlar." : "Takip ettiğin kalemlerden günlükler ve yeni bölümler."}</p>
         <FeedComposer onPost={refreshAfterPost} />

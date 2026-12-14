@@ -8,12 +8,13 @@ const schema = new mongoose.Schema({
   characterName: { type: String, required: true, immutable: true, maxlength: 100 },
   displayName: { type: String, trim: true, maxlength: 100 },
   characterKey: { type: String, required: true, immutable: true, maxlength: 200 },
-  provider: { type: String, enum: ["grok"], default: "grok", required: true },
+  provider: { type: String, enum: ["grok", "gemini"], default: "gemini", required: true },
   activationSource: { type: String, enum: ["approved_application", "admin_pilot"], required: true, immutable: true },
   activatedBy: { type: ObjectId, ref: "User", required: true, immutable: true },
   subscription: { type: ObjectId, ref: "Subscription", required: true },
   status: { type: String, enum: ["active", "paused", "archived"], default: "active", required: true },
   aiState: { type: String, enum: ["pending_setup", "ready"], default: "pending_setup", required: true },
+  aiRevision: { type: Number, select: false },
 }, { timestamps: true });
 
 schema.index({ work: 1, characterKey: 1 }, { unique: true });

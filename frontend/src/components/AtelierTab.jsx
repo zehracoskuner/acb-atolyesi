@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef, useEffect } from "react";
+import { lazy, Suspense, useState, useMemo, useRef, useEffect } from "react";
 import { saveAtelierNote } from "../lib/atelierNotes";
 import { useWritingHints } from "../hooks/useWritingHints";
 import { CONSTRAINT_CATEGORIES, ALL_CONSTRAINTS, constraintForSkill } from "../data/writingConstraints";
@@ -6,6 +6,7 @@ import { getSkillScores, getTrajectory, skillLabel } from "../lib/pusula";
 import { analyzeWords, analyzePhrases, setPref, getPref } from "../lib/kelimeCantasi";
 import "../styles/AtelierTab.css";
 import { atelierDraftKey, readAtelierDraft, writeAtelierDraft, acknowledgeAtelierDraft } from "../lib/atelierDraft";
+const ExerciseWorkshop = lazy(() => import("./ExerciseWorkshop"));
 
 /* ── SABİTLER ── */
 const ATELIER_TABS = { ILHAM: "ilham", SOHBET: "sohbet", KOC: "koc" };
@@ -17,12 +18,30 @@ const ILHAM_NOTES = [
 ];
 
 
-export default function AtelierTab({ workId, userId }) {
+export default function AtelierTab({ workId, userId, ...props }) {
   if (!workId || !userId) return <p role="status">Atölye için oturum ve eser bilgisi gerekiyor.</p>;
-  return <AtelierWorkspace key={atelierDraftKey(userId, workId)} workId={workId} userId={userId} />;
+  return <AtelierViews key={atelierDraftKey(userId, workId)} workId={workId} userId={userId} {...props} />;
 }
 
-function AtelierWorkspace({ workId, userId }) {
+function AtelierViews({ workId, userId, ...props }) {
+  const [opened, setOpened] = useState(false);
+  const [legacyVisible, showLegacy] = useState(false);
+  useEffect(() => { if (props.visible) setOpened(true); }, [props.visible]);
+  const showTools = () => showLegacy(true);
+  return <>
+    {(opened || props.visible) && <Suspense fallback={!legacyVisible && <p role="status">Yazı Atölyesi yükleniyor…</p>}>
+      <ExerciseWorkshop userId={userId} {...props} legacyVisible={legacyVisible} showTools={showTools} />
+    </Suspense>}
+    <div hidden={!legacyVisible}>
+      <div className="wx-workshop wx-legacy-nav">
+        <button type="button" className="wx-text-button" onClick={() => showLegacy(false)}>← Yazı Atölyesi</button>
+      </div>
+      <AtelierWorkspace workId={workId} userId={userId} showLegacy={showLegacy} />
+    </div>
+  </>;
+}
+
+function AtelierWorkspace({ workId, userId, showLegacy }) {
   const key = atelierDraftKey(userId, workId);
   const [initial] = useState(() => { try { return readAtelierDraft(localStorage, key); } catch { return { title: "", text: "", noteId: null, error: "Yerel taslak okunamadı. Tarayıcı depolamasını kontrol edin." }; } });
   const [draft, setDraft] = useState(initial);
@@ -46,10 +65,13 @@ function AtelierWorkspace({ workId, userId }) {
   const { tab, setTab, liveAlert, coachNotes, setCoachNotes, coachEnabled, setCoachEnabled } = useWritingHints(text);
   useEffect(() => {
     window.__acbTourTrigger = window.__acbTourTrigger || {};
-    const prepare = target => { setTab(target === "atelier-bag" ? ATELIER_TABS.SOHBET : target === "atelier-compass" ? ATELIER_TABS.KOC : ATELIER_TABS.ILHAM); };
+    const prepare = target => {
+      showLegacy(true);
+      setTab(target === "atelier-bag" ? ATELIER_TABS.SOHBET : target === "atelier-compass" ? ATELIER_TABS.KOC : ATELIER_TABS.ILHAM);
+    };
     window.__acbTourTrigger.prepareAtelierTool = prepare;
     return () => { if (window.__acbTourTrigger.prepareAtelierTool === prepare) delete window.__acbTourTrigger.prepareAtelierTool; };
-  }, [setTab]);
+  }, [setTab, showLegacy]);
   /* Rutin zamanlayıcı */
   const [routine, setRoutine] = useState({
     mode: "sprint",

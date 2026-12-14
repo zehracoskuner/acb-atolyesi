@@ -7,16 +7,19 @@ import crypto          from "crypto";
 import dns             from "dns/promises";
 import passport        from "passport";
 import { OAuth2Client } from "google-auth-library";
+import rateLimit from "express-rate-limit";
 import User            from "../models/User.js";
 import { humanAccounts, isHumanAccount } from "../config/accountTypes.js";
 import { ensureIdentity } from "../middlewares/ensureAuth.js";
 import { TERMS_VERSION, termsStatus, validateTermsAcceptance, newTermsAcceptance } from "../config/terms.js";
-import { googleUpsert } from "../utils/googleUpsert.js";
-import { sendVerificationEmail, sendPasswordResetEmail, sendEmailVerifyOtp } from "../services/emailService.js";
+import { confirmGoogleLinkPassword, googleError, googleUpsert, hasGoogleIdentity, linkGoogleIdentity } from "../utils/googleUpsert.js";
+import { sendVerificationEmail, sendEmailVerifyOtp } from "../services/emailService.js";
+import { requestPasswordReset, resetPassword } from "../services/passwordRecovery.js";
 import "dotenv/config";
 import { authLimiter, registerLimiter, verificationLimiter } from "../middlewares/rateLimiter.js";
 
-import { createWebSession, createNativeSession, revokeWebSession, startGoogleSession, verifyGoogleSession } from "../services/authSession.js";
+import { accountErasureWitness, erasureWitnessAccount, authorizeGoogleLinkSession, cookieOptions, createWebSession, createNativeSession, matchesGoogleLinkSession, requestSession,
+  passwordFingerprint, revokeWebSession, startGoogleLinkSession, startGoogleSession, verifyGoogleSession } from "../services/authSession.js";
 
 const router   = Router();
 router.use((req, res, next) => {
@@ -31,9 +34,8 @@ router.use(['/verify-email-otp', '/reset-password'], authLimiter);
 router.use(['/send-verify-otp', '/forgot-password'], registerLimiter);
 router.use('/resend-verification', verificationLimiter);
 router.post("/logout", async (req, res) => {
-  const header = req.headers?.authorization || "";
-  await revokeWebSession(req.cookies?.token || (header.startsWith("Bearer ") ? header.slice(7) : undefined));
-  res.clearCookie("token", { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/" });
+  await revokeWebSession(requestSession(req, { ignoreExpiration: true })?.token);
+  res.clearCookie('token', cookieOptions());
   res.set("Cache-Control", "no-store");
   res.json({ ok: true });
 });
@@ -43,6 +45,9 @@ const SITE_URL =
   process.env.SITE_URL ||
   process.env.CLIENT_URL ||
   (process.env.NODE_ENV === "production" ? "https://xn--acbatlyesi-icb.com" : "http://localhost:5173");
+
+const googleReauthLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 5, keyGenerator: req => req.user.id,
+  standardHeaders: true, legacyHeaders: false, message: { message: 'Çok fazla doğrulama isteği. Biraz sonra tekrar dene.' } });
 
 passport.serializeUser((user, done) => done(null, isHumanAccount(user) ? user._id : false));
 passport.deserializeUser(async (id, done) => {
@@ -203,6 +208,7 @@ router.post("/login", async (req, res) => {
         avatarUrl:       user.avatarUrl,
         emailVerified:   user.emailVerified,
         hasPassword:     !!user.sifreHash,
+        googleLinked:    hasGoogleIdentity(user),
         authProvider:    user.authProvider,
         birthYear: user.birthYear,
         profileComplete: user.profileComplete && Number.isInteger(user.birthYear),
@@ -456,112 +462,81 @@ router.post("/verify-email-otp", async (req, res) => {
    POST /api/auth/forgot-password
 ═══════════════════════════════════════════ */
 router.post("/forgot-password", async (req, res) => {
-  try {
-    const { email } = req.body;
-    const user = await User.findOne({ email, ...humanAccounts });
-
-    if (user) {
-      const otp        = String(crypto.randomInt(100000, 1000000));
-      const otpExpires = new Date(Date.now() + 15 * 60 * 1000); // 15 dakika
-
-      await User.findByIdAndUpdate(
-        user._id,
-        { $set: { passwordResetOtp: otp, passwordResetOtpExpires: otpExpires } },
-        { runValidators: false }
-      );
-
-      sendPasswordResetEmail(email, otp, req.body.client).catch(console.error);
-    }
-
-    return res.json({ message: "Eğer bu e-posta kayıtlıysa sıfırlama kodu gönderildi." });
-  } catch (err) {
-    console.error("forgot-password hatası:", err);
-    return res.status(500).json({ message: "Sunucu hatası." });
-  }
+  res.set('Cache-Control', 'no-store');
+  await requestPasswordReset(req.body?.email, req.body?.client);
+  res.json({ message: 'Adres şifre sıfırlamaya uygunsa e-postana bir kod gelecek.' });
 });
 
 /* ═══════════════════════════════════════════
    POST /api/auth/reset-password
 ═══════════════════════════════════════════ */
 router.post("/reset-password", async (req, res) => {
+  res.set('Cache-Control', 'no-store');
   try {
-    const { token, email, otp, newPassword } = req.body;
-    if ((email !== undefined && typeof email !== 'string') ||
-        (otp !== undefined && (typeof otp !== 'string' || !/^\d{6}$/.test(otp))) ||
-        (token !== undefined && typeof token !== 'string') || typeof newPassword !== 'string') {
-      return res.status(400).json({ message: "Geçersiz sıfırlama isteği." });
+    const { email, otp, newPassword } = req.body || {};
+    if (typeof newPassword !== 'string' || newPassword.length < 6 || Buffer.byteLength(newPassword) > 72) {
+      return res.status(400).json({ message: 'Şifre en az 6 karakter ve en fazla 72 bayt olmalı.' });
     }
-
-    if (!newPassword)
-      return res.status(400).json({ message: "Yeni şifre gerekli." });
-    if (newPassword.length < 6)
-      return res.status(400).json({ message: "Şifre en az 6 karakter olmalı." });
-
-    let user;
-
-    if (email && otp) {
-      // OTP flow (mobil / deep-link olmadan)
-      user = await User.findOne({
-        ...humanAccounts,
-        email,
-        passwordResetOtp:        otp,
-        passwordResetOtpExpires: { $gt: new Date() },
-      });
-      if (!user)
-        return res.status(400).json({ message: "Geçersiz veya süresi dolmuş kod." });
-    } else if (token) {
-      // Eski bağlantı flow'u (geriye dönük uyumluluk)
-      user = await User.findOne({
-        ...humanAccounts,
-        passwordResetToken:   token,
-        passwordResetExpires: { $gt: new Date() },
-      });
-      if (!user)
-        return res.status(400).json({ message: "Geçersiz veya süresi dolmuş bağlantı." });
-    } else {
-      return res.status(400).json({ message: "Doğrulama kodu veya bağlantı gerekli." });
+    if (typeof email !== 'string' || typeof otp !== 'string' || !/^\d{6}$/.test(otp) ||
+        !await resetPassword(email, otp, newPassword)) {
+      return res.status(400).json({ code: 'RESET_CODE_INVALID', message: 'Kod geçersiz, süresi dolmuş veya deneme sınırına ulaşılmış. Gerekirse daha sonra yeni kod iste.' });
     }
-
-    const hashedNewPassword = await bcrypt.hash(newPassword, 12);
-    const updateData = {
-      $set:   { sifreHash: hashedNewPassword },
-      $unset: {
-        passwordResetToken:      "",
-        passwordResetExpires:    "",
-        passwordResetOtp:        "",
-        passwordResetOtpExpires: "",
-      },
-    };
-
-    if (user.authProvider === "google")
-      updateData.$set.authProvider = "both";
-
-    const credential = email && otp
-      ? { passwordResetOtp: otp, passwordResetOtpExpires: { $gt: new Date() } }
-      : { passwordResetToken: token, passwordResetExpires: { $gt: new Date() } };
-    const result = await User.updateOne({ _id: user._id, ...credential }, updateData, { runValidators: false });
-    if (!result.modifiedCount) return res.status(400).json({ message: "Geçersiz veya süresi dolmuş kod." });
-
-    return res.json({ message: "Şifren başarıyla güncellendi." });
+    return res.json({ message: 'Şifren güncellendi. Yeniden giriş yapabilirsin.' });
   } catch (err) {
-    console.error("reset-password hatası:", err);
-    return res.status(500).json({ message: "Sunucu hatası." });
+    console.error('Şifre sıfırlama işlemi tamamlanamadı:', err.name);
+    return res.status(500).json({ message: 'Şifre sıfırlanamadı. Daha sonra yeniden dene.' });
   }
 });
 
 /* ═══════════════════════════════════════════
    Google OAuth
 ═══════════════════════════════════════════ */
-router.get("/google", startGoogleSession,
-  (req, res, next) => passport.authenticate("google", { scope: ["profile", "email"], session: false, state: req.googleState })(req, res, next)
-);
+const beginGoogleAuthorization = (req, res, next) => passport.authenticate('google', {
+  scope: ['profile', 'email'], session: false, state: req.googleState,
+  ...(req.googleLink && { prompt: 'select_account' }),
+})(req, res, next);
 
-router.get("/google/callback", verifyGoogleSession,
-  passport.authenticate("google", { session: false, failureRedirect: SITE_URL + "/login?error=google" }),
-  async (req, res) => {
-    await createWebSession(req, res, req.user, req.rememberMe);
-    return res.redirect(SITE_URL + "/auth/callback");
-  }
+const googleReply = (res, error) => {
+  const known = Number.isInteger(error.status) && typeof error.code === 'string' && error.code.startsWith('GOOGLE_');
+  if (!known) console.error('Google kimlik işlemi tamamlanamadı:', error.name);
+  return res.status(known ? error.status : 500).json({
+    ...(known && { code: error.code }), message: known ? error.message : 'Google işlemi tamamlanamadı. Yeniden dene.',
+  });
+};
+
+router.get('/google', startGoogleSession, beginGoogleAuthorization);
+router.post('/google/link/start', authLimiter, ensureIdentity, googleReauthLimiter, async (req, res) => {
+  if (!req.webSession) return res.status(403).json({ message: 'Google bağlamak için web oturumunla giriş yap.' });
+  try {
+    const user = await confirmGoogleLinkPassword(req.user.id, req.body?.currentPassword);
+    return startGoogleLinkSession(req, res, user);
+  } catch (error) { return googleReply(res, error); }
+});
+router.get('/google/link/authorize', ensureIdentity, authorizeGoogleLinkSession, beginGoogleAuthorization);
+
+router.get('/google/callback', verifyGoogleSession,
+  (req, res, next) => req.googleLink ? ensureIdentity(req, res, next) : next(),
+  (req, res, next) => passport.authenticate('google', { session: false }, async (error, identity) => {
+    const link = req.googleLink;
+    try {
+      if (error || !identity) throw error || new Error('Google authorization cancelled');
+      if (link) {
+        if (!matchesGoogleLinkSession(req, link)) throw new Error('Google link session changed');
+        const user = await User.findOne({ _id: req.user.id, ...humanAccounts });
+        if (!user?.sifreHash || passwordFingerprint(user) !== link.fingerprint) throw new Error('ACB credential changed');
+        await linkGoogleIdentity(user, identity.googleId);
+        return res.redirect(SITE_URL + '/ayarlar?google=linked');
+      }
+      const user = await googleUpsert(identity);
+      await createWebSession(req, res, user, req.rememberMe);
+      return res.redirect(SITE_URL + '/auth/callback');
+    } catch (err) {
+      if (link) return res.redirect(SITE_URL + '/ayarlar?google=' + (err.code === 'GOOGLE_IDENTITY_CONFLICT' ? 'conflict' : 'retry'));
+      const reason = err.code === 'GOOGLE_LINK_REQUIRED' ? 'google-link-required'
+        : err.code === 'GOOGLE_IDENTITY_CONFLICT' ? 'google-conflict' : 'google';
+      return res.redirect(SITE_URL + '/login?error=' + reason);
+    }
+  })(req, res, next)
 );
 
 /* ═══════════════════════════════════════════
@@ -573,6 +548,7 @@ router.get("/me", ensureIdentity, async (req, res) => {
     if (!user) return res.status(404).json({ message: "Kullanıcı bulunamadı." });
 
     return res.json({
+      erasureWitness: accountErasureWitness(user._id),
       user: {
         _id:             user._id,
         kullaniciAdi:    user.kullaniciAdi,
@@ -580,6 +556,7 @@ router.get("/me", ensureIdentity, async (req, res) => {
         avatarUrl:       user.avatarUrl,
         emailVerified:   user.emailVerified,
         hasPassword:     !!user.sifreHash,
+        googleLinked:    hasGoogleIdentity(user),
         authProvider:    user.authProvider,
         birthYear: user.birthYear,
         profileComplete: user.profileComplete && Number.isInteger(user.birthYear),
@@ -594,35 +571,55 @@ router.get("/me", ensureIdentity, async (req, res) => {
   }
 });
 
+const erasureStatusLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 100, standardHeaders: true, legacyHeaders: false });
+router.post('/account-erasure-status', erasureStatusLimiter, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const id = erasureWitnessAccount(req.body?.proof);
+  if (!id) return res.status(400).json({ message: 'Cihazdaki silme doğrulama kaydı geçersiz.' });
+  try {
+    return res.json({ deleted: !(await User.exists({ _id: id, ...humanAccounts }).read('primary').readConcern('majority')) });
+  } catch {
+    return res.status(503).json({ message: 'Hesap durumu doğrulanamadı.' });
+  }
+});
+
 /* ═══════════════════════════════════════════
    POST /api/auth/google/mobile
    Flutter Google Sign-In → idToken doğrulama
 ═══════════════════════════════════════════ */
+async function verifiedMobileGoogleIdentity(idToken) {
+  if (typeof idToken !== 'string' || !idToken || idToken.length > 8192) {
+    throw googleError(400, 'GOOGLE_TOKEN_REQUIRED', 'Google kimliği gerekli.');
+  }
+  const audience = process.env.GOOGLE_CLIENT_ID;
+  if (!audience) throw new Error('GOOGLE_CLIENT_ID is required');
+  try {
+    const ticket = await gClient.verifyIdToken({ idToken, audience });
+    const payload = ticket.getPayload();
+    if (!hasGoogleIdentity({ googleId: payload?.sub })) throw new Error('Missing Google subject');
+    return { googleId: payload.sub, email: payload.email, emailVerified: payload.email_verified,
+      hostedDomain: payload.hd, avatarUrl: payload.picture || '' };
+  } catch {
+    throw googleError(401, 'GOOGLE_TOKEN_INVALID', 'Google kimliği doğrulanamadı. Tekrar Google ile devam et.');
+  }
+}
+
+router.post('/google/link/mobile', authLimiter, ensureIdentity, googleReauthLimiter, async (req, res) => {
+  try {
+    const user = await confirmGoogleLinkPassword(req.user.id, req.body?.currentPassword);
+    const identity = await verifiedMobileGoogleIdentity(req.body?.idToken);
+    await linkGoogleIdentity(user, identity.googleId);
+    res.json({ message: 'Google hesabın bağlandı.' });
+  } catch (error) {
+    // A rejected Google proof must not look like an expired ACB session to native clients.
+    return googleReply(res, error.code === 'GOOGLE_TOKEN_INVALID'
+      ? googleError(400, error.code, error.message) : error);
+  }
+});
+
 router.post("/google/mobile", async (req, res) => {
   try {
-    const { idToken } = req.body;
-    if (!idToken)
-      return res.status(400).json({ message: "idToken gerekli." });
-
-    let payload;
-    try {
-      const ticket = await gClient.verifyIdToken({
-        idToken,
-        audience: process.env.GOOGLE_CLIENT_ID,
-      });
-      payload = ticket.getPayload();
-    } catch {
-      return res.status(401).json({ message: "Geçersiz Google token." });
-    }
-
-    const email     = payload.email;
-    const googleId  = payload.sub;
-    const avatarUrl = payload.picture || "";
-
-    if (!email)
-      return res.status(400).json({ message: "Google hesabından e-posta alınamadı." });
-
-    const user  = await googleUpsert({ email, googleId, avatarUrl });
+    const user = await googleUpsert(await verifiedMobileGoogleIdentity(req.body?.idToken));
     const token = await createNativeSession(user);
     res.set("Cache-Control", "no-store");
 
@@ -635,6 +632,7 @@ router.post("/google/mobile", async (req, res) => {
         avatarUrl:       user.avatarUrl,
         emailVerified:   user.emailVerified,
         hasPassword:     !!user.sifreHash,
+        googleLinked:    hasGoogleIdentity(user),
         authProvider:    user.authProvider,
         birthYear: user.birthYear,
         profileComplete: user.profileComplete && Number.isInteger(user.birthYear),
@@ -644,10 +642,7 @@ router.post("/google/mobile", async (req, res) => {
         role:            user.role,
       },
     });
-  } catch (err) {
-    console.error("google/mobile hatası:", err);
-    return res.status(500).json({ message: "Sunucu hatası." });
-  }
+  } catch (err) { return googleReply(res, err); }
 });
 
 // Authenticated legacy/returning users explicitly accept; repeat requests keep the first time.

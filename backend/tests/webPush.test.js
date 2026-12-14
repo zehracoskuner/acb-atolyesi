@@ -31,11 +31,15 @@ describe('Web Push boundaries', () => {
     let pending;
     handlers.push({ data: { json: () => ({ notificationId: 'a'.repeat(24), url: 'https://evil.test', body: 'secret' }) }, waitUntil: promise => { pending = promise; } });
     await pending;
-    expect(showNotification.mock.calls[0][1]).toMatchObject({ data: { url: '/bildirimler' }, tag: `acb-${'a'.repeat(24)}` });
+    const id = 'a'.repeat(24);
+    const { data } = showNotification.mock.calls[0][1];
+    expect(showNotification.mock.calls[0][1]).toMatchObject({ data: { notificationId:id }, tag: `acb-${id}` });
     expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ sound: true }));
     expect(background).toHaveBeenCalledWith(expect.objectContaining({ sound: false }));
     self.clients.matchAll.mockResolvedValue([]);
-    handlers.notificationclick({ notification: { close: vi.fn() }, waitUntil: promise => { pending = promise; } });
+    handlers.notificationclick({ notification: { data, close: vi.fn() }, waitUntil: promise => { pending = promise; } });
+    await pending; expect(openWindow).toHaveBeenCalledWith(`https://atelier.test/bildirimler?open=${id}`);
+    handlers.notificationclick({ notification: { data:{ notificationId:'https://evil.test' }, close: vi.fn() }, waitUntil: promise => { pending = promise; } });
     await pending; expect(openWindow).toHaveBeenCalledWith('https://atelier.test/bildirimler');
   });
 });

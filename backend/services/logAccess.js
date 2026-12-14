@@ -3,6 +3,8 @@ import Work from "../models/Work.js";
 import { matureFilter, readerContext } from './matureAccess.js';
 import { hasBlockedCharacter } from "./publicCharacter.js";
 
+export const visibleJournal = { moderationHold: { $ne: true } };
+
 export function logWorkPopulation(viewerId) {
   return { path: 'relatedWork', select: '_id title coverImage', match: { ...matureFilter(), $or: [
     { status: 'published', isAnonymous: { $ne: true } },
@@ -18,7 +20,7 @@ export async function validateLogWork(id, viewerId) {
 }
 
 export async function canReadLog(log, viewerId) {
-  if (!log) return false;
+  if (!log || log.moderationHold) return false;
   const viewer = readerContext.getStore();
   if (viewerId && String(viewer?.id) === String(viewerId) && hasBlockedCharacter(viewer, log.author)) return false;
   if (log.visibility === "public") return true;

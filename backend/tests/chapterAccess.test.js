@@ -517,11 +517,12 @@ describe("Anonim yayının kaldırılması ve eski eserlerin gizliliği", () => 
     db.users[A].kullaniciAdi = "EskiEserYazari";
     db.users[A].avatarUrl = "https://example.test/secret-avatar.png";
     db.users[B].kullaniciAdi = "NormalYazar";
-    vi.spyOn(Work, "create").mockImplementation(async (data) => {
+    vi.spyOn(User, "updateOne").mockImplementation(async ({ _id }) => ({ matchedCount: Number(Boolean(db.users[_id])) }));
+    vi.spyOn(Work, "create").mockImplementation(async ([data]) => {
       const work = new Work(data);
       await work.validate();
       await work.save();
-      return work;
+      return [work];
     });
   });
 

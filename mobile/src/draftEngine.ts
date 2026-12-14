@@ -7,6 +7,8 @@ export interface Draft {
   eligibleWordDelta: number; conflict?: Chapter;
   status?: string; reviewStatus?: string; hasUnpublishedChanges?: boolean; reviewNote?: string; order?: number;
   position?: EditorPosition;
+  exerciseTransfers?: string[];
+  backupReason?: 'exercise';
 }
 export interface DraftStorage { read(key: string): Promise<Draft | null>; write(key: string, draft: Draft): Promise<void> }
 export const draftKey = (userId: string, chapterId: string, workId?: string) => `draft:${userId}:${workId ? `${workId}:` : ''}${chapterId}`;
@@ -20,12 +22,13 @@ export function fromChapter(chapter: Chapter, userId: string, workId: string): D
     dirty: false, editedAt: Date.now(), eligibleWordDelta: 0, ...metadata(chapter) };
 }
 export function words(html: string) { return html.replace(/<[^>]+>/g, ' ').replace(/&[^;]+;/g, ' ').trim().split(/\s+/u).filter(Boolean).length; }
-export function reconcile(local: Draft, remote: Chapter, recovery = false): Draft {
-  if (!local.dirty) return { ...fromChapter(remote, local.userId, local.workId), position: local.position };
+export function reconcile(local: Draft, remote: Chapter): Draft {
+  if (!local.dirty) return { ...fromChapter(remote, local.userId, local.workId), position: local.position, exerciseTransfers: local.exerciseTransfers };
   // A response can be lost after the server committed a save. Identical content is safe to acknowledge.
   if (local.content === remote.content && local.title === remote.title)
-    return { ...fromChapter(remote, local.userId, local.workId), position: local.position };
-  if (recovery || local.conflict || local.baseRevision !== remote.revision) return { ...local, ...metadata(remote), conflict: remote };
+    return { ...fromChapter(remote, local.userId, local.workId), position: local.position, exerciseTransfers: local.exerciseTransfers };
+  if (local.conflict || local.baseRevision !== remote.revision)
+    return { ...local, ...metadata(remote), conflict: remote };
   return { ...local, ...metadata(remote), conflict: undefined };
 }
 // One serial disk/network queue per chapter; an acknowledgement never replaces edits made during a request.
@@ -40,6 +43,7 @@ export class DraftEngine {
   private disposed = false;
   private publication: Promise<void> | null = null;
   constructor(initial: Draft, private storage: DraftStorage, private send: (d: Draft) => Promise<Chapter>, private change: (d: Draft) => void = () => {}) { this.draft = initial; }
+  get syncing() { return this.inFlight !== null; }
   private commit(draft: Draft) {
     if (this.disposed) return Promise.resolve();
     this.draft = draft; this.localState = 'pending'; const sequence = ++this.diskSequence; this.change(draft);
@@ -54,7 +58,23 @@ export class DraftEngine {
     const delta = organic ? Math.max(0, words(content) - words(this.draft.content)) : 0;
     if (title === this.draft.title && content === this.draft.content) return this.disk;
     this.editSequence++;
-    return this.commit({ ...this.draft, title, content, dirty: title !== this.draft.baseTitle || content !== this.draft.baseContent, editedAt: Date.now(), eligibleWordDelta: this.draft.eligibleWordDelta + delta });
+    return this.commit({ ...this.draft, title, content, dirty: this.syncing || title !== this.draft.baseTitle || content !== this.draft.baseContent, editedAt: Date.now(), eligibleWordDelta: this.draft.eligibleWordDelta + delta });
+  }
+  async appendExercise(id: string, html: string) {
+    if (this.draft.exerciseTransfers?.includes(id)) return this.localState === 'failed' ? this.retryPersist() : this.persist();
+    if (this.disposed || this.recoveryPending || this.draft.conflict || this.publication || this.inFlight)
+      throw new Error('Bölümde açık bir kayıt veya sürüm işlemi var. Bölümü kontrol edip tekrar dene.');
+    await this.persist();
+    const previous = copyDraft(this.draft);
+    const revision = this.editSequence;
+    const key = draftKey(previous.userId, previous.chapterId, previous.workId);
+    await this.storage.write(`${key}:backup:exercise-${Date.now()}-${id}`, { ...previous, backupReason: 'exercise' });
+    if (this.draft.exerciseTransfers?.includes(id)) return this.persist();
+    if (this.disposed || this.recoveryPending || this.draft.conflict || this.inFlight || this.publication || revision !== this.editSequence || previous.baseRevision !== this.draft.baseRevision)
+      throw new Error('Yedek alınırken bölüm değişti. Güncel bölümü kontrol edip tekrar dene.');
+    this.editSequence++;
+    await this.commit({ ...this.draft, content: `${previous.content}${html}`, dirty: true, editedAt: Date.now(),
+      exerciseTransfers: [...(previous.exerciseTransfers || []), id] });
   }
   async persist() { let pending: Promise<void>; do { pending = this.disk; await pending; } while (pending !== this.disk); }
   retryPersist() { return this.commit(this.draft); }
@@ -66,7 +86,7 @@ export class DraftEngine {
   async refreshRemote(remote: Chapter) {
     if (this.inFlight) await this.inFlight.catch(() => {});
     if (remote.revision < this.draft.baseRevision) return;
-    await this.commit({ ...reconcile(this.draft, remote, this.recoveryPending), position: this.draft.position });
+    await this.commit({ ...reconcile(this.draft, remote), position: this.draft.position });
     this.recoveryPending = false;
   }
   async dispose() {
@@ -89,6 +109,10 @@ export class DraftEngine {
       if (this.disposed || this.recoveryPending || !sent.dirty || this.draft.conflict) return;
       try {
         const saved = await this.send(sent);
+        if (saved?._id !== sent.chapterId || !Number.isSafeInteger(saved.revision) || saved.revision < sent.baseRevision ||
+          typeof saved.title !== 'string' || typeof saved.content !== 'string') {
+          throw new Error('Bölümün sunucu kaydı doğrulanamadı.');
+        }
         const current = this.draft;
         const unchanged = current.title === sent.title && current.content === sent.content;
         // Track the submitted DOM as the comparison baseline. Harmless server HTML
@@ -102,7 +126,8 @@ export class DraftEngine {
         else throw error;
       }
     };
-    this.inFlight = task().finally(() => { this.inFlight = null; });
+    this.inFlight = task().finally(() => { this.inFlight = null; this.change(this.draft); });
+    this.change(this.draft);
     return this.inFlight;
   }
   publish(confirmed: { title: string; content: string }, send: (d: Draft) => Promise<Chapter>): Promise<void> {
@@ -132,7 +157,7 @@ export class DraftEngine {
     if (!remote) return;
     // Archive both versions before explicit replacement; do not silently drop either text.
     await this.storage.write(`${draftKey(this.draft.userId, this.draft.chapterId, this.draft.workId)}:backup:${Date.now()}`, copyDraft(this.draft));
-    const fresh = fromChapter(remote, this.draft.userId, this.draft.workId);
+    const fresh = { ...fromChapter(remote, this.draft.userId, this.draft.workId), exerciseTransfers: this.draft.exerciseTransfers };
     await this.commit(choice === 'remote' ? fresh : { ...fresh, title: this.draft.title,
       content: choice === 'merge' ? merged ?? this.draft.content : this.draft.content, dirty: true });
   }

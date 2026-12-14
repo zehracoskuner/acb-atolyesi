@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { apiGet, apiPatch } from '../lib/api';
+import { meetupBetaChoices, meetupBetaQuestions } from '../../../shared/liveWritingOrganization.js';
 import '../styles/Support.css';
 const statuses = { new: 'Yeni', reviewing: 'İnceleniyor', closed: 'Tamamlandı' };
 export default function AdminFeedback({ onRefresh }) {
@@ -35,6 +36,8 @@ export default function AdminFeedback({ onRefresh }) {
         <div className="adm-section-head"><h3>{item.subject}</h3><span>{item.kind === 'suggestion' ? 'Öneri' : 'Şikâyet'} · {statuses[item.status]}</span></div>
         <p className="admin-feedback-meta">{item.author?.kullaniciAdi || 'Silinmiş hesap'} · {item.author?.email} · {new Date(item.createdAt).toLocaleString('tr-TR')}</p>
         <p className="admin-feedback-message">{item.message}</p>
+        {item.workshopAnswers && <dl>{Object.entries(item.workshopAnswers).map(([key, value]) =>
+          <div key={key}><dt>{meetupBetaQuestions[key]}</dt><dd>{meetupBetaChoices[value]}</dd></div>)}</dl>}
         <div className="adm-btn-row">
           {item.status !== 'reviewing' && <button className="adm-btn" disabled={!!busy} onClick={() => update(item._id, 'reviewing')}>İncelemeye al</button>}
           {item.status !== 'closed' && <button className="adm-btn" disabled={!!busy} onClick={() => update(item._id, 'closed')}>Tamamlandı olarak işaretle</button>}

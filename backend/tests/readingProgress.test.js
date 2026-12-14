@@ -33,4 +33,25 @@ describe('Reading progress isolation and persistence',()=>{
  it('serializes chapter saves',async()=>{let release;fetch.mockImplementationOnce(()=>new Promise(resolve=>{release=()=>resolve({ok:true,json:async()=>({ok:true})});}));const first=track('w','c1',1,'First',80,state.user);await vi.waitFor(()=>expect(release).toBeTypeOf('function'));const second=track('w','c2',2,'Second',0,state.user);expect(fetch).toHaveBeenCalledTimes(1);release();await Promise.all([first,second]);expect(JSON.parse(fetch.mock.calls[1][1].body)).toMatchObject({chapterId:'c2',scrollPosition:0});});
  it('clears the actual local key and scopes server deletion',async()=>{await track('w','c',1,'Chapter',40,null);await clear('w',null);expect(await get('w',null)).toBeNull();await clear('w',state.user);expect(apiDelete).toHaveBeenCalledWith('/reading-progress/w');});
  it('uses newer server progress over an old offline copy',async()=>{fetch.mockRejectedValueOnce(new Error('offline'));await track('w','old',1,'Old',20,state.user);fetch.mockResolvedValueOnce({ok:true,json:async()=>({found:true,chapterId:'new',updatedAt:new Date(Date.now()+10000).toISOString()})});expect((await get('w',state.user)).chapterId).toBe('new');});
+ it('does not restore progress cleared while the browser was offline', async () => {
+   fetch.mockRejectedValueOnce(new Error('offline'));
+   await track('w', 'old', 1, 'Old', 20, state.user, 100);
+   fetch.mockClear();
+   fetch.mockResolvedValue({ ok: true, json: async () => ({ found: false, clearedAt: 200 }) });
+   await sync();
+   expect(fetch).toHaveBeenCalledTimes(1);
+   expect(fetch.mock.calls[0][1].method).toBeUndefined();
+   fetch.mockRejectedValueOnce(new Error('offline again'));
+   expect(await get('w', state.user)).toBeNull();
+ });
+ it('shows a newer unsynced position and discards a rejected older upload receipt', async () => {
+   fetch.mockRejectedValueOnce(new Error('offline'));
+   await track('w', 'newer', 2, 'Newer', 30, state.user, 300);
+   fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ found: false, clearedAt: 200 }) });
+   expect(await get('w', state.user)).toMatchObject({ chapterId: 'newer' });
+   fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true, stale: true }) });
+   await track('w', 'newer', 2, 'Newer', 35, state.user, 300);
+   fetch.mockRejectedValueOnce(new Error('offline again'));
+   expect(await get('w', state.user)).toBeNull();
+ });
 });

@@ -1,21 +1,28 @@
 import readerAccess from "../middlewares/readerAccess.js";
 // routes/user.js
 import express from "express";
+import rateLimit from 'express-rate-limit';
 import emailChange from "./emailChange.js";
 import bcrypt from "bcryptjs";
 import User from "../models/User.js";
 import Work from "../models/Work.js";
 import Chapter from "../models/Chapter.js";
+import { eraseAccount } from "../services/accountDeletion.js";
+import { requestDeletionProof } from '../services/accountDeletionProof.js';
+import { cookieOptions } from "../services/authSession.js";
 import { serializeWorkAuthor } from "../services/publicWork.js";
 import ReadingList from "../models/ReadingList.js";
 import ensureAuth from "../middlewares/ensureAuth.js";
 import uploadOrigin from "../middlewares/uploadOrigin.js";
 import { uploadLimiter } from "../middlewares/rateLimiter.js";
+import { UploadRateStore } from '../services/uploadRateStore.js';
 import upload from "../config/cloudinary.js";
 import { withImageChange } from "../services/imageAssets.js";
 import { updateWritingStreak } from "../utils/streak.js";
 import { readCoachPreference } from "../services/developmentConsent.js";
+import { notePlainText } from "../utils/richNote.js";
 import { DEVELOPMENT_COACH_LAUNCH_ENABLED } from "../../shared/features.js";
+import { hasGoogleIdentity } from "../utils/googleUpsert.js";
 
 const router = express.Router();
 router.use(readerAccess);
@@ -26,6 +33,31 @@ router.post(["/avatar", "/banner"], uploadLimiter, uploadOrigin);
 
 // Tüm rotalar giriş gerektirir
 router.use(ensureAuth);
+
+router.get("/chapter-ai-consent", async (req, res) => {
+  try {
+    const user = await User.findById(req.user.id).select("chapterAiConsentAt").lean();
+    if (!user) return res.status(404).json({ message: "Kullanıcı bulunamadı." });
+    return res.json({ enabled: Boolean(user.chapterAiConsentAt) });
+  } catch {
+    return res.status(503).json({ message: "Bölüm okuma izni yüklenemedi." });
+  }
+});
+
+router.patch("/chapter-ai-consent", async (req, res) => {
+  const { enabled } = req.body ?? {};
+  if (typeof enabled !== "boolean") return res.status(400).json({ message: "Geçersiz bölüm okuma izni." });
+  try {
+    const update = enabled
+      ? { $set: { chapterAiConsentAt: new Date() } }
+      : { $unset: { chapterAiConsentAt: 1 } };
+    const result = await User.updateOne({ _id: req.user.id }, update);
+    if (!result.matchedCount) return res.status(404).json({ message: "Kullanıcı bulunamadı." });
+    return res.json({ enabled });
+  } catch {
+    return res.status(503).json({ message: "Bölüm okuma izni kaydedilemedi." });
+  }
+});
 
 router.get("/development-coach", async (req, res) => {
   try { res.json({ preference: await readCoachPreference(req.user.id) }); }
@@ -51,12 +83,13 @@ router.get("/profile", async (req, res) => {
     const user = await User.findById(req.user.id).select("-sifreHash -password -emailVerifyToken -emailVerifyExpires -emailVerifyOtp -emailVerifyOtpExpires -passwordResetToken -passwordResetExpires -passwordResetOtp -passwordResetOtpExpires");
     if (!user) return res.status(404).json({ message: "Kullanıcı bulunamadı." });
 
-    const works = await Work.find({ user: req.user.id });
+    const works = await Work.find({ user: req.user.id }).select("status likeCount").lean();
     const stats = {
       totalWorks: works.length,
-      totalWords: works.reduce((sum, w) => sum + (w.totalWords || 0), 0),
-      totalViews: works.reduce((sum, w) => sum + (w.stats?.views || 0), 0),
-      totalLikes: 0,
+      publishedWorks: works.filter(work => work.status === "published").length,
+      totalWords: null,
+      totalViews: null,
+      totalLikes: works.reduce((total, work) => total + (work.likeCount ?? 0), 0),
     };
 
     const userObj = user.toObject();
@@ -199,9 +232,12 @@ router.patch("/set-password", async (req, res) => {
       });
     }
 
+    if (!hasGoogleIdentity(user)) {
+      return res.status(400).json({ message: "İlk şifreni doğrulanmış e-posta adresinle şifre sıfırlama ekranından belirle." });
+    }
     const hashed = await bcrypt.hash(newPassword, 12);
     const changed = await User.updateOne(
-      { _id: req.user.id, sifreHash: null },
+      { _id: req.user.id, sifreHash: null, googleId: user.googleId },
       { $set: { sifreHash: hashed, authProvider: "both" } }
     );
     if (!changed.modifiedCount) return res.status(409).json({ message: "Şifren bu sırada değişti. Yeniden giriş yap." });
@@ -244,18 +280,23 @@ router.get("/works", async (req, res) => {
       .populate("user", "_id kullaniciAdi avatarUrl").sort({ updatedAt: -1 });
 
     // Owner-only summaries: publication and private working/review versions are distinct.
-    const chapters = await Chapter.find({ work: { $in: works.map(w => w._id) } })
-      .select('work status reviewStatus hasUnpublishedChanges updatedAt').lean();
+    const includeMetrics = req.query.metrics === "1";
+    const fields = 'work status reviewStatus hasUnpublishedChanges updatedAt' + (includeMetrics ? ' content draftContent.content' : '');
     const summaries = new Map();
-    const publishedIds = new Set(works.flatMap(w => (w.publishedChapterIds || []).map(String)));
-    for (const chapter of chapters) {
+    const publishedIds = new Map(works.map(work => [String(work._id), new Set((work.publishedChapterIds || []).map(String))]));
+    const chapters = Chapter.find({ work: { $in: works.map(w => w._id) } }).select(fields).lean().cursor();
+    for await (const chapter of chapters) {
       const key = String(chapter.work);
-      const summary = summaries.get(key) || { chapterCount: 0, pendingReviewCount: 0, rejectedCount: 0, unpublishedChangesCount: 0, lastEdited: null };
-      if (chapter.status === 'published' && publishedIds.has(String(chapter._id))) summary.chapterCount++;
+      const summary = summaries.get(key) || { chapterCount: 0, pendingReviewCount: 0, rejectedCount: 0, unpublishedChangesCount: 0, lastEdited: null, words: 0 };
+      if (chapter.status === 'published' && publishedIds.get(key)?.has(String(chapter._id))) summary.chapterCount++;
       if (chapter.status === 'pending_review' || chapter.reviewStatus === 'pending_review') summary.pendingReviewCount++;
       if (chapter.status === 'rejected' || chapter.reviewStatus === 'rejected') summary.rejectedCount++;
       if (chapter.hasUnpublishedChanges) summary.unpublishedChangesCount++;
       if (!summary.lastEdited || chapter.updatedAt > summary.lastEdited) summary.lastEdited = chapter.updatedAt;
+      if (includeMetrics) {
+        const prose = notePlainText(chapter.draftContent?.content ?? chapter.content ?? '').normalize('NFC');
+        summary.words += prose.match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu)?.length ?? 0;
+      }
       summaries.set(key, summary);
     }
 
@@ -270,15 +311,15 @@ router.get("/works", async (req, res) => {
       color:       w.color,
       genres:      w.universe?.genres || [],
       status:      w.status || "draft",   // modeldeki gerçek status
-      totalWords:  w.totalWords || 0,
+      totalWords:  includeMetrics ? (summaries.get(String(w._id))?.words ?? 0) : null,
       chapterCount: summaries.get(String(w._id))?.chapterCount || 0,
       pendingReviewCount: summaries.get(String(w._id))?.pendingReviewCount || 0,
       rejectedCount: summaries.get(String(w._id))?.rejectedCount || 0,
       unpublishedChangesCount: summaries.get(String(w._id))?.unpublishedChangesCount || 0,
       stats: {
         chapterCount: summaries.get(String(w._id))?.chapterCount || 0,
-        totalWords:   w.totalWords || 0,
-        views:        w.stats?.views || 0,
+        totalWords:   includeMetrics ? (summaries.get(String(w._id))?.words ?? 0) : null,
+        views:        null,
       },
       updatedAt: summaries.get(String(w._id))?.lastEdited > w.updatedAt ? summaries.get(String(w._id)).lastEdited : w.updatedAt,
       createdAt: w.createdAt,
@@ -414,15 +455,25 @@ router.patch("/tour-complete", async (req, res) => {
 
 /* ─── 14. Hesap Sil ─── */
 // DELETE /api/user/account
+const deletionLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 8, keyGenerator: req => req.user.id,
+  store: new UploadRateStore('account-deletion:'), standardHeaders: true, legacyHeaders: false,
+  message: { message: 'Çok fazla onay isteği. Biraz sonra tekrar dene.' } });
+router.post('/account/confirmation', deletionLimiter, async (req, res) => {
+  try {
+    res.json(await requestDeletionProof(req.user.id, req.sessionHash, req.body || {}));
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ message: error.message });
+    console.error('Hesap silme onayı:', error.name);
+    res.status(503).json({ message: 'Silme onayı alınamadı. Biraz sonra tekrar dene.' });
+  }
+});
+
 router.delete("/account", async (req, res) => {
   try {
-    // İlgili tüm verileri de temizle
-    await Promise.all([
-      Work.deleteMany({ user: req.user.id }),
-      ReadingList.deleteMany({ owner: req.user.id }),
-      User.findByIdAndDelete(req.user.id),
-    ]);
-    res.json({ message: "Hesap ve tüm veriler silindi." });
+    if (!await eraseAccount(req.user.id, { sessionHash: req.sessionHash, grant: req.body?.grant }))
+      return res.status(403).json({ code: 'DELETION_CONFIRMATION_REQUIRED', message: 'Hesabını silmek için yeni bir doğrulama yap.' });
+    res.clearCookie("token", cookieOptions());
+    res.json({ deleted: true, message: "Hesap silindi." });
   } catch (err) {
     console.error("Hesap Silme Hatası:", err);
     res.status(500).json({ message: "Silinemedi." });

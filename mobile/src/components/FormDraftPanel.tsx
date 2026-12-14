@@ -1,8 +1,8 @@
-import { useRef } from 'react';
-import { ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { useRef, type RefObject } from 'react';
+import { ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import RenderHTML from 'react-native-render-html';
 import { RichEditor, type EditorHandle } from './RichEditor';
-import { Button, ErrorBox, useUI } from '../ui';
+import { Button, ErrorBox, TextAction, radii, spacing, useUI } from '../ui';
 import type { useFormDrafts } from '../useFormDrafts';
 import type { FormKind, FormValues } from '../formDraftEngine';
 
@@ -21,7 +21,9 @@ export function FormDraftPanel({ editor, characterNames = {}, actNames = {} }: {
   const { colors, styles } = useUI();
   const { width } = useWindowDimensions(); const draft = editor.engine?.draft;
   return <View style={{ gap: 12 }}>
-    {!!editor.engine && <Text accessibilityLiveRegion="polite" style={styles.muted}>{editor.engine.status}</Text>}
+    {!!editor.engine && <Text accessibilityLiveRegion="polite" style={[styles.metadata, {
+      color: editor.engine.diskError ? colors.error : draft?.conflict ? colors.warning : draft?.dirty ? colors.info : colors.success,
+    }]}>{editor.engine.status}</Text>}
     <ErrorBox error={editor.error}/>
     {!!editor.engine?.diskError && <Button title="Cihaz kaydını tekrar dene" onPress={() => { void editor.save(); }}/>}
     {draft?.conflict && <View style={styles.card}>
@@ -31,7 +33,7 @@ export function FormDraftPanel({ editor, characterNames = {}, actNames = {} }: {
         <Text style={styles.heading}>{version.label}</Text>
         {fields[draft.kind].map(field => <View key={field}>
           <Text style={styles.muted}>{labels[field]}</Text>
-          {field === 'body' || field === 'content' ? <RenderHTML contentWidth={width - 76} source={{ html: String(version.data[field]) }} defaultTextProps={{ selectable: true }} baseStyle={{ color: colors.ink, fontSize: 16 }}/>
+          {field === 'body' || field === 'content' ? <RenderHTML contentWidth={width - 76} source={{ html: String(version.data[field]) }} defaultTextProps={{ selectable: true }} baseStyle={{ color: colors.textPrimary, fontSize: 16 }}/>
             : <Text selectable style={styles.text}>{Array.isArray(version.data[field]) ? version.data[field].map(id => characterNames[id] || 'Kayıtlı karakter').join(', ')
               : field === 'act' ? actNames[String(version.data[field])] || version.data[field]
               : field === 'status' ? ({ idea: 'Fikir', drafting: 'Taslak', writing: 'Yazılıyor', done: 'Tamamlandı' } as Record<string, string>)[String(version.data[field])] || version.data[field]
@@ -43,13 +45,15 @@ export function FormDraftPanel({ editor, characterNames = {}, actNames = {} }: {
     </View>}
   </View>;
 }
-export function FormRichText({ initial, onChange, onBlur }: { initial: string; onChange: (html: string) => void; onBlur: () => void }) {
+export function FormRichText({ initial, onChange, onBlur, height = 380, editorRef }: { initial: string; onChange: (html: string) => void; onBlur: () => void; height?: number; editorRef?: RefObject<EditorHandle | null> }) {
   const { colors } = useUI();
-  const initialContent = useRef(initial); const editor = useRef<EditorHandle>(null);
-  return <View style={{ height: 380, borderWidth: 1, borderColor: colors.line, borderRadius: 12, overflow: 'hidden' }}>
+  const initialContent = useRef(initial); const ownRef = useRef<EditorHandle>(null); const editor = editorRef ?? ownRef;
+  return <View style={{ height, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.inputBorder, borderRadius: radii.control, overflow: 'hidden' }}>
     <RichEditor ref={editor} initial={initialContent.current} onChange={onChange} onBlur={onBlur}/>
-    <ScrollView horizontal keyboardShouldPersistTaps="always" style={{ maxHeight: 70 }} contentContainerStyle={{ padding: 8, gap: 8 }}>
-      {([['Kalın', 'bold', ''], ['İtalik', 'italic', ''], ['Başlık', 'formatBlock', 'h2'], ['Paragraf', 'formatBlock', 'p'], ['Liste', 'insertUnorderedList', ''], ['Geri al', 'undo', '']] as const).map(([label, command, value]) => <Button key={label} secondary title={label} onPress={() => editor.current?.command(command, value)}/>)}
+    <ScrollView horizontal keyboardShouldPersistTaps="always"
+      style={{ flexGrow: 0, backgroundColor: colors.navigationSurface, borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.divider }}
+      contentContainerStyle={{ paddingHorizontal: spacing.inset, columnGap: spacing.section }}>
+      {([['Kalın', 'bold', ''], ['İtalik', 'italic', ''], ['Başlık', 'formatBlock', 'h2'], ['Paragraf', 'formatBlock', 'p'], ['Liste', 'insertUnorderedList', ''], ['Geri al', 'undo', '']] as const).map(([label, command, value]) => <TextAction key={label} title={label} onPress={() => editor.current?.command(command, value)}/>)}
     </ScrollView>
   </View>;
 }

@@ -199,6 +199,7 @@ export default function ExplorePage() {
   const listRef = useRef(null);
   const term = query.trim();
   const searching = term.length >= 2;
+  const showSearchHelp = mode !== "characters" && term.length === 1;
 
   useEffect(() => { document.title = "Keşfet · ACB Atölyesi"; }, []);
   useEffect(() => {
@@ -221,7 +222,8 @@ export default function ExplorePage() {
 
   // Ignore late responses when the query/filter changes or the page unmounts.
   useEffect(() => {
-    const revision = ++searchRevision.current;
+    const requests = searchRevision;
+    const revision = ++requests.current;
     let current = true;
     if (mode === "characters" || (mode === "feed" && !searching)) return;
     setResults(emptyResults);
@@ -253,7 +255,7 @@ export default function ExplorePage() {
     }, searching ? 350 : 0);
     return () => {
       current = false;
-      if (searchRevision.current === revision) searchRevision.current++;
+      if (requests.current === revision) requests.current++;
       clearTimeout(timer);
     };
   }, [term, genre, searching, retry, mode]);
@@ -294,12 +296,12 @@ export default function ExplorePage() {
       <section className="explore-catalog" id="explore-works" ref={listRef} tabIndex={-1} aria-labelledby="explore-list-title">
         <div className="explore-catalog-head">
           <div><h2 id="explore-list-title">{mode === "characters" ? <>Karakterler Çevrimiçi <span className="explore-beta">Beta</span></> : "Hikâyeler seni bekliyor"}</h2></div>
-          {mode !== "characters" && <div className="explore-search"><Search size={20} aria-hidden="true" /><input ref={searchRef} type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Eser, kişi veya karakter ara…" aria-label="Eser, kişi veya karakter ara" aria-describedby="explore-search-help" />{query && <button onClick={() => { setQuery(""); searchRef.current?.focus(); }} aria-label="Aramayı temizle"><X size={18} aria-hidden="true" /></button>}</div>}
+          {mode !== "characters" && <div className="explore-search"><Search size={20} aria-hidden="true" /><input ref={searchRef} type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Eser, kişi veya karakter ara…" aria-label="Eser, kişi veya karakter ara" aria-describedby={showSearchHelp ? "explore-search-help" : undefined} />{query && <button onClick={() => { setQuery(""); searchRef.current?.focus(); }} aria-label="Aramayı temizle"><X size={18} aria-hidden="true" /></button>}</div>}
         </div>
         <div className="explore-tabs" role="group" aria-label="İçerik görünümü">
           {exploreTabs.map(([value, label]) => <button type="button" key={value} aria-pressed={mode === value} onClick={() => setMode(value)}>{label}{value === "characters" && <> <span className="explore-beta">Beta</span></>}</button>)}
         </div>
-        {mode !== "characters" && <p className="explore-search-help" id="explore-search-help">{term.length === 1 ? "Aramak için en az 2 karakter yaz." : "Bir hikâye bul veya merak ettiğin türü seç."}</p>}
+        {showSearchHelp && <p className="explore-search-help" id="explore-search-help">Aramak için en az 2 karakter yaz.</p>}
         {worksVisible && (!searching || searchTab === "all" || searchTab === "works") && <div className="explore-filters" role="group" aria-label="Tür filtresi" data-tour="kesfet-filtre">
           <button aria-pressed={genre === "all"} onClick={() => setGenre("all")}>Tümü</button>
           {visibleGenres.map(g => <button key={g.genre} aria-pressed={genre === g.genre} onClick={() => setGenre(genre === g.genre ? "all" : g.genre)}>{g.genre}</button>)}

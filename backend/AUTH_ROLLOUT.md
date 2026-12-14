@@ -1,0 +1,20 @@
+# Google bağlantısı ve şifre kurtarma geçişi
+
+## Yayın sırası
+
+1. Test ortamında mevcut Google girişini, ayarlardan bağlamayı ve iki istemcide kodla şifre sıfırlamayı doğrula. Google Console’da web geri dönüş adresi olarak mevcut `GOOGLE_CALLBACK_URL` kullanılmaya devam eder. Web’de geri dönüş adresi giriş yapılan sitenin `/api/auth/google/callback` yolu üzerinden aynı çerezi görmeli. Mobil `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID`, backend `GOOGLE_CLIENT_ID` ile aynı olmalı. Mevcut Android ve iOS OAuth kayıtları ile yayın imzası eşleşmeli.
+2. `AUTH_ROLLOUT_MONGO_URI` değerini hedef ortam için ayrıca sağla. `node scripts/auth-rollout.mjs` yalnızca sayıları gösterir. Google kimliği eksik kayıtları, çakışan kimlikleri ve eski kurtarma alanı taşıyan hesapları raporlar. E-posta, Google kimliği ve sıfırlama kodu yazdırmaz.
+3. Eski backend örneklerinin kimlik doğrulama trafiğini sonlandır. Yeni sürüm başlangıçta `google_subject_lookup` ve `unique_confirmed_google_binding` indekslerini oluşturur. MongoDB uygulama hesabının bu indeksleri oluşturma yetkisini doğrula. Önceki sürümün otomatik bağlama ve açık kod yazma davranışı nedeniyle eski ve yeni backend örneklerine aynı anda trafik verme. Yeni web sürümünü backend ile aynı geçişte aç.
+4. Önceki düz metin kodlar ve bağlantı jetonları geçişte geçersiz olur. Kullanıcı yeni kod istemeli. Eski sunucu durduktan sonra `node scripts/auth-rollout.mjs --clear-legacy-resets` ile yalnızca eski dört sıfırlama alanını temizle. Ardından salt okunur komutla `legacyResetRecords` değerinin sıfır olduğunu doğrula. Google bağlantıları, yeni kodlar, kullanıcı hesapları ve mevcut oturumlar bu temizlikte korunur.
+
+## Eski APK ve kurtarma
+
+- İncelenen `acb-atolyesi-profil-tema-kesfet.apk` paketinde Google istemci yapılandırması ve Google giriş çağrısı yok. Paket, `/auth/forgot-password` ve `/auth/reset-password` üzerinden `email` ve `otp` ile yeni kodları kullanabilir. Google yapılandırmasıyla derlenmiş eski istemcilerin `/auth/google/mobile` isteği aynı biçimde `idToken` kabul eder. Tekil ve önceden bağlı Google kimlikleri çalışır. Yeni Google bağlantısı için web Ayarlar ekranı veya yeni APK gerekir.
+- Eksik Google kimliği olan bir hesapta çalışan ACB şifresi varsa kullanıcı Ayarlar’dan yeniden doğrulayarak bağlayabilir. Şifresi yoksa önceden doğrulanmış ACB e-posta adresinde kodla bir şifre belirleyebilir. Geçersiz biçimli veya birden fazla hesaba kayıtlı Google kimliği için destek, hesabın sahipliğini bağımsız olarak doğrulamalı. Sonra hatalı kaydı düzeltip kullanıcının kendi oturumuyla yeniden bağlamasına izin vermeli. E-posta benzerliği veya aynı e-posta tek başına hesap birleştirme ölçütü olarak kullanılmamalı. Doğrulanmış e-posta ve geçerli şifre yoksa destek incelemesi gerekir.
+- Kod 15 dakika geçerli. Hesap başına saatte üç gönderim ve ardışık istekler arasında 60 saniye uygulanır. Kod başına beş, hesap başına bir saatlik pencerede on doğrulama denemesi vardır. Yeni kod hesap sınırını sıfırlamaz. Başarılı değişiklik, mevcut oturumların bağlı olduğu şifre özetini değiştirir ve eski web ile mobil oturumları geçersiz kılar. Yeni parolalar bcrypt’in 72 bayt sınırına tabidir.
+- `JWT_SECRET` değişkeni kod özetleri için de kullanılır ve sunucu örneklerinde ortak olmalı. Geçiş için yeni bir gizli değişken gerekmez. Bu anahtarın değiştirilmesi bekleyen kodları ve mevcut imzalı oturumları geçersiz kılar. Mobil sıfırlama e-postasındaki uygulama bağlantısı adres veya kod taşımaz. Kullanıcı kodu e-postadan alıp mevcut ekrana girer.
+
+## Yerel doğrulama
+
+- Backend dizininde `npm.cmd run test:all -- tests/authRecovery.integration.test.js tests/securityBoundaries.integration.test.js` çalıştır. Bu komut geçici bir loopback MongoDB başlatır. Google ve posta sağlayıcısı test yanıtlarıyla değiştirilir.
+- Ekran testleri için önce frontend dizininde `npm.cmd run build` çalıştır. Sonra backend komutunu `ACB_AUTH_BROWSER` yerel Chromium veya Chrome çalıştırılabilir dosyasını gösterecek şekilde tekrarla. Mobil ekranlar React Native Web önizlemesinde gerçek test API’sine ulaşır. Sağlayıcı kimlik doğrulaması ve fiziksel Android cihaz davranışı yayın ortamında ayrıca doğrulanır.

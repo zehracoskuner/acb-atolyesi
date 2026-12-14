@@ -4,9 +4,10 @@ import cors         from "cors";
 import cookieParser from "cookie-parser";
 import cookieOrigin, { allowedOrigins as getAllowedOrigins } from "./middlewares/cookieOrigin.js";
 import "dotenv/config";
-import helmet       from "helmet";
+import { apiSecurityHeaders } from './config/httpSecurity.js';
 import mongoose from "mongoose";
 import AuthSession from "./models/AuthSession.js";
+import Log from "./models/Log.js";
 import Work from "./models/Work.js";
 import Chapter from "./models/Chapter.js";
 import ImageAsset from "./models/ImageAsset.js";
@@ -14,8 +15,8 @@ import { readModerationImage } from "./services/imageAssets.js";
 import { createLifecycle } from "./services/serverLifecycle.js";
 import { connectDB } from "./config/db.js";
 import passport      from "passport";
-import "./config/passport.js";
 import "./config/passport-google.js";
+import { prepareGoogleIdentityIndexes } from "./utils/googleUpsert.js";
 import ensureAuth from "./middlewares/ensureAuth.js";
 import readerAccess from "./middlewares/readerAccess.js";
 import { prepareUploadRateLimits } from "./services/uploadRateStore.js";
@@ -37,6 +38,11 @@ import authRoutes           from "./routes/auth.js";
 import mobileRoutes from "./routes/mobile.js";
 import mobileLinkRoutes from './routes/mobileLinks.js';
 import adminRoutes from "./routes/admin.js";
+import liveWritingEvents from "./routes/liveWritingEvents.js";
+import { liveWritingPath } from "../shared/liveWritingEvents.js";
+import { prepareLiveWritingIndexes, startLiveWritingParticipationWorker } from "./services/liveWritingParticipation.js";
+import { liveWritingEventsEnabled } from './config/liveWritingEvents.js';
+import { startLiveWritingWorker } from "./services/liveWritingTimeline.js";
 import requireRole from "./middlewares/requireRole.js";
 import userRoutes           from "./routes/user.js";
 import profileRoutes        from "./routes/profile.js";
@@ -55,6 +61,7 @@ import workNotesRoutes      from "./routes/workNotes.js";
 import uploadRoutes         from "./routes/upload.js";
 import characterApplications from "./routes/characterApplications.js";
 import { sweepCharacterImages } from "./services/characterApplicationImages.js";
+import { startCharacterAiWorker } from "./services/characterAi/worker.js";
 import publicRouter         from "./routes/public.js";
 import libraryRouter        from "./routes/library.js";
 import likesRouter          from "./routes/likes.js";
@@ -62,6 +69,7 @@ import commentsRouter       from "./routes/comments.js";
 import notificationsRouter  from "./routes/notifications.js";
 import chapterLikesRouter   from "./routes/chapterLikes.js";
 import readingProgressRoutes from "./routes/readingProgress.js";
+import readingBookmarks from './routes/readingBookmarks.js';
 import logsRouter           from "./routes/log.js";
 import feedRouter           from "./routes/feed.js";
 import searchRouter         from "./routes/search.js";
@@ -96,10 +104,7 @@ if (!adminPath) {
 app.set("trust proxy", 1);
 
 // ── Güvenlik başlıkları ──
-app.use(helmet({ contentSecurityPolicy: { directives: {
-  frameSrc: ["'self'", "https://www.youtube.com", "https://open.spotify.com"],
-} } }));
-app.use(helmet.hsts({ maxAge: 31536000, includeSubDomains: true }));
+app.use(apiSecurityHeaders);
 app.use(mobileLinkRoutes);
 
 // ── CORS ──
@@ -174,25 +179,6 @@ app.get("/api/health", (_, res) =>
   res.json({ ok: true, msg: "ACB Atölyesi ayakta ✅" })
 );
 
-// ── Android App Links doğrulama (Deep Link için) ──
-// SHA-1 fingerprint'i: keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android
-// Üretim build için release keystore'un SHA-1'i eklenmeli.
-// applicationId: android/app/build.gradle'daki applicationId ile eşleşmeli.
-app.get("/.well-known/assetlinks.json", (_, res) => {
-  const links = [
-    {
-      relation: ["delegate_permission/common.handle_all_urls"],
-      target: {
-        namespace: "android_app",
-        package_name: process.env.ANDROID_APP_ID || "com.example.acb_atolyesi",
-        sha256_cert_fingerprints: (process.env.ANDROID_SHA256 || "").split(",").filter(Boolean),
-      },
-    },
-  ];
-  res.setHeader("Content-Type", "application/json");
-  res.json(links);
-});
-
 // ── Rate limit — auth (genel limiter'dan önce, daha kısıtlayıcı) ──
 app.use("/api/auth/login",    authLimiter);
 app.use("/api/auth/register", registerLimiter);
@@ -212,6 +198,7 @@ app.use("/api/character-applications", characterApplications);
 // ── Auth ──
 app.use("/api/auth", authRoutes);
 app.use("/api/mobile", mobileRoutes);
+app.use(`/api${liveWritingPath}`, liveWritingEvents);
 app.use("/api/admin/reports", ensureAuth, requireRole("admin", "moderator"), adminReportsRouter);
 app.use(`/api/${adminPath}`, ensureAuth, requireRole("admin"), adminRoutes);
 
@@ -269,6 +256,7 @@ app.use("/api/likes",            likesRouter);
 app.use("/api/comments",         commentsRouter);
 app.use("/api/notifications",    notificationsRouter);
 app.use("/api/reading-progress", readingProgressRoutes);
+app.use('/api/reading-bookmarks', readingBookmarks);
 app.use("/api/inline-comments",  inlineCommentsRouter);
 
 // ── Feed & Arama ──
@@ -284,6 +272,7 @@ if (adminPath !== "admin") {
   app.use("/api/admin", ensureAuth, requireRole("admin"), adminRoutes);
 }
 
+
 // ── 404 ──
 app.use((req, res) =>
   res.status(404).json({ message: `${req.method} ${req.path} bulunamadı.` })
@@ -291,7 +280,7 @@ app.use((req, res) =>
 
 // ── Global hata yakalayıcı ──
 // Production'da stack trace client'a gitmez, sadece sunucu loguna yazılır
-app.use((err, req, res, next) => {
+app.use((err, req, res, _next) => {
   console.error(`[${new Date().toISOString()}] ${req.method} ${req.path}`, err);
   res.status(err.status || 500).json({
     message: isProd ? "Beklenmeyen sunucu hatası." : err.message,
@@ -301,8 +290,10 @@ app.use((err, req, res, next) => {
 const startServer = async () => {
   try {
     await connectDB();
-    await Promise.all([AuthSession.init(), Work.init(), Chapter.init()]);
+    await Promise.all([AuthSession.init(), Work.init(), Chapter.init(), Log.init()]);
+    if (liveWritingEventsEnabled()) await prepareLiveWritingIndexes();
     await prepareCharacterAccountIndexes();
+    await prepareGoogleIdentityIndexes();
     await prepareNotificationRetention();
     await prepareUploadRateLimits();
     await prepareContentModeration();
@@ -313,14 +304,17 @@ const startServer = async () => {
         .then(async asset => { imageEvidenceVerified = Boolean(await readModerationImage(asset)); })
         .catch(error => console.error("Image evidence verification failed:", error.code || error.name));
     }
+    const stopLiveWriting = startLiveWritingWorker();
+    const stopLiveWritingParticipation = startLiveWritingParticipationWorker();
     const stopSpotlight = startSpotlightWorker();
+    const stopCharacterAi = startCharacterAiWorker();
     let sweep;
     const sweepTimer = setInterval(() => {
       if (!sweep) sweep = sweepCharacterImages().catch(error => console.error("Character image cleanup:", error.name))
         .finally(() => { sweep = undefined; });
     }, 15 * 60_000);
     sweepTimer.unref();
-    stopWorker = async () => { clearInterval(sweepTimer); await Promise.all([stopSpotlight(), sweep]); };
+    stopWorker = async () => { clearInterval(sweepTimer); await Promise.all([stopSpotlight(), stopCharacterAi(), stopLiveWriting(), stopLiveWritingParticipation(), sweep]); };
     console.log("📥 Veritabanı bağlantısı başarılı.");
 
     const server = app.listen(PORT, "0.0.0.0", () => {

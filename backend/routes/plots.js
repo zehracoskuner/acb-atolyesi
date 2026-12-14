@@ -1,7 +1,10 @@
 // backend/routes/plots.js
 import { Router } from "express";
+import mongoose from "mongoose";
 import Plot       from "../models/Plot.js";
+import Chapter    from "../models/Chapter.js";
 import ensureAuth from "../middlewares/ensureAuth.js";
+import { CHAPTER_PLAN_MAX_LENGTH } from "../../shared/chapterPlan.js";
 
 const router   = Router();
 const STATUSES = ["idea", "drafting", "writing", "done"];
@@ -96,9 +99,11 @@ router.get("/:workId", ensureAuth, async (req, res) => {
       actsGrouped[act].push(s);
     });
 
-    const Chapter = (await import("../models/Chapter.js")).default;
+    const includeChapterPlans = req.query.chapterPlans === "1";
     const chapters = await Chapter.find({ work: workId })
-      .select("_id title order").sort({ order: 1 }).lean();
+      .select(includeChapterPlans ? "_id title order draftContent.title plotPlan" : "_id title order")
+      .sort(includeChapterPlans ? { order: 1, createdAt: 1, _id: 1 } : { order: 1 })
+      .lean();
 
     return res.json({
       plot: {
@@ -106,7 +111,11 @@ router.get("/:workId", ensureAuth, async (req, res) => {
         scenes: scenesFlat,
         acts:   actsGrouped,
       },
-      chapters,
+      chapters: includeChapterPlans
+        ? chapters.map(({ _id, title, order, draftContent, plotPlan }) => ({
+          _id, title: draftContent?.title ?? title, order, plan: plotPlan ?? "",
+        }))
+        : chapters,
     });
   } catch (err) {
     console.error("GET /plots/:workId:", err);
@@ -319,6 +328,36 @@ router.patch("/:workId/scenes/:sceneId/disconnect", ensureAuth, async (req, res)
   } catch (err) {
     console.error("PATCH disconnect:", err);
     return res.status(500).json({ message: "Sunucu hatası." });
+  }
+});
+
+router.patch("/:workId/chapters/:chapterId/plan", ensureAuth, async (req, res) => {
+  try {
+    const { workId, chapterId } = req.params;
+    const { plan, expectedPlan } = req.body ?? {};
+    if (![workId, chapterId].every(mongoose.isObjectIdOrHexString))
+      return res.status(400).json({ message: "Geçersiz eser veya bölüm kimliği." });
+    if (![plan, expectedPlan].every(value => typeof value === "string" && value.length <= CHAPTER_PLAN_MAX_LENGTH))
+      return res.status(400).json({ message: `Bölüm planı en fazla ${CHAPTER_PLAN_MAX_LENGTH} karakter olabilir.` });
+    if (!await isOwner(workId, req.user.id))
+      return res.status(403).json({ message: "Erişim yetkiniz yok." });
+
+    const chapterFilter = { _id: chapterId, work: workId };
+    const result = await Chapter.updateOne(
+      { ...chapterFilter, plotPlan: expectedPlan === "" ? { $in: ["", null] } : expectedPlan },
+      { $set: { plotPlan: plan } },
+      { timestamps: false, runValidators: true },
+    );
+    if (result.matchedCount) return res.json({ plan });
+
+    const chapter = await Chapter.findOne(chapterFilter).select("plotPlan").lean();
+    if (!chapter) return res.status(404).json({ message: "Bölüm bulunamadı." });
+    const currentPlan = chapter.plotPlan ?? "";
+    if (currentPlan === plan) return res.json({ plan });
+    return res.status(409).json({ message: "Plan başka bir oturumda değişti.", plan: currentPlan });
+  } catch (err) {
+    console.error("PATCH /plots/:workId/chapters/:chapterId/plan:", err);
+    return res.status(500).json({ message: "Bölüm planı kaydedilemedi." });
   }
 });
 

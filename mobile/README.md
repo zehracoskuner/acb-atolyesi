@@ -154,7 +154,7 @@ E-posta değişikliği için web ayarlarındaki istek de yeni adrese onay e-post
 
 Kayıt ve yeniden doğrulama istekleri native istemcide `client: native` gönderir. Web'in mevcut e-posta hedefi değişmez. Mobil e-postalar sunucunun `MOBILE_LINK_BASE` değerine göre link üretir; doğrulama `/mobile/verify-email` ile, şifre sıfırlama mevcut OTP uçlarıyla yapılır. Gönderim başarısızsa hesap oluşturuldu bilgisi kaybolmaz; tekrar kod/link gönderme vardır.
 
-Başlangıç scheme'i: `acbatolyesi://mobile-link/verify?token=...` ve `acbatolyesi://mobile-link/reset?email=...&otp=...`. Gerçek kodları loglara, ekran görüntülerine veya hata raporlarına koymayın.
+Başlangıç scheme'i `acbatolyesi://mobile-link/verify?token=...` ve `acbatolyesi://mobile-link/reset`. Şifre sıfırlama bağlantısı ekranı açar. E-posta adresi ve kod elle girilir. Gerçek kodları loglara, ekran görüntülerine veya hata raporlarına koymayın.
 
 Doğrulanmış HTTPS bağlantıları için **mevcut web sitesi yerine API domain'i** kullanılabilir:
 

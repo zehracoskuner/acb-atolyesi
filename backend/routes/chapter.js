@@ -17,6 +17,7 @@ import { deleteLikedChapter } from "../services/likes.js";
 import { ownerChapter, updateChapterPublication } from "../services/chapterPublication.js";
 import { chapterEditorContent, stripChapterParagraphIds } from "../services/readerContent.js";
 import { DEVELOPMENT_COACH_LAUNCH_ENABLED } from "../../shared/features.js";
+import { chapterNumber, orderedChapters } from "../../shared/chapterOrder.js";
 
 const router = express.Router();
 const editorView = (item, req) => ({ ...item, content: req.query.editor === '1'
@@ -63,8 +64,8 @@ router.get("/", ensureAuth, async (req, res) => {
     await assertWorkOwner(workId, userId);
     const chapters = await Chapter.find({ work: workId })
       .select("_id title order status reviewStatus hasUnpublishedChanges +draftContent")
-      .sort({ order: 1 });
-    res.json({ items: chapters.map(ch => ({ _id: ch._id, title: ownerChapter(ch).title, order: ch.order, status: ch.status, reviewStatus: ch.reviewStatus, hasUnpublishedChanges: ch.hasUnpublishedChanges })) });
+      .sort({ order: 1, _id: 1 });
+    res.json({ items: orderedChapters(chapters).map(ch => ({ _id: ch._id, title: ownerChapter(ch).title, order: chapterNumber(ch.order), status: ch.status, reviewStatus: ch.reviewStatus, hasUnpublishedChanges: ch.hasUnpublishedChanges })) });
   } catch (err) {
     res.status(err.status || 500).json({ message: err.status && err.status < 500 ? err.message : "Bölümler yüklenemedi." });
   }

@@ -1,103 +1,227 @@
-import { useRef, useState, type ComponentProps } from 'react';
-import { Alert, FlatList, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
-import { router, Stack, useLocalSearchParams } from 'expo-router';
-import { useNavigation, usePreventRemove } from '@react-navigation/native';
-import { api } from '../api';
-import type { Character, Work } from '../types';
-import { characterFields, characterPatch, deleteCharacterRelation, relationshipBody, relationshipTypes, relationPerspective, saveCharacter, type CharacterRelation } from '../characters';
-import { useResource } from '../useResource';
-import { Button, Chip, Empty, ErrorBox, Field, IconButton, Loading, Page, SearchField, TextAction, useAction, useUI } from '../ui';
-import { MemberGate } from './MemberGate';
+import { useEffect, useRef, useState } from 'react';
+import { Alert, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { overlayColors } from '../palette';
+import { Ionicons } from '@expo/vector-icons';
+import { PORTRAIT_MAX_INPUT_BYTES } from '../../../shared/characterPortrait.js';
+import { api, characterPortrait, characterPortraitSource } from '../api';
+import { characterDisplayColor, characterFields, deleteCharacterRelation, relationMeta, relationPerspective, relationshipBody, relationshipTypes, saveCharacter, type CharacterRelation } from '../characters';
+import { pickAndUpload } from '../images';
+import type { Character } from '../types';
+import { Button, Chip, Empty, ErrorBox, Field, fonts, IconButton, Loading, SearchField, TextAction, useAction, useUI, ThemedModal } from '../ui';
+import { focusReaderControl } from './ReaderControls';
 
-function Choice(props: ComponentProps<typeof Chip>) { return <View style={{ maxWidth: '100%', flexShrink: 1 }}><Chip {...props}/></View>; }
-type Screen = 'list' | 'detail' | 'edit' | 'new' | 'relation';
-const path = (workId: string, suffix = '') => `/characters/${encodeURIComponent(workId)}${suffix}`;
-function useUnsaved(dirty: boolean, busy: boolean) {
-  const navigation = useNavigation();
-  usePreventRemove(dirty || busy, ({ data }) => {
-    if (busy) { Alert.alert('Kaydediliyor', 'İşlem tamamlanana kadar bekle.'); return; }
-    Alert.alert('Değişiklikler kaydedilmedi', 'Kaydetmeden çıkmak istiyor musun?', [{ text: 'Düzenlemeye devam et', style: 'cancel' }, { text: 'Kaydetmeden çık', style: 'destructive', onPress: () => navigation.dispatch(data.action) }]);
+export type DialogState = { mode: 'new' } | { mode: 'detail' | 'edit' | 'relation'; id: string; target?: string };
+
+function Portrait({ character, onPress }: { character: Character; onPress: () => void }) {
+  const { colors, styles } = useUI();
+  const [uri, setUri] = useState('');
+  const [failed, setFailed] = useState(false);
+  const [loading, setLoading] = useState(!!character.imageUrl);
+  const [attempt, setAttempt] = useState(0);
+  const tint = characterDisplayColor(character.color, colors.accent);
+  const initials = character.name.trim().split(/\s+/).slice(0, 2).map(word => [...word][0]).join('').toLocaleUpperCase('tr') || '?';
+
+  useEffect(() => {
+    const url = character.imageUrl;
+    if (!url) return;
+    const source = characterPortraitSource(url);
+    setUri(''); setLoading(true); setFailed(false);
+    if (!source) { setFailed(true); setLoading(false); return; }
+    if ('uri' in source) { setUri(source.uri); return; }
+    const request = new AbortController();
+    const timeout = setTimeout(() => {
+      request.abort();
+      setLoading(false); setFailed(true);
+    }, 15000);
+    void characterPortrait(url, request.signal).then(value => {
+      if (!request.signal.aborted) setUri(value);
+    }).catch(() => {
+      if (!request.signal.aborted) { setLoading(false); setFailed(true); }
+    }).finally(() => clearTimeout(timeout));
+    return () => { clearTimeout(timeout); request.abort(); };
+  }, [character.imageUrl, attempt]);
+
+  return <View style={{ gap: 4 }}>
+    <Pressable accessibilityRole="button" accessibilityLabel={character.imageUrl ? 'Fotoğraf seçenekleri' : 'Fotoğraf ekle'} onPress={onPress}
+      style={({ pressed }) => ({ height: 220, alignItems: 'center', justifyContent: 'center', borderRadius: 14, overflow: 'hidden',
+        backgroundColor: pressed ? colors.pressedSurface : colors.surfaceSecondary })}>
+      <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, bottom: 0, right: 0, backgroundColor: tint, opacity: .14 }}/>
+      {!loading && (!uri || failed) && <Text style={[styles.title, { fontSize: 46, color: colors.accent }]}>{initials}</Text>}
+      {loading && <Loading/>}
+      {!!uri && !failed && <>
+        {!loading && <Image accessible={false} source={{ uri }} resizeMode="cover" blurRadius={16}
+          style={[StyleSheet.absoluteFillObject, { width: '100%', height: '100%', opacity: .38 }]}/>}
+        <Image key={attempt} accessible={false} source={{ uri }} resizeMode="contain" accessibilityIgnoresInvertColors
+          onLoad={() => setLoading(false)} onError={() => { setLoading(false); setFailed(true); }}
+          style={[StyleSheet.absoluteFillObject, { width: '100%', height: '100%' }]}/>
+      </>}
+      <View pointerEvents="none" style={{ position: 'absolute', right: 10, bottom: 10, width: 42, height: 42, borderRadius: 21, backgroundColor: colors.surfaceRaised, alignItems: 'center', justifyContent: 'center' }}>
+        <Ionicons name="camera-outline" size={21} color={colors.accent}/>
+      </View>
+    </Pressable>
+    {failed && <TextAction title="Fotoğrafı yeniden görüntüle" icon="refresh-outline" onPress={() => setAttempt(value => value + 1)}/>}
+  </View>;
+}
+
+type DialogProps = {
+  dialog: DialogState; workId: string; characters: Character[]; relations: CharacterRelation[];
+  onClose: () => void; onShow: (dialog: DialogState) => void; onStartLink: (id: string) => void;
+  onSaved: (character: Character) => void; onDeleted: (id: string) => void;
+  onRelationSaved: (relation: CharacterRelation) => void; onRelationDeleted: (id: string) => void;
+};
+export function CharacterDialog({ dialog, workId, characters, relations, onClose, onShow, onStartLink, onSaved, onDeleted, onRelationSaved, onRelationDeleted }: DialogProps) {
+  const { colors, styles } = useUI();
+  const { mode } = dialog;
+  const character = mode === 'new' ? undefined : characters.find(item => item._id === dialog.id);
+  const [original] = useState(character);
+  const action = useAction();
+  const heading = useRef<Text>(null);
+  const [name, setName] = useState(character?.name ?? '');
+  const [role, setRole] = useState(character?.role ?? '');
+  const [editingPhoto, setEditingPhoto] = useState(false);
+  const [manage, setManage] = useState(false);
+  const [query, setQuery] = useState('');
+  const [target, setTarget] = useState(mode === 'relation' ? dialog.target ?? '' : '');
+  const [linkType, setLinkType] = useState('');
+  const [custom, setCustom] = useState(false);
+  const [linkSettings, setLinkSettings] = useState(false);
+  const [direction, setDirection] = useState('mutual');
+  const [strength, setStrength] = useState(3);
+  const [description, setDescription] = useState('');
+  const fieldDirty = (mode === 'new' || mode === 'edit') && (name !== (original?.name ?? '') || role !== (original?.role ?? ''));
+  const relationDirty = mode === 'relation' && Boolean(linkType || target !== (dialog.target ?? '') || direction !== 'mutual' || strength !== 3 || description);
+
+  const close = () => {
+    if (action.busy) return;
+    if (!fieldDirty && !relationDirty) { onClose(); return; }
+    Alert.alert('Değişiklikler kaydedilmedi', 'Kaydetmeden çıkmak istiyor musun?', [
+      { text: 'Vazgeç', style: 'cancel' }, { text: 'Çık', style: 'destructive', onPress: onClose },
+    ]);
+  };
+
+  const title = mode === 'new' ? 'Yeni karakter' : mode === 'edit' ? 'Karakteri düzenle' : mode === 'relation' ? 'Bağ kur' : character?.name ?? 'Karakter';
+  const portraitPath = character ? `/characters/${encodeURIComponent(character._id)}/portrait?workId=${encodeURIComponent(workId)}` : '';
+  const loadPhoto = () => action.run(async () => {
+    if (!portraitPath) return;
+    const result = await pickAndUpload<{ item: Character }>(portraitPath, 'file', {
+      maxBytes: PORTRAIT_MAX_INPUT_BYTES, formats: ['image/jpeg', 'image/png', 'image/webp'],
+    });
+    if (result) { onSaved(result.item); setEditingPhoto(false); }
   });
-}
-function Initial({ character }: { character: Character }) {
-  const { fontScale } = useWindowDimensions(); const size = Math.max(48, 40 * fontScale);
-  const { colors, styles } = useUI(); const color = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(character.color || '') ? character.color! : colors.accent;
-  return <View style={{ width: size, height: size, borderRadius: 14, borderWidth: 3, borderColor: color, backgroundColor: colors.card, alignItems: 'center', justifyContent: 'center' }}><Text style={[styles.heading, { fontSize: 23 }]}>{character.name.trim().slice(0, 1).toLocaleUpperCase('tr')}</Text></View>;
-}
-function Header({ title, work, workId, add }: { title: string; work?: string; workId: string; add?: boolean }) {
-  const { styles } = useUI();
-  return <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}><IconButton icon="arrow-back-outline" label="Geri dön" onPress={() => router.canGoBack() ? router.back() : router.replace(`/studio/${workId}`)}/><View style={{ flex: 1, gap: 4 }}><Text accessibilityRole="header" style={styles.heading}>{title}</Text>{!!work && <Text style={styles.muted}>{work}</Text>}</View>{add && <IconButton icon="add-outline" label="Yeni karakter ekle" onPress={() => router.push(path(workId, '/new'))}/>}</View>;
-}
-function CharacterForm({ workId, original }: { workId: string; original?: Character }) {
-  const { styles } = useUI(); const action = useAction();
-  const [base, setBase] = useState(original); const [draft, setDraft] = useState(() => characterFields(original)); const [success, setSuccess] = useState('');
-  const dirty = Object.keys(characterPatch(characterFields(base), draft)).length > 0;
-  useUnsaved(dirty, action.busy);
-  const update = (key: keyof typeof draft, value: string) => { setSuccess(''); setDraft(previous => ({ ...previous, [key]: value })); };
-  return <View style={{ gap: 18 }}>
-    <Field label="Ad *" value={draft.name} onChangeText={v => update('name', v)} editable={!action.busy}/>
-    <Field label="Rol" value={draft.role} onChangeText={v => update('role', v)} editable={!action.busy}/>
-    <Field label="Renk (ör. #7dd3fc)" autoCapitalize="none" autoCorrect={false} value={draft.color} onChangeText={v => update('color', v)} editable={!action.busy}/>
-    <View style={styles.row}>{['#7dd3fc', '#86b89e', '#d6a36d', '#b2a1cf', '#e39b9b'].map(color => <Choice key={color} title={color} selected={draft.color === color} disabled={action.busy} onPress={() => update('color', color)}/>)}</View>
-    <Field label="Notlar" multiline value={draft.notes} onChangeText={v => update('notes', v)} editable={!action.busy} style={{ minHeight: 240 }}/>
-    <ErrorBox error={action.error}/>{!!success && <Text accessibilityLiveRegion="polite" style={styles.text}>{success}</Text>}
-    <Button title="Kaydet" busy={action.busy} disabled={!draft.name.trim() || !dirty} onPress={() => action.run(async () => {
-      if (draft.color && !/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(draft.color.trim()) && draft.color !== base?.color) throw new Error('Rengi #RGB veya #RRGGBB biçiminde yaz.');
-      const saved = await saveCharacter(workId, draft, base); setBase(saved.item); setDraft(characterFields(saved.item)); setSuccess('Karakter kaydedildi.');
-    })}/>
-    {!!base && <TextAction title="Karakter detayına git" disabled={action.busy} onPress={() => router.replace(path(workId, `/${base._id}`))}/>}
-  </View>;
-}
-function RelationForm({ workId, source, characters, relations, initialTarget }: { workId: string; source: Character; characters: Character[]; relations: CharacterRelation[]; initialTarget?: string }) {
-  const { styles } = useUI(); const action = useAction(); const [initialTargetValue] = useState(() => initialTarget && characters.some(c => c._id === initialTarget && c._id !== source._id) ? initialTarget : ''); const [target, setTarget] = useState(initialTargetValue); const [query, setQuery] = useState('');
-  const [custom, setCustom] = useState(false); const [type, setType] = useState(''); const [direction, setDirection] = useState('outgoing'); const [strength, setStrength] = useState(3); const [label, setLabel] = useState(''); const [saved, setSaved] = useState(false);
-  useUnsaved(!saved && (target !== initialTargetValue || !!type || !!label || direction !== 'outgoing' || strength !== 3), action.busy);
-  const types = [...new Set([...Object.keys(relationshipTypes), ...relations.map(r => r.type)])];
-  const targets = characters.filter(c => c._id !== source._id && c.name.toLocaleLowerCase('tr').includes(query.trim().toLocaleLowerCase('tr')));
-  if (saved) return <View style={{ gap: 16 }}><Text accessibilityLiveRegion="polite" style={styles.text}>İlişki kaydedildi.</Text><Button title="Karaktere dön" onPress={() => router.back()}/></View>;
-  return <View style={{ gap: 16 }}><Text numberOfLines={2} style={styles.heading}>{source.name}</Text>
-    <SearchField value={query} onChangeText={setQuery} placeholder="Diğer karakteri ara…"/>
-    <ScrollView style={{ maxHeight: 180 }} nestedScrollEnabled keyboardShouldPersistTaps="handled"><View style={styles.row}>{targets.map(c => <Choice key={c._id} title={c.name} selected={target === c._id} disabled={action.busy} onPress={() => setTarget(c._id)}/>)}</View></ScrollView>{!!target && <Text style={styles.muted}>Seçilen: {characters.find(c => c._id === target)?.name}</Text>}
-    {!!query && !targets.length && characters.length > 1 && <Text style={styles.muted}>Aramana uygun başka karakter bulunamadı.</Text>}
-    {characters.length < 2 && <Text style={styles.muted}>İlişki kurmak için bu esere başka bir karakter ekle.</Text>}
-    <Text style={styles.text}>İlişki türü</Text><View style={styles.row}>{types.map(key => <Choice key={key} title={relationshipTypes[key] || key} selected={type === key} disabled={action.busy} onPress={() => { setType(key); setCustom(!relationshipTypes[key]); }}/>)}</View>
-    <TextAction title="Özel ilişki türü kullan" disabled={action.busy} onPress={() => { setCustom(true); setType(''); }}/>{custom && <Field label="Özel ilişki türü" maxLength={80} value={type} onChangeText={setType} editable={!action.busy}/>}
-    <Text style={styles.text}>Yön · {source.name} açısından</Text><View style={styles.row}>{[['outgoing', 'Giden →'], ['incoming', 'Gelen ←'], ['mutual', 'Karşılıklı ↔']].map(([id, title]) => <Choice key={id} title={title!} selected={direction === id} disabled={action.busy} onPress={() => setDirection(id!)}/>)}</View>
-    <Text style={styles.text}>Güç · {strength}/5</Text><View style={styles.row}>{[1, 2, 3, 4, 5].map(n => <Choice key={n} title={String(n)} selected={strength === n} disabled={action.busy} onPress={() => setStrength(n)}/>)}</View>
-    <Field label="Açıklama" value={label} onChangeText={setLabel} maxLength={200} multiline editable={!action.busy}/>
-    <ErrorBox error={action.error}/><Button title="İlişkiyi kaydet" busy={action.busy} disabled={!target || !type.trim()} onPress={() => action.run(async () => { if (!characters.some(c => c._id === target && c._id !== source._id)) throw new Error('Bu eserden başka bir karakter seç.'); await api('/relationships', 'POST', relationshipBody(workId, source._id, target, type, direction, strength, label)); setSaved(true); })}/>
-  </View>;
-}
-function Content({ screen, workId, id, target }: { screen: Screen; workId: string; id?: string; target?: string }) {
-  const { styles, colors } = useUI(); const action = useAction(); const [query, setQuery] = useState(''); const [menu, setMenu] = useState(false);
-  const work = useResource<{ item: Work }>(`/works/${encodeURIComponent(workId)}`);
-  const people = useResource<{ items: Character[] }>(`/characters?workId=${encodeURIComponent(workId)}`);
-  const relations = useResource<{ items: CharacterRelation[] }>(`/relationships?workId=${encodeURIComponent(workId)}`);
-  const characters = people.data?.items || []; const allRelations = relations.data?.items || []; const character = characters.find(c => c._id === id);
-  const deleted = useRef(false);
-  const header = <Header title={screen === 'list' ? 'Karakterler' : screen === 'new' ? 'Yeni karakter' : screen === 'edit' ? 'Karakteri düzenle' : screen === 'relation' ? 'İlişki ekle' : 'Karakter'} work={work.data?.item.title} workId={workId} add={screen === 'list'}/>;
-  const status = <><ErrorBox error={work.error} retry={work.reload}/><ErrorBox error={people.error} retry={people.reload}/><ErrorBox error={relations.error} retry={relations.reload}/><ErrorBox error={action.error}/></>;
-  if (!people.data && people.loading) return <Page safeTop>{header}<Loading/></Page>;
-  if (!people.data) return <Page safeTop>{header}{status}</Page>;
-  if (screen === 'list') {
-    const found = characters.filter(c => c.name.toLocaleLowerCase('tr').includes(query.trim().toLocaleLowerCase('tr')));
-    return <Page safeTop scroll={false}><FlatList data={found} keyExtractor={c => c._id} contentContainerStyle={[styles.content, { maxWidth: 760, gap: 12 }]} keyboardShouldPersistTaps="handled" ListHeaderComponent={<View style={{ gap: 16 }}>{header}{status}<Button secondary icon="git-network-outline" title="Karakter haritası" onPress={() => router.push(path(workId, '/map'))}/><SearchField value={query} onChangeText={setQuery} placeholder="Karakter adı ara…"/></View>} ListEmptyComponent={<Empty title={characters.length ? 'Arama sonucu yok.' : 'Henüz karakter yok.'} description={characters.length ? 'Başka bir adla tekrar ara.' : 'Üstteki ekleme düğmesiyle ilk karakterini oluştur.'}/>} renderItem={({ item }) => <Pressable accessibilityRole="button" accessibilityLabel={`${item.name}, karakter detayını aç`} onPress={() => router.push(path(workId, `/${item._id}`))} style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, minHeight: 80, borderWidth: 1, borderColor: colors.line, borderRadius: 14, backgroundColor: colors.card, opacity: pressed ? .7 : 1 })}><Initial character={item}/><View style={{ flex: 1, gap: 3 }}><Text numberOfLines={2} style={[styles.heading, { fontSize: 20, lineHeight: 27 }]}>{item.name}</Text>{!!item.role && <Text numberOfLines={2} style={styles.muted}>{item.role}</Text>}<Text style={styles.muted}>{relations.data ? `${allRelations.filter(r => r.from === item._id || r.to === item._id).length} ilişki` : relations.loading ? 'İlişkiler yükleniyor…' : 'İlişki sayısı yüklenemedi'}</Text></View></Pressable>}/></Page>;
-  }
-  if (screen === 'new') return <Page safeTop contentStyle={{ maxWidth: 760 }}>{header}{status}<CharacterForm workId={workId}/></Page>;
-  if (!character) return <Page safeTop>{header}{status}<Empty title="Karakter bulunamadı." description="Bu eserde karakter silinmiş veya erişimin değişmiş olabilir."/></Page>;
-  if (screen === 'edit') return <Page safeTop contentStyle={{ maxWidth: 760 }}>{header}{status}<CharacterForm workId={workId} original={character}/></Page>;
-  if (screen === 'relation') return <Page safeTop contentStyle={{ maxWidth: 760 }}>{header}{status}<RelationForm workId={workId} source={character} characters={characters} relations={allRelations} initialTarget={target}/></Page>;
-  const links = allRelations.filter(r => r.from === id || r.to === id);
-  return <Page safeTop contentStyle={{ maxWidth: 760 }}>{header}{status}<View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}><Initial character={character}/><View style={{ flex: 1 }}><Text accessibilityRole="header" style={styles.title}>{character.name}</Text>{!!character.role && <Text style={styles.muted}>{character.role}</Text>}</View><IconButton icon="ellipsis-horizontal" label="Karakter işlemleri" onPress={() => setMenu(!menu)}/></View>
-    <Button secondary title="Düzenle" onPress={() => router.push(path(workId, `/${id}/edit`))}/>
-    {menu && <TextAction title="Karakteri sil" disabled={action.busy} onPress={() => Alert.alert(`“${character.name}” silinsin mi?`, 'Karakter silinecek. Bu işlem geri alınamaz.', [{ text: 'Vazgeç', style: 'cancel' }, { text: 'Sil', style: 'destructive', onPress: () => action.run(async () => { if (deleted.current) return; await api(`/characters/${encodeURIComponent(character._id)}?workId=${encodeURIComponent(workId)}`, 'DELETE'); deleted.current = true; router.replace(path(workId)); }) }])}/>}
-    <Text accessibilityRole="header" style={styles.heading}>Notlar</Text><Text selectable style={styles.prose}>{character.notes || 'Henüz not eklenmemiş.'}</Text>
-    <Text accessibilityRole="header" style={styles.heading}>İlişkiler</Text><Button secondary title="İlişki ekle" onPress={() => router.push(path(workId, `/${id}/relation`))}/>
-    {relations.loading && !relations.data ? <Loading/> : !relations.error && !links.length && <Text style={styles.muted}>Henüz ilişki yok.</Text>}
-    {links.map(r => { const perspective = relationPerspective(r, character._id); const other = characters.find(c => c._id === perspective.otherId); return <View key={r._id} style={styles.card}>{other ? <TextAction title={other.name} onPress={() => router.push(path(workId, `/${other._id}`))}/> : <Text style={styles.text}>Silinmiş karakter</Text>}<Text style={styles.text}>{relationshipTypes[r.type] || r.type}</Text><Text style={styles.muted}>{perspective.direction} · Güç {r.strength ?? 3}/5</Text>{!!r.label && <Text style={styles.text}>{r.label}</Text>}<TextAction title="İlişkiyi sil" disabled={action.busy} onPress={() => Alert.alert('İlişki silinsin mi?', `${character.name} — ${other?.name || 'Silinmiş karakter'}: ${relationshipTypes[r.type] || r.type}`, [{ text: 'Vazgeç', style: 'cancel' }, { text: 'Sil', style: 'destructive', onPress: () => action.run(async () => { await deleteCharacterRelation(workId, r._id); relations.setData(previous => previous ? { items: previous.items.filter(item => item._id !== r._id) } : previous); await relations.reload(); }) }])}/></View>; })}
-  </Page>;
-}
-export function CharacterRoute({ screen }: { screen: Screen }) {
-  const params = useLocalSearchParams<{ workId: string; id?: string; target?: string }>(); const workId = typeof params.workId === 'string' ? params.workId : ''; const id = typeof params.id === 'string' ? params.id : undefined;
-  return <MemberGate title="Karakterler"><Stack.Screen options={{ headerShown: false }}/>{workId ? <Content key={`${screen}:${workId}:${id || ''}`} screen={screen} workId={workId} id={id} target={typeof params.target === 'string' ? params.target : undefined}/> : <Page safeTop><Empty title="Eser seçilmedi."/></Page>}</MemberGate>;
+  const removePhoto = () => Alert.alert('Fotoğraf kaldırılsın mı?', '', [
+    { text: 'Vazgeç', style: 'cancel' }, { text: 'Kaldır', style: 'destructive', onPress: () => action.run(async () => {
+      const { item } = await api<{ item: Character }>(portraitPath, 'DELETE');
+      onSaved(item); setEditingPhoto(false);
+    }) },
+  ]);
+  const related = character ? relations.filter(r => r.from === character._id || r.to === character._id) : [];
+  const save = () => action.run(async () => {
+    const { item } = await saveCharacter(workId, { ...characterFields(original), name, role }, original);
+    onSaved(item);
+    onShow({ mode: 'detail', id: item._id });
+  });
+  const remove = () => {
+    if (!character) return;
+    Alert.alert(`“${character.name}” silinsin mi?`, 'Karakter ve bağları haritadan kalkacak.', [
+      { text: 'Vazgeç', style: 'cancel' }, { text: 'Sil', style: 'destructive', onPress: () => action.run(async () => {
+        await api(`/characters/${encodeURIComponent(character._id)}?workId=${encodeURIComponent(workId)}`, 'DELETE');
+        onDeleted(character._id);
+      }) },
+    ]);
+  };
+  const submitLink = () => action.run(async () => {
+    if (!character || !characters.some(item => item._id === target && item._id !== character._id)) return;
+    const { item } = await api<{ item: CharacterRelation }>('/relationships', 'POST', relationshipBody(workId, character._id, target, linkType, direction, strength, description));
+    onRelationSaved(item);
+    onShow({ mode: 'detail', id: character._id });
+  });
+  const candidate = characters.find(item => item._id === target);
+  const targets = characters.filter(item => item._id !== character?._id && item.name.toLocaleLowerCase('tr').includes(query.trim().toLocaleLowerCase('tr')));
+  const existingTypes = new Map(relations.map(relation => {
+    const meta = relationMeta(relation.type, relation.typeName);
+    return [meta.key, { value: meta.label, title: meta.label }];
+  }));
+  for (const [key, label] of Object.entries(relationshipTypes)) existingTypes.set(key, { value: key, title: label });
+
+  return <ThemedModal transparent animationType="fade" onRequestClose={close} onShow={() => focusReaderControl(heading.current)}>
+    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      style={{ flex: 1, backgroundColor: overlayColors.scrim }}>
+      <SafeAreaView style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+      <Pressable accessible={false} onPress={close} style={StyleSheet.absoluteFillObject}/>
+      <View accessibilityViewIsModal style={{ width: '100%', maxWidth: 550, maxHeight: '92%', borderRadius: 19, overflow: 'hidden', backgroundColor: colors.modalSurface }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingHorizontal: 18, paddingVertical: 8 }}>
+          <Text ref={heading} accessible accessibilityRole="header" numberOfLines={2} style={[styles.heading, { flex: 1 }]}>{title}</Text>
+          {mode === 'detail' && character && <IconButton icon="ellipsis-horizontal" label="Karakter işlemleri" active={manage} onPress={() => setManage(!manage)}/>}
+          <IconButton icon="close-outline" label="Pencereyi kapat" onPress={close}/>
+        </View>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: 20, gap: 14 }}>
+          <ErrorBox error={action.error}/>
+          {mode !== 'new' && !character ? <Empty title="Karakter bulunamadı."/> : null}
+          {mode === 'new' || mode === 'edit' ? <>
+            <Field label="Ad" maxLength={120} value={name} onChangeText={setName} editable={!action.busy}/>
+            <Field label="Rol (isteğe bağlı)" maxLength={120} value={role} onChangeText={setRole} editable={!action.busy}/>
+            <Button title="Kaydet" disabled={!name.trim() || !fieldDirty} busy={action.busy} onPress={save}/>
+          </> : null}
+          {mode === 'detail' && character ? <>
+            <Portrait key={character.imageUrl || 'initials'} character={character} onPress={() => {
+              if (action.busy) return;
+              if (character.imageUrl) setEditingPhoto(current => !current);
+              else void loadPhoto();
+            }}/>
+            {editingPhoto && <View style={styles.row}>
+              <TextAction title="Fotoğrafı değiştir" icon="image-outline" disabled={action.busy} onPress={loadPhoto}/>
+              <TextAction title="Fotoğrafı kaldır" icon="trash-outline" disabled={action.busy} onPress={removePhoto}/>
+            </View>}
+            <View style={styles.row}>
+              <TextAction title="Düzenle" icon="create-outline" disabled={action.busy} onPress={() => onShow({ mode: 'edit', id: character._id })}/>
+              {characters.length > 1 && <TextAction title="Bağ kur" icon="link-outline" disabled={action.busy} onPress={() => onStartLink(character._id)}/>}
+              {manage && <TextAction title="Karakteri sil" icon="trash-outline" disabled={action.busy} onPress={remove}/>}
+            </View>
+            {!!character.role && <Text style={[styles.text, { fontFamily: fonts.semibold }]}>{character.role}</Text>}
+            {!!character.tagline && <Text style={styles.muted}>{character.tagline}</Text>}
+            {!!character.notes && <Text selectable style={styles.prose}>{character.notes}</Text>}
+            {related.length > 0 && <View style={{ gap: 7 }}>
+              <Text accessibilityRole="header" style={styles.heading}>Bağlar</Text>
+              {related.map(relation => {
+                const { otherId, direction: relationDirection } = relationPerspective(relation, character._id);
+                const other = characters.find(item => item._id === otherId);
+                if (!other) return null;
+                const { label } = relationMeta(relation.type, relation.typeName);
+                return <View key={relation._id} style={{ paddingVertical: 4, borderBottomWidth: 1, borderColor: colors.divider }}>
+                  <TextAction title={other.name} icon="chevron-forward-outline" disabled={action.busy} onPress={() => onShow({ mode: 'detail', id: other._id })}/>
+                  <Text style={styles.muted}>{label} · {relationDirection}</Text>
+                  {!!relation.label && <Text style={styles.text}>{relation.label}</Text>}
+                  {manage && <TextAction title="Bağı sil" icon="trash-outline" disabled={action.busy} onPress={() => Alert.alert('Bağ silinsin mi?', label, [
+                    { text: 'Vazgeç', style: 'cancel' }, { text: 'Sil', style: 'destructive', onPress: () => action.run(async () => { await deleteCharacterRelation(workId, relation._id); onRelationDeleted(relation._id); }) },
+                  ])}/>}
+                </View>;
+              })}
+            </View>}
+          </> : null}
+          {mode === 'relation' && character ? <>
+            <Text style={styles.text}>{character.name}{candidate ? ' · ' + candidate.name : ''}</Text>
+            {!dialog.target && <>
+              <SearchField value={query} onChangeText={setQuery} placeholder="Karakter ara…"/>
+              <View style={styles.row}>{targets.map(item => <Chip key={item._id} title={item.name} selected={target === item._id} disabled={action.busy} onPress={() => setTarget(item._id)}/>)}</View>
+            </>}
+            <Text style={styles.muted}>Bağın türü</Text>
+            <View style={styles.row}>{[...existingTypes].map(([key, type]) => <Chip key={key} title={type.title} selected={!custom && linkType === type.value}
+              disabled={action.busy} onPress={() => { setCustom(false); setLinkType(type.value); }}/>)}</View>
+            <TextAction title="Özel bağ" disabled={action.busy} onPress={() => { setCustom(true); setLinkType(''); }}/>
+            {custom && <Field label="Bağın adı" maxLength={80} value={linkType} onChangeText={setLinkType} editable={!action.busy}/>}
+            <TextAction title={linkSettings ? 'Ayrıntıları gizle' : 'Bağ ayrıntıları'} icon={linkSettings ? 'chevron-up-outline' : 'chevron-down-outline'} onPress={() => setLinkSettings(current => !current)}/>
+            {linkSettings && <>
+              <View style={styles.row}>{[['outgoing', 'Giden'], ['incoming', 'Gelen'], ['mutual', 'Karşılıklı']].map(([key, label]) => <Chip key={key} title={label!} selected={direction === key} disabled={action.busy} onPress={() => setDirection(key!)}/>)}</View>
+              <Text style={styles.muted}>Bağın gücü</Text>
+              <View style={styles.row}>{[1, 2, 3, 4, 5].map(value => <Chip key={value} title={String(value)} selected={strength === value} disabled={action.busy} onPress={() => setStrength(value)}/>)}</View>
+              <Field label="Açıklama (isteğe bağlı)" multiline maxLength={200} value={description} onChangeText={setDescription} editable={!action.busy}/>
+            </>}
+            <Button title="Bağı kaydet" disabled={!candidate || !linkType.trim()} busy={action.busy} onPress={submitLink}/>
+          </> : null}
+        </ScrollView>
+      </View>
+      </SafeAreaView>
+    </KeyboardAvoidingView>
+  </ThemedModal>;
 }

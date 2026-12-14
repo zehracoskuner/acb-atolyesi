@@ -7,6 +7,24 @@ function storage() {
   return { data, read: async (k: string) => data.get(k) || null, write: async (k: string, d: Draft) => { data.set(k, structuredClone(d)); } } satisfies DraftStorage & { data: Map<string, Draft> };
 }
 describe('durable writing and revision synchronization', () => {
+  it('backs up exercise transfers before appending and retries the same transfer without publishing or duplicating', async () => {
+    const disk = storage();
+    const original = fromChapter({ ...chapter, status: 'published' }, 'user', 'work');
+    let writes = 0, sends = 0;
+    const engine = new DraftEngine(original, { ...disk, write: async (key, draft) => {
+      if (++writes === 2) throw new Error('disk full');
+      await disk.write(key, draft);
+    } }, async () => { sends++; return chapter; });
+    const html = '<p><em>Egzersizden</em> bir sahne.</p>';
+    await expect(engine.appendExercise('transfer-1', html)).rejects.toThrow('disk full');
+    const backup = [...disk.data.values()].find(draft => draft.backupReason === 'exercise');
+    expect(backup?.content).toBe(original.content);
+    await engine.appendExercise('transfer-1', html);
+    const restored = await disk.read(draftKey('user', 'chapter', 'work'));
+    expect(restored).toMatchObject({ content: original.content + html, dirty: true, status: 'published', exerciseTransfers: ['transfer-1'] });
+    expect(sends).toBe(0);
+  });
+
   it('does not resend content for a title edit after server HTML normalization', async () => {
     const e = new DraftEngine(fromChapter(chapter, 'user', 'work'), storage(), async d => ({ ...chapter, content: '<p>A<br /></p>', title: d.title, revision: 5 }));
     await e.edit(chapter.title, '<p>A<br></p>'); await e.sync(); await e.edit('Only title', e.draft.content);
@@ -23,7 +41,9 @@ describe('durable writing and revision synchronization', () => {
     await e.edit('Yeni başlık', chapter.content);
     expect(saveFields(e.draft)).toEqual({ title: 'Yeni başlık', expectedRevision: 4 });
     expect(draftKey('user', 'chapter', 'work')).not.toBe(draftKey('user', 'chapter', 'other'));
-    expect(reconcile(e.draft, chapter, true).conflict).toEqual(chapter);
+    expect(reconcile(e.draft, chapter).conflict).toBeUndefined();
+    const changed = { ...chapter, revision: chapter.revision + 1 };
+    expect(reconcile(e.draft, changed).conflict).toEqual(changed);
   });
   it('queues a second save requested while the first one is in flight', async () => {
     let release!: (c: Chapter) => void; const sent: Draft[] = [];

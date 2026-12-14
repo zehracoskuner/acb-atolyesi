@@ -76,11 +76,10 @@ export default function ProfilTamamla() {
     setSaving(true);
     setError("");
     try {
-      const token = localStorage.getItem("token");
       const res   = await fetch(`${API}/auth/complete-profile`, {
         method:  "POST",
         credentials: "include",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        headers: { "Content-Type": "application/json" },
         body:    JSON.stringify({ kullaniciAdi: username, birthYear: Number(birthYear), termsAccepted, termsVersion: TERMS_VERSION }),
       });
       const data = await res.json();
@@ -95,8 +94,6 @@ export default function ProfilTamamla() {
         setError(data.message || "Bir hata oluştu."); return;
       }
 
-      if (data.token) localStorage.setItem("token", data.token);
-      localStorage.setItem("user",  JSON.stringify(data.user));
       await refreshSession({ force: true });
       navigate(consumeLoginReturn(), { replace: true });
     } catch {

@@ -227,7 +227,7 @@ export async function sendEmailVerifyOtp(email, otp) {
 
 /* ── Şifre sıfırlama (OTP) ── */
 export async function sendPasswordResetEmail(email, otp, client) {
-  const nativeAction = client === 'native' ? `<p><a href="${mobileLink('reset', { email, otp }).replaceAll('&', '&amp;')}">Mobil uygulamada yeni şifre belirle</a></p>` : '';
+  const nativeAction = client === 'native' ? `<p><a href="${mobileLink('reset')}">Mobil uygulamada yeni şifre belirle</a></p>` : '';
   await send({
     to:      email,
     subject: "Şifre sıfırlama kodu — ACB Atölyesi",
@@ -258,9 +258,9 @@ export async function sendPasswordResetEmail(email, otp, client) {
                 </div>
 
                 <p style="font-size:13px;color:#9a8e80;line-height:1.6;margin:0 0 16px">
-                  Bu kodu <strong style="color:#1a1209">ACB Atölyesi uygulamasında</strong> şifre sıfırlama ekranına gir.
-                  ${nativeAction}
+                  Bu kodu <strong style="color:#1a1209">ACB Atölyesi</strong> web sitesinde ya da mobil uygulamasında şifre sıfırlama ekranına gir.
                 </p>
+                ${nativeAction}
 
                 <hr style="border:none;border-top:1px solid #e2ddd6;margin:24px 0 16px"/>
                 <p style="font-size:12px;color:#c4bdb2;margin:0">Bu isteği sen yapmadıysan güvenle görmezden gelebilirsin.</p>

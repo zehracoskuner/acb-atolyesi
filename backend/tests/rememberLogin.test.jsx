@@ -3,7 +3,7 @@ import React from "../../frontend/node_modules/react/index.js";
 import { renderToStaticMarkup } from "../../frontend/node_modules/react-dom/server.node.js";
 import { MemoryRouter } from "../../frontend/node_modules/react-router-dom/dist/index.mjs";
 const mocks = vi.hoisted(() => ({ refreshSession: vi.fn(), getSession: vi.fn(), sync: vi.fn() }));
-vi.mock("../../frontend/src/lib/session", () => ({ ...mocks, forgetSession: vi.fn() }));
+vi.mock("../../frontend/src/lib/session", () => ({ ...mocks, forgetSession: vi.fn(), publishBrowserSessionChange: () => localStorage.setItem('acb_session_changed', String(Date.now())) }));
 vi.mock("../../frontend/src/services/readingProgressService", () => ({ syncLocalProgressToServer: mocks.sync }));
 import Login from "../../frontend/src/pages/Login.jsx";
 import { completeWebLogin } from "../../frontend/src/lib/auth.js";

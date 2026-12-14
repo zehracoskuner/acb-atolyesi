@@ -1,6 +1,6 @@
 import { useSession } from "../lib/session";
 import { EXPLORE_PATH } from "../lib/routes";
-import { useEffect, useState, useRef } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import TopBar from "../components/TopBar";
 import Footer from "../components/Footer";
@@ -193,33 +193,48 @@ function LibCard({ w, onRemove, removingId }) {
 
 /* ─── Ana Sayfa ─── */
 export default function LibraryPage() {
-
   const { user: currentUser, status } = useSession();
-  const token = status === "authenticated";
+  return status === "authenticated" && <LibraryContent key={currentUser?._id || currentUser?.id} currentUser={currentUser}/>;
+}
 
-
+function LibraryContent({ currentUser }) {
   const [items,      setItems]      = useState([]);
   const [loading,    setLoading]    = useState(true);
   const [removingId, setRemovingId] = useState(null);
   const [search,     setSearch]     = useState("");
+  const [error,      setError]      = useState("");
+  const generation = useRef(0);
 
+  const load = useCallback(async () => {
+    const request = ++generation.current;
+    setError("");
+    try {
+      const res = await apiGet("/library");
+      if (request === generation.current) setItems(res.items || []);
+    } catch {
+      if (request === generation.current) setError("Kütüphane yüklenemedi.");
+    } finally {
+      if (request === generation.current) setLoading(false);
+    }
+  }, []);
   useEffect(() => {
-    if (!token) return;
-    setLoading(true);
-    apiGet("/library")
-      .then(res => setItems(res.items || []))
-      .catch(() => setItems([]))
-      .finally(() => setLoading(false));
-  }, [token]);
+    void load();
+    window.addEventListener("focus", load);
+    const requests = generation;
+    return () => { requests.current++; window.removeEventListener("focus", load); };
+  }, [load]);
 
   const handleRemove = async (workId) => {
     if (removingId) return;
     setRemovingId(workId);
+    setError("");
     try {
       await apiDelete(`/library/${workId}`);
+      generation.current++;
       setItems(prev => prev.filter(w => String(w._id) !== String(workId)));
-    } catch (e) {
-      console.error(e);
+      void load();
+    } catch {
+      setError("Eser kütüphaneden kaldırılamadı. Tekrar dene.");
     } finally {
       setRemovingId(null);
     }
@@ -554,9 +569,11 @@ export default function LibraryPage() {
       )}
 
       {/* Content */}
+      {error && <p className="lib-loading" role="alert">{error} <button onClick={load}>Yenile</button></p>}
       {loading ? (
         <p className="lib-loading">Kütüphane yükleniyor…</p>
-      ) : items.length === 0 ? (
+      ) : error && items.length === 0 ? null
+      : items.length === 0 ? (
         <div className="lib-empty">
           <span className="lib-empty-icon">📖</span>
           Kütüphanende henüz hiç eser yok.{" "}

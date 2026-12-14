@@ -9,7 +9,7 @@ import { getPublishedChapterIdsByWork } from "../services/publishedChapters.js";
 import { discoverWorks, discoverWriters } from "../services/discovery.js";
 import { readSpotlight } from "../services/spotlight.js";
 import { parseFeedQuery, readFeed, readLatestWork } from "../services/feed.js";
-import { logWorkPopulation } from '../services/logAccess.js';
+import { logWorkPopulation, visibleJournal } from '../services/logAccess.js';
 import { humanAccounts } from "../config/accountTypes.js";
 
 const router = Router();
@@ -80,7 +80,9 @@ router.get("/top-logs", async (req, res) => {
     const rows = await Log.find({
       visibility: "public",
       createdAt:  { $gt: since },
+      ...visibleJournal,
     })
+      .select("-moderationHold")
       .populate({ path: "author", select: "_id kullaniciAdi avatarUrl", match: humanAccounts })
       .populate(logWorkPopulation(null))
       .lean();
@@ -163,6 +165,7 @@ router.get("/needs-review", async (req, res) => {
       author:     { $in: authorIds },
       createdAt:  { $gt: thirtyDays },
       visibility: "public",
+      ...visibleJournal,
     }).distinct("author");
     const activeSet = new Set(activeAuthors.map(id => id.toString()));
 

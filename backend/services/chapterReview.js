@@ -7,6 +7,7 @@ import { fail, textField } from './reportWorkflow.js';
 import { txOptions } from './imageAssets.js';
 import { ownerChapter } from './chapterPublication.js';
 import { pinPublishedInlineComments } from './inlineCommentPublication.js';
+import { databaseNow } from './databaseClock.js';
 
 export function chapterReview(action) {
   return async (req, res) => {
@@ -47,6 +48,7 @@ export function chapterReview(action) {
         chapter.moderationHold = action !== 'approve';
         if (action === 'approve') chapter.moderationCase = null;
         }
+        if (action === 'approve' && chapter.firstPublishedAt) chapter.lastPublicRevisionAt = await databaseNow();
         chapter.reviewNote = reason; chapter.reviewedBy = req.user.id; chapter.reviewedAt = new Date();
         chapter.reviewHistory.push({ revision: reviewedRevision, by: req.user.id, at: new Date(), action, reason });
         await chapter.save({ session });

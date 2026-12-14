@@ -1,4 +1,5 @@
 import MentionInput from "../components/MentionInput";
+import { chapterNumber as canonicalChapterNumber } from "../../../shared/chapterOrder.js";
 import MentionText from "../components/MentionText";
 import ReportActions from "../components/ReportActions";
 import { useLike } from "../hooks/useLike";
@@ -18,7 +19,6 @@ const safeClearProgress = typeof clearProgressForStory === "function"
 import "../styles/StoryDetailPageComments.css";
 import ReportModal from "../components/ReportModal";
 
-import { API_BASE } from "../lib/apiBase";
 
 /* ════════════════════════════
    HELPERS
@@ -630,6 +630,7 @@ function CoverPlaceholder({ title }) {
    CHAPTER ITEM
 ════════════════════════════ */
 function ChapterItem({ chapter, index, isCurrent, onClick }) {
+  const number = canonicalChapterNumber(chapter.order) ?? index + 1;
   return (
     <div
       className={`sdp-chapter-item ${isCurrent ? "sdp-chapter-item--current" : ""}`}
@@ -637,9 +638,9 @@ function ChapterItem({ chapter, index, isCurrent, onClick }) {
       role="button"
       tabIndex={0}
       onKeyDown={e => e.key === "Enter" && onClick()}
-      aria-label={`${index + 1}. bölüm: ${chapter.title}`}
+      aria-label={`${number}. bölüm: ${chapter.title}`}
     >
-      <span className="sdp-ch-index">{String(index + 1).padStart(2, "0")}</span>
+      <span className="sdp-ch-index">{String(number).padStart(2, "0")}</span>
       <span className="sdp-ch-title">{chapter.title}</span>
       {isCurrent ? (
         <span className="sdp-ch-badge sdp-ch-badge--current">
@@ -677,6 +678,8 @@ export default function StoryDetailsPage() {
   const likeStatus = liking ? "loading" : "idle";
   const [readingProgress, setReadingProgress] = useState(null);
   const [progressLoading, setProgressLoading] = useState(true);
+  const [restartStatus, setRestartStatus] = useState("idle");
+  const progressRequest = useRef(0);
   const [heroImgLoaded,   setHeroImgLoaded]   = useState(false);
 
   const openReader = async path => {
@@ -714,28 +717,30 @@ export default function StoryDetailsPage() {
   // Okuma ilerlemesi
   useEffect(() => {
     if (!workId) return;
-    let cancelled = false;
     setReadingProgress(null);
     setProgressLoading(true);
-    getProgressForStory(workId, currentUser)
-      .then(prog => {
-        if (cancelled) return;
-        if (!prog) { setReadingProgress(null); return; }
-        const chapterId = prog.chapterId || prog.chapter?._id || prog.chapter;
-        if (chapterId && chapters.some(ch => String(ch._id) === String(chapterId))) {
-          setReadingProgress({
-            chapterId:     String(chapterId),
-            chapterTitle:  prog.chapterTitle  || prog.chapter?.title || null,
-            chapterNumber: prog.chapterNumber || prog.chapter?.order || null,
-            scrollPosition: prog.scrollPosition ?? 0,
-          });
-        } else {
-          setReadingProgress(null);
-        }
-      })
-      .catch(() => { if (!cancelled) setReadingProgress(null); })
-      .finally(() => { if (!cancelled) setProgressLoading(false); });
-    return () => { cancelled = true; };
+    const refresh = async () => {
+      const request = ++progressRequest.current;
+      try {
+        const prog = await getProgressForStory(workId, currentUser);
+        if (request !== progressRequest.current) return;
+        const chapterId = prog?.chapterId || prog?.chapter?._id || prog?.chapter;
+        setReadingProgress(chapterId && chapters.some(ch => String(ch._id) === String(chapterId)) ? {
+          chapterId: String(chapterId),
+          chapterTitle: prog.chapterTitle || prog.chapter?.title || null,
+          chapterNumber: prog.chapterNumber || prog.chapter?.order || null,
+          scrollPosition: prog.scrollPosition ?? 0,
+        } : null);
+      } catch {
+        if (request === progressRequest.current) setReadingProgress(null);
+      } finally {
+        if (request === progressRequest.current) setProgressLoading(false);
+      }
+    };
+    void refresh();
+    window.addEventListener("focus", refresh);
+    const requests = progressRequest;
+    return () => { requests.current++; window.removeEventListener("focus", refresh); };
   }, [workId, currentUser, chapters]);
 
   // Kütüphane kontrolü
@@ -784,12 +789,17 @@ export default function StoryDetailsPage() {
 
   // — Baştan başla —
   const handleRestart = async () => {
-    if (!requireMember()) return;
+    if (restartStatus === "pending" || !requireMember()) return;
+    setRestartStatus("pending");
     try {
       await safeClearProgress(workId, currentUser);
     } catch {
+      setRestartStatus("error");
       return;
     }
+    progressRequest.current++;
+    setProgressLoading(false);
+    setRestartStatus("idle");
     // İlk bölüme git
     const firstChapterId = chapters[0]?._id;
     if (firstChapterId) {
@@ -969,9 +979,11 @@ export default function StoryDetailsPage() {
                   <button
                     className="sh-btn-ghost-sm"
                     onClick={handleRestart}
+                    disabled={restartStatus === "pending"}
                   >
-                    Baştan Başla
+                    {restartStatus === "pending" ? "Okuma kaydı sıfırlanıyor…" : "Baştan Başla"}
                   </button>
+                  {restartStatus === "error" && <p role="alert">Okuma kaydı sıfırlanamadı. Tekrar dene.</p>}
                 </div>
               ) : (
                 <button

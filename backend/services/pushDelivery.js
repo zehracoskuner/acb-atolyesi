@@ -6,6 +6,7 @@ import { humanAccounts } from '../config/accountTypes.js';
 import AuthSession from '../models/AuthSession.js';
 import { passwordFingerprint } from './authSession.js';
 import { hasBlockedCharacter } from './publicCharacter.js';
+import { isNotificationMuted } from './notificationPreferences.js';
 export function pushMessage(token, notificationId) {
   // Lock screens never expose private drafts, authors, or moderation details.
   return { to: token, title: 'ACB Atölyesi', body: 'Atölyeden yeni bir bildirimin var.', sound: 'default', channelId: 'atelier', data: { notificationId: String(notificationId) } };
@@ -37,7 +38,7 @@ export async function drainPush() {
     const device = delivery.device; const n = delivery.notification;
     if (!device?.token || !n || String(n.recipient) !== String(device.user)) { delivery.state = 'failed'; delivery.error = 'Recipient unavailable'; await delivery.save(); continue; }
     const account = accounts.get(String(device.user)) || await User.findById(device.user).select('_id +blockedCharacters').lean();
-    if (hasBlockedCharacter(account, n.sender)) { delivery.state = 'failed'; delivery.error = 'Notification unavailable'; await delivery.save(); continue; }
+    if (hasBlockedCharacter(account, n.sender) || await isNotificationMuted(n)) { delivery.state = 'failed'; delivery.error = 'Notification unavailable'; await delivery.save(); continue; }
     delivery.attempts += 1; delivery.attemptedAt = new Date(); await delivery.save();
     try {
       const [ticket] = await request('send', [pushMessage(device.token, n._id)]);

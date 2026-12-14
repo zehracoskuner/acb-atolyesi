@@ -7,18 +7,20 @@ import { DEVELOPMENT_COACH_LAUNCH_ENABLED, PLOTWORLD_SCENE_AI_ENABLED } from '..
 import { validPushToken, verifyMobileEmail, reorderMobileScenes, moveMobileScene } from '../services/mobile.js';
 import PushDevice from '../models/PushDevice.js';
 import PushDelivery from '../models/PushDelivery.js';
-import jwt from 'jsonwebtoken';
-import { hashSession } from '../services/authSession.js';
-import { readMobileTool, saveMobileTool } from '../services/mobileTools.js';
+import { listExerciseAttempts, readMobileTool, saveMobileTool } from '../services/mobileTools.js';
 const router = Router();
-const toolResponse = action => async (req, res, next) => {
-  try { res.json({ saved: await action(req) }); }
+const toolResponse = (action, list = false) => async (req, res, next) => {
+  try {
+    const result = await action(req);
+    res.json(list ? result : { saved: result });
+  }
   catch (error) {
     if (error.status) return res.status(error.status).json({ message: error.message, ...(error.current ? { current: error.current } : {}) });
     if (error.name === 'ValidationError') return res.status(400).json({ message: 'Alanları ve metin uzunluklarını kontrol et.' });
     next(error);
   }
 };
+router.get('/tools/exercise', ensureAuth, toolResponse(req => listExerciseAttempts(req.user.id, req.query), true));
 router.get('/tools/:kind/:recordId', ensureAuth, toolResponse(req => readMobileTool(req.user.id, req.params.kind, req.params.recordId, req.query)));
 router.post('/tools/:kind', ensureAuth, writeLimiter, toolResponse(req => saveMobileTool(req.user.id, req.params.kind, req.body)));
 router.get('/config', (_req, res) => res.json({ termsVersion: TERMS_VERSION, legal,
@@ -36,9 +38,7 @@ router.post('/push-device', writeLimiter, ensureAuth, async (req, res, next) => 
   try {
     const { token, platform } = req.body || {};
     if (!validPushToken(token) || !['ios', 'android'].includes(platform)) return res.status(400).json({ message: 'Geçersiz cihaz kaydı.' });
-    // ensureAuth already verified this exact credential and its revocable session.
-    const credential = req.cookies?.token || req.headers.authorization?.slice(7);
-    const sessionHash = hashSession(jwt.decode(credential).sid);
+    const sessionHash = req.sessionHash;
     const existing = await PushDevice.findOne({ token });
     if (existing && String(existing.user) !== req.user.id) {
       await PushDelivery.deleteMany({ device: existing._id });

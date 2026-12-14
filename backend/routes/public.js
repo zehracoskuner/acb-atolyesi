@@ -11,12 +11,18 @@ import { publicCharacterGuide } from "./characterGuide.js";
 import Chapter from "../models/Chapter.js";
 import User from "../models/User.js";
 import Log from "../models/Log.js";
+import { visibleJournal } from "../services/logAccess.js";
+import { profileJournalPage } from "../services/journal.js";
+import { requireLiveWritingResultExtras } from '../config/liveWritingEvents.js';
+import { readProfileAchievements, readProfileWorkshopText } from '../services/liveWritingAchievements.js';
+import { liveWritingHandler, pageNumber } from './liveWritingEvents.js';
 import { notifyFollow } from "../services/notificationService.js";
 import { getPublishedChapterIdsByWork } from "../services/publishedChapters.js";
 import { PUBLIC_WORK_FIELDS, serializePublicWork, serializePublicWorkCard } from "../services/publicWork.js";
 import ensureAuth, { optionalAuth } from "../middlewares/ensureAuth.js";
 import { readerPayload, readerPreviewPayload, previewLimit, stripChapterParagraphIds } from '../services/readerContent.js';
 import { characterWorkPopulation, publicCharacter, hasBlockedCharacter } from "../services/publicCharacter.js";
+import { chapterNumber, orderedChapters } from "../../shared/chapterOrder.js";
 
 const router = express.Router();
 router.use(readerAccess);
@@ -153,12 +159,29 @@ router.get("/works/:id/chapters", async (req, res) => {
       _id: { $in: publishedIds }, work: work._id, status: "published",
     }).select("_id title order").sort({ order: 1, _id: 1 });
 
-    const accessible = !req.user && req.query.reader === '1' ? chapters.slice(0, 1) : chapters;
-    return res.json({ items: accessible.map(ch => ({ _id: ch._id, title: ch.title, order: ch.order })), preview: !req.user });
+    const ordered = orderedChapters(chapters);
+    const accessible = !req.user && req.query.reader === '1' ? ordered.slice(0, 1) : ordered;
+    return res.json({ items: accessible.map(ch => ({ _id: ch._id, title: ch.title, order: chapterNumber(ch.order) })), preview: !req.user });
   } catch (err) {
     console.error("GET /works/:id/chapters hatası:", err);
     return res.status(500).json({ message: "Bölümler yüklenemedi." });
   }
+});
+
+router.get('/works/:id/offline-manifest', ensureAuth, async (req, res, next) => {
+  if (!isValidId(req.params.id)) return res.status(400).json({ message: 'Geçersiz eser.' });
+  try {
+    const work = await Work.findOne({ _id: req.params.id, status: 'published', contentWarning: { $ne: true } }).select('publishedChapterIds').lean();
+    if (!work) return res.status(404).json({ message: 'Bu eser çevrimdışı okumaya açık değil.' });
+    const items = [];
+    // `content` is the live version even while an edited revision is in review.
+    const published = { _id: { $in: work.publishedChapterIds || [] }, work: work._id, status: 'published' };
+    for await (const chapter of Chapter.find(published).select('title order content').lean().cursor()) {
+      const { blocks, contentVersion } = readerPayload(chapter);
+      items.push({ _id: chapter._id, title: chapter.title, order: chapterNumber(chapter.order), contentVersion, bytes: Buffer.byteLength(JSON.stringify(blocks)) });
+    }
+    res.json({ items: orderedChapters(items) });
+  } catch (error) { next(error); }
 });
 
 // Full text is fetched one chapter at a time after authentication.
@@ -189,8 +212,9 @@ router.get('/works/:id/preview', async (req, res, next) => {
     if (!isValidId(req.params.id)) return res.status(400).json({ message: 'Geçersiz eser.' });
     const work = await Work.findOne({ _id: req.params.id, status: 'published' }).select('_id publishedChapterIds contentWarning');
     if (!work || work.contentWarning) return res.status(404).json({ message: 'Önizleme kullanılamıyor.' });
-    const chapter = await Chapter.findOne({ _id: { $in: work.publishedChapterIds || [] }, work: work._id, status: 'published' })
-      .select('_id title order content').sort({ order: 1, _id: 1 });
+    const published = { _id: { $in: work.publishedChapterIds || [] }, work: work._id, status: 'published' };
+    const [first] = orderedChapters(await Chapter.find(published).select('_id order').sort({ order: 1, _id: 1 }));
+    const chapter = first && await Chapter.findOne({ ...published, _id: first._id }).select('_id title order content');
     if (!chapter) return res.status(404).json({ message: 'Yayınlanmış bölüm bulunamadı.' });
     res.json({ preview: true, limit: previewLimit(), item: { _id: chapter._id, title: chapter.title, order: chapter.order, media: [], ...readerPreviewPayload(chapter) } });
   } catch (error) { next(error); }
@@ -222,7 +246,7 @@ router.get("/profile/:id", optionalAuth, async (req, res) => {
       .populate(characterWorkPopulation).lean();
     if (character?.status === "archived") return res.status(404).json({ message: "Kullanıcı bulunamadı." });
     const counts = isCharacter
-      ? { postCount: await Log.countDocuments({ author: user._id, visibility: "public" }) }
+      ? { postCount: await Log.countDocuments({ author: user._id, visibility: "public", ...visibleJournal }) }
       : { workCount: await Work.countDocuments({ user: user._id, status: "published", isAnonymous: { $ne: true } }) };
 
     return res.json({
@@ -253,6 +277,15 @@ router.get("/profile/:id", optionalAuth, async (req, res) => {
     return res.status(500).json({ message: "Profil yüklenemedi." });
   }
 });
+
+router.get('/profile/:id/workshop-achievements', requireLiveWritingResultExtras, liveWritingHandler(async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  res.json(await readProfileAchievements(req.params.id, req.query.view ?? 'awards', pageNumber(req.query.page), req.query.organization, req.query.format));
+}));
+router.get('/profile/:id/workshop-achievements/text/:event', requireLiveWritingResultExtras, liveWritingHandler(async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  res.json(await readProfileWorkshopText(req.params.id, req.params.event));
+}));
 
 router.get("/profile/:id/connections", async (req, res, next) => {
   try {
@@ -393,21 +426,15 @@ router.post("/profile/:id/follow", ensureAuth, async (req, res) => {
 ═══════════════════════════════════════════ */
 router.get("/profile/:userId/logs", async (req, res) => {
   try {
-    const { userId } = req.params;
+    const userId = req.params.userId.toLowerCase();
     if (!isValidId(userId))
       return res.status(400).json({ message: "Geçersiz kullanıcı ID." });
     if (hasBlockedCharacter(req.user, userId)) return res.json({ items: [] });
 
-    const limit = Math.min(30, parseInt(req.query.limit) || 20);
+    const limit = Math.max(1, Math.min(30, parseInt(req.query.limit) || 20));
     const page  = Math.max(1,  parseInt(req.query.page)  || 1);
-    const skip  = (page - 1) * limit;
-
-    const logs = await Log.find({ author: userId, visibility: "public" })
-      .populate("relatedWork", "_id title coverImage")
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .lean();
+    const { logs } = await profileJournalPage({ query: { author: userId, visibility: "public" },
+      page, limit, includeTotal: false });
 
     const { logCommentCounts } = await import("../services/logCommentCounts.js");
     const counts = await logCommentCounts(logs, req.user?.blockedCharacters);
@@ -415,6 +442,8 @@ router.get("/profile/:userId/logs", async (req, res) => {
       _id:       l._id,
       commentCount: counts.get(String(l._id)) ?? 0,
       content:   l.content,
+      visibility: l.visibility,
+      isPinned: l.isPinned,
       likeCount: l.likes?.length ?? 0,
       likedByMe: !!req.user && (l.likes || []).some(id => String(id) === String(req.user.id)),
       relatedWork: l.relatedWork

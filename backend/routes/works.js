@@ -1,12 +1,14 @@
 import readerAccess from "../middlewares/readerAccess.js";
 // backend/routes/works.js
 import express from "express";
+import { chapterNumber, orderedChapters } from "../../shared/chapterOrder.js";
 import { discoverWorks, publishedWorkStages } from "../services/discovery.js";
 import mongoose from "mongoose";
 import ensureAuth from "../middlewares/ensureAuth.js";
 import Work from "../models/Work.js";
 import Chapter from "../models/Chapter.js";
 import { withImageChange } from "../services/imageAssets.js";
+import { lockActiveAccount } from "../services/accountWrites.js";
 import uploadOrigin from '../middlewares/uploadOrigin.js';
 import { readBookSnapshot } from "../services/bookSnapshot.js";
 import { BOOK_TYPES, createBookFile } from "../services/bookExport.js";
@@ -109,7 +111,8 @@ router.post("/", ensureAuth, coverOrigin, async (req, res) => {
       ? genres.filter((g) => ALL_GENRES.includes(g)).slice(0, 5)
       : [];
 
-    const work = await withImageChange(userId, coverImage, "", async session => {
+    const save = async session => {
+      await lockActiveAccount(userId, session);
       const data = {
       user:        userId,
       title:       title?.trim() || "Yeni Çalışma",
@@ -119,8 +122,10 @@ router.post("/", ensureAuth, coverOrigin, async (req, res) => {
       isAnonymous: false,
       universe:    { genres: sanitizedGenres },
       };
-      return session ? (await Work.create([data], { session }))[0] : Work.create(data);
-    });
+      return (await Work.create([data], { session }))[0];
+    };
+    const work = await withImageChange(userId, coverImage, "", session =>
+      session ? save(session) : mongoose.connection.transaction(save));
 
     await work.populate("user", USER_POPULATE);
     return res.status(201).json({ item: serializeWork(work) });
@@ -140,7 +145,18 @@ router.get("/", ensureAuth, async (req, res) => {
       .populate("user", USER_POPULATE)
       .sort({ updatedAt: -1 });
 
-    return res.json({ items: works.map(serializeWork) });
+    let latestChapter = null;
+    if (req.query.studio === "1" && works.length) {
+      const ownChapters = { work: { $in: works.map(work => work._id) } };
+      const fields = "_id work title draftContent.title savedAt createdAt";
+      const [saved, legacy] = await Promise.all([
+        Chapter.findOne({ ...ownChapters, savedAt: { $ne: null } }).sort({ savedAt: -1, _id: -1 }).select(fields).lean(),
+        Chapter.findOne({ ...ownChapters, savedAt: null }).sort({ createdAt: -1, _id: -1 }).select(fields).lean(),
+      ]);
+      const latest = saved && (!legacy?.createdAt || saved.savedAt >= legacy.createdAt) ? saved : legacy;
+      if (latest) latestChapter = { chapterId: latest._id, workId: latest.work, title: latest.draftContent?.title ?? latest.title, savedAt: latest.savedAt || latest.createdAt };
+    }
+    return res.json({ items: works.map(serializeWork), ...(req.query.studio === "1" && { latestChapter }) });
   } catch (err) {
     console.error("GET /works error:", err);
     return res.status(500).json({ message: "Çalışmalar yüklenemedi." });
@@ -228,9 +244,9 @@ router.get("/:id/chapters", ensureAuth, async (req, res) => {
     const work = await Work.findOne({ _id: req.params.id, user: userId });
     if (!work) return res.status(404).json({ message: "Çalışma bulunamadı veya yetkiniz yok." });
 
-    const chapters = await Chapter.find({ work: req.params.id }).select("_id title order status revision savedAt updatedAt reviewNote reviewStatus hasUnpublishedChanges +draftContent").sort({ order: 1 });
+    const chapters = await Chapter.find({ work: req.params.id }).select("_id title order status revision savedAt updatedAt reviewNote reviewStatus hasUnpublishedChanges +draftContent").sort({ order: 1, _id: 1 });
 
-    return res.json({ items: chapters.map(ch => ({ _id: ch._id, title: ch.draftContent?.title ?? ch.title, order: ch.order, status: ch.status, reviewStatus: ch.reviewStatus, hasUnpublishedChanges: ch.hasUnpublishedChanges, revision: ch.revision ?? 0, savedAt: ch.savedAt, updatedAt: ch.updatedAt, reviewNote: ch.reviewNote || "" })) });
+    return res.json({ items: orderedChapters(chapters).map(ch => ({ _id: ch._id, title: ch.draftContent?.title ?? ch.title, order: chapterNumber(ch.order), status: ch.status, reviewStatus: ch.reviewStatus, hasUnpublishedChanges: ch.hasUnpublishedChanges, revision: ch.revision ?? 0, savedAt: ch.savedAt, updatedAt: ch.updatedAt, reviewNote: ch.reviewNote || "" })) });
   } catch (err) {
     console.error("GET /works/:id/chapters error:", err);
     return res.status(500).json({ message: "Bölümler yüklenemedi." });

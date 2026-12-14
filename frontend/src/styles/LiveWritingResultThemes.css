@@ -1,0 +1,38 @@
+.result-theme-art { position: sticky; top: 0; height: 100vh; height: 100dvh; overflow: hidden; }
+.result-theme-art img {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+  object-position: var(--result-art-position, center); opacity: 0;
+}
+.result-theme-art img.is-ready { opacity: 1; }
+[data-result-themed] .result-scrim {
+  background: var(--result-base);
+  opacity: var(--result-scrim-light, .42);
+}
+[data-theme="dark"] [data-result-themed] .result-scrim { opacity: var(--result-scrim-dark, .46); }
+[data-result-themed] :is(.result-identity, .result-container > nav, .result-container > [role="status"]) {
+  background: var(--result-paper); padding: clamp(.75rem, 2vw, 1.5rem); border-radius: .7rem;
+}
+[data-result-themed] .result-container > nav { width: fit-content; padding-block: 0; }
+.result-theme-picker {
+  margin-inline-start: auto; max-width: 100%;
+  background: var(--result-paper); border: 1px solid var(--result-line); border-radius: .7rem;
+}
+.result-theme-picker summary { min-height: 44px; align-content: center; cursor: pointer; padding: .35rem .85rem; }
+.result-theme-controls { display: grid; gap: .7rem; padding: .5rem .85rem .85rem; }
+.result-theme-controls label { display: grid; gap: .35rem; }
+.result-theme-controls .result-motion-choice { display: flex; min-height: 44px; align-items: center; }
+.result-theme-preview { display: grid; gap: .45rem; max-width: 21rem; }
+.result-theme-sample {
+  background: linear-gradient(122deg, var(--result-wash, var(--cream-2, #eee7d9)),
+    var(--result-base, var(--cream-1, #f5f1e8))); aspect-ratio: 16 / 9; overflow: hidden; border-radius: .45rem;
+}
+.result-theme-sample img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.result-theme-admin .result-theme-controls { max-width: 21rem; padding: 0; }
+.result-theme-admin > button { justify-self: start; }
+.result-theme-inventory {
+  list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: .65rem; margin: 0; padding: 0;
+}
+.result-theme-inventory > li { padding: .65rem; border: 1px solid var(--adm-line, #c6bfb1); border-radius: .45rem; }
+.result-theme-inventory p { margin: .2rem 0 0; }
+@media (prefers-reduced-motion: reduce) { .result-theme-art video { display: none; } }

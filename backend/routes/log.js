@@ -10,14 +10,22 @@ import User           from "../models/User.js";
 import ensureAuth, { optionalAuth } from "../middlewares/ensureAuth.js";
 import { notifyLogLike, notifyLogComment } from "../services/notificationService.js";
 
-import { canReadLog, logWorkPopulation, validateLogWork } from "../services/logAccess.js";
+import { canReadLog, logWorkPopulation, visibleJournal } from "../services/logAccess.js";
 import { logCommentCounts } from "../services/logCommentCounts.js";
 import { arrayLikeUpdate, desiredLike, validateLikeId } from "../services/likes.js";
 import { hasBlockedCharacter } from "../services/publicCharacter.js";
+import { changeJournalPin, createJournal, journalVisibilities, profileJournalPage } from "../services/journal.js";
 
 const router = Router();
 router.use(readerAccess);
 const commentAuthorFields = "_id kullaniciAdi avatarUrl accountType";
+
+function journalItem(log, viewerId, counts) {
+  const { likes, clientRequestId, clientRequestFingerprint, moderationHold, ...item } = log;
+  const savedLikes = Array.isArray(likes) ? likes : [];
+  return { ...item, likeCount: savedLikes.length, commentCount: counts.get(String(item._id)) ?? 0,
+    likedByMe: savedLikes.some(id => String(id) === String(viewerId)) };
+}
 
 router.get("/:id/detail", optionalAuth, async (req, res) => {
   try {
@@ -28,9 +36,7 @@ router.get("/:id/detail", optionalAuth, async (req, res) => {
     await log.populate(logWorkPopulation(req.user?.id));
     const item = log.toObject();
     const counts = await logCommentCounts([item], req.user?.blockedCharacters);
-    res.json({ item: { ...item, likes: undefined, likeCount: item.likes.length,
-      commentCount: counts.get(String(item._id)) ?? 0,
-      likedByMe: item.likes.some(id => String(id) === String(req.user?.id)) } });
+    res.json({ item: journalItem(item, req.user?.id, counts) });
   } catch (err) {
     res.status(err.status || 500).json({ message: "Günlük girdisi yüklenemedi." });
   }
@@ -44,11 +50,10 @@ router.get("/:id/detail", optionalAuth, async (req, res) => {
 router.get("/:userId", optionalAuth, async (req, res, next) => {
   if (req.params.userId === "my") return next("route");
   try {
-    const { userId } = req.params;
+    const userId = req.params.userId.toLowerCase();
     if (!mongoose.isObjectIdOrHexString(userId)) return res.status(400).json({ message: "Geçersiz profil kimliği." });
     const page  = Math.max(1, parseInt(req.query.page)  || 1);
-    const limit = Math.min(20, parseInt(req.query.limit) || 10);
-    const skip  = (page - 1) * limit;
+    const limit = Math.max(1, Math.min(20, parseInt(req.query.limit) || 10));
 
     // Görüntüleyen kim?
     const viewerId = req.user?.id ?? null;
@@ -70,30 +75,10 @@ router.get("/:userId", optionalAuth, async (req, res, next) => {
       visibilityFilter = { visibility: "public" };
     }
 
-    const query = { author: userId, ...visibilityFilter };
-
-    const [logs, total] = await Promise.all([
-      Log.find(query)
-        .populate("author",      "_id kullaniciAdi avatarUrl")
-        .populate(logWorkPopulation(viewerId))
-        .sort({ createdAt: -1, _id: -1 })
-        .skip(skip)
-        .limit(limit)
-        .lean(),
-      Log.countDocuments(query),
-    ]);
-
+    const { logs, total, hasMore } = await profileJournalPage({ query: { author: userId, ...visibilityFilter },
+      viewerId, page, limit, populateAuthor: true });
     const counts = await logCommentCounts(logs, req.user?.blockedCharacters);
-    // Her log için viewerId beğenmiş mi?
-    const items = logs.map(log => ({
-      ...log,
-      commentCount: counts.get(String(log._id)) ?? 0,
-      likeCount: log.likes?.length ?? 0,
-      likedByMe: viewerId ? log.likes?.some(id => id.toString() === String(viewerId)) : false,
-      likes:     undefined, // dizinin kendisini gönderme
-    }));
-
-    return res.json({ items, total, page, hasMore: skip + items.length < total });
+    return res.json({ items: logs.map(log => journalItem(log, viewerId, counts)), total, page, hasMore });
   } catch (err) {
     console.error("GET /logs/:userId hatası:", err);
     return res.status(500).json({ message: "Günlük yüklenemedi." });
@@ -106,19 +91,9 @@ router.get("/:userId", optionalAuth, async (req, res, next) => {
 ═══════════════════════════════════════════ */
 router.get("/my", ensureAuth, async (req, res) => {
   try {
-    const limit = Math.min(30, parseInt(req.query.limit) || 20);
+    const limit = Math.max(1, Math.min(30, parseInt(req.query.limit) || 20));
     const page  = Math.max(1, parseInt(req.query.page) || 1);
-    const skip  = (page - 1) * limit;
-
-    const [logs, total] = await Promise.all([
-      Log.find({ author: req.user.id })
-        .populate(logWorkPopulation(req.user.id))
-        .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(limit)
-        .lean(),
-      Log.countDocuments({ author: req.user.id }),
-    ]);
+    const { logs, total, hasMore } = await profileJournalPage({ query: { author: req.user.id }, viewerId: req.user.id, page, limit });
 
     const counts = await logCommentCounts(logs);
     const items = logs.map((l) => ({
@@ -127,6 +102,7 @@ router.get("/my", ensureAuth, async (req, res) => {
       content:   l.content,
       mentions:  l.mentions || [],
       visibility: l.visibility,
+      isPinned: l.isPinned,
       likeCount: l.likes?.length ?? 0,
       likedByMe: (l.likes || []).some(id => String(id) === String(req.user.id)),
       relatedWork: l.relatedWork
@@ -135,7 +111,7 @@ router.get("/my", ensureAuth, async (req, res) => {
       createdAt: l.createdAt,
     }));
 
-    return res.json({ items, total, hasMore: skip + items.length < total });
+    return res.json({ items, total, hasMore });
   } catch (err) {
     console.error("GET /logs/my hatası:", err);
     return res.status(500).json({ message: "Günlükler yüklenemedi." });
@@ -148,7 +124,7 @@ router.get("/my", ensureAuth, async (req, res) => {
 ═══════════════════════════════════════════ */
 router.post("/", ensureAuth, async (req, res) => {
   try {
-    const { content, relatedWork, visibility } = req.body;
+    const { content, relatedWork, visibility = "public", clientRequestId } = req.body || {};
 
     if (typeof content !== "string" || !content.trim())
       return res.status(400).json({ message: "İçerik boş olamaz." });
@@ -156,65 +132,75 @@ router.post("/", ensureAuth, async (req, res) => {
     if (content.trim().length > 800)
       return res.status(400).json({ message: "Günlük girdisi en fazla 800 karakter olabilir." });
 
-    if (visibility !== undefined && !['public', 'followers', 'private'].includes(visibility))
+    if (!journalVisibilities.includes(visibility))
       return res.status(400).json({ message: 'Geçersiz günlük görünürlüğü.' });
-    await validateLogWork(relatedWork, req.user.id);
-
-    const mentions = await resolveMentions(content.trim());
-    const log = await Log.create({
-      mentions,
-      author:      req.user.id,
-      content:     content.trim(),
-      relatedWork: relatedWork || null,
-      visibility:  ["public", "followers", "private"].includes(visibility) ? visibility : "public",
+    const { log, created } = await createJournal({
+      author: req.user.id, content: content.trim(), relatedWork: relatedWork || null, visibility, clientRequestId,
     });
 
-    await notifyMentions({ senderId: req.user.id, mentions, log, isLogEntry: true }).catch(console.error);
-    await notifyNewLog(log).catch(console.error);
+    if (created) {
+      await notifyMentions({ senderId: req.user.id, mentions: log.mentions, log, isLogEntry: true }).catch(console.error);
+      await notifyNewLog(log).catch(console.error);
+    }
     const populated = await log.populate([
       { path: "author",      select: "_id kullaniciAdi avatarUrl" },
       logWorkPopulation(req.user.id),
     ]);
 
-    return res.status(201).json({
-      item: {
-        ...populated.toObject(),
-        likeCount: 0,
-        likedByMe: false,
-        likes:     undefined,
-      },
-    });
+    const item = populated.toObject();
+    const counts = created ? new Map() : await logCommentCounts([item], req.user.blockedCharacters);
+    return res.status(201).json({ item: journalItem(item, req.user.id, counts) });
   } catch (err) {
-    console.error("POST /logs hatası:", err);
+    if (!err.status) console.error("POST /logs hatası:", err);
     return res.status(err.status || 500).json({ message: err.status ? err.message : "Girdi oluşturulamadı." });
   }
 });
 
 /* ═══════════════════════════════════════════
-   DELETE /api/logs/:id
-   — Girdiyi sil (sadece sahibi)
+   PATCH /api/logs/:id
 ═══════════════════════════════════════════ */
 router.patch("/:id", ensureAuth, async (req, res) => {
   try {
     validateLikeId(req.params.id);
-    const { content } = req.body;
-    if (typeof content !== "string" || !content.trim() || content.trim().length > 800)
+    const { content, visibility } = req.body || {};
+    if ((content === undefined && visibility === undefined) ||
+        (content !== undefined && (typeof content !== "string" || !content.trim() || content.trim().length > 800))) {
       return res.status(400).json({ message: "Günlük girdisi 1–800 karakter olmalı." });
+    }
+    if (visibility !== undefined && !journalVisibilities.includes(visibility)) {
+      return res.status(400).json({ message: "Geçersiz günlük görünürlüğü." });
+    }
     const log = await Log.findById(req.params.id);
-    if (!log) return res.status(404).json({ message: "Girdi bulunamadı." });
+    if (!log || log.moderationHold) return res.status(404).json({ message: "Girdi bulunamadı." });
     if (String(log.author) !== String(req.user.id)) return res.status(403).json({ message: "Bu girdiyi düzenleme yetkiniz yok." });
-    const previous = log.mentions || [];
-    log.mentions = await resolveMentions(content.trim());
-    log.content = content.trim();
-    await log.save();
-    await notifyMentions({ senderId: req.user.id, mentions: log.mentions, previous, log, isLogEntry: true }).catch(console.error);
-    await log.populate([{ path: 'author', select: '_id kullaniciAdi avatarUrl' }, logWorkPopulation(req.user.id)]);
-    const item = log.toObject();
-    const counts = await logCommentCounts([item]);
-    return res.json({ item: { ...item, likes: undefined, likeCount: item.likes.length,
-      likedByMe: item.likes.some(id => String(id) === String(req.user.id)), commentCount: counts.get(String(item._id)) ?? 0 } });
+    const changes = visibility === undefined ? {} : { visibility };
+    if (content !== undefined) {
+      changes.content = content.trim();
+      changes.mentions = await resolveMentions(changes.content);
+    }
+    const updated = await Log.findOneAndUpdate({ _id: log._id, author: req.user.id, ...visibleJournal },
+      { $set: changes }, { new: true, runValidators: true }).select("+profilePinned");
+    if (!updated) return res.status(404).json({ message: "Girdi bulunamadı." });
+    if (content !== undefined) {
+      await notifyMentions({ senderId: req.user.id, mentions: updated.mentions, previous: log.mentions || [],
+        log: updated, isLogEntry: true }).catch(console.error);
+    }
+    await updated.populate([{ path: 'author', select: '_id kullaniciAdi avatarUrl' }, logWorkPopulation(req.user.id)]);
+    const { profilePinned, ...item } = updated.toObject();
+    const counts = await logCommentCounts([item], req.user.blockedCharacters);
+    return res.json({ item: journalItem({ ...item, isPinned: profilePinned === true && item.visibility === "public" }, req.user.id, counts) });
   } catch (err) {
     return res.status(err.status || 500).json({ message: err.status ? err.message : "Girdi düzenlenemedi." });
+  }
+});
+
+router.put("/:id/pin", ensureAuth, async (req, res) => {
+  try {
+    validateLikeId(req.params.id);
+    return res.json(await changeJournalPin({ id: req.params.id, author: req.user.id, pinned: req.body?.pinned }));
+  } catch (err) {
+    if (!err.status) console.error("PUT /logs/:id/pin hatası:", err);
+    return res.status(err.status || 500).json({ message: err.status ? err.message : "Sabitleme işlemi başarısız." });
   }
 });
 
@@ -250,7 +236,7 @@ router.post("/:id/like", ensureAuth, async (req, res) => {
     // Return the pre-update document from this atomic operation, rather than
     // the stale access-check read, to decide whether a notification is due.
     const before = await Log.findOneAndUpdate(
-      { _id: log._id, visibility: log.visibility, author: log.author },
+      { _id: log._id, visibility: log.visibility, author: log.author, ...visibleJournal },
       arrayLikeUpdate(req.user.id, desired), { new: false, select: "likes" }
     ).lean();
     if (!before) return res.status(404).json({ message: "Girdi artık kullanılamıyor." });

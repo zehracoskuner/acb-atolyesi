@@ -1,5 +1,7 @@
 import MentionInput from "../components/MentionInput";
-import { BookOpen } from "lucide-react";
+import { chapterNumber } from "../../../shared/chapterOrder.js";
+import { quotePolicy, quoteSelection } from "../../../shared/quoteSource.js";
+import { BookOpen, Send } from "lucide-react";
 import { ReaderCharacterGuide } from "../components/characters/CharacterGuideCards";
 import { markCharacterMentions } from "../components/characters/characterMentions";
 import MentionText from "../components/MentionText";
@@ -117,17 +119,23 @@ function useCopyProtection(enabled = true) {
     };
 
     const onKeyDown = (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c" && selectionTouchesProtectedContent()) {
+      const key = e.key.toLowerCase();
+      const input = e.target.closest?.('input, textarea, [contenteditable="true"]');
+      if ((e.ctrlKey || e.metaKey) && !input && (key === 'a' || (['c', 'x'].includes(key) && selectionTouchesProtectedContent()))) {
         e.preventDefault();
       }
     };
 
     document.addEventListener("contextmenu", onContextMenu);
     document.addEventListener("copy", onCopy);
+    document.addEventListener("cut", onCopy);
+    document.addEventListener("dragstart", onCopy);
     document.addEventListener("keydown", onKeyDown);
     return () => {
       document.removeEventListener("contextmenu", onContextMenu);
       document.removeEventListener("copy", onCopy);
+      document.removeEventListener("cut", onCopy);
+      document.removeEventListener("dragstart", onCopy);
       document.removeEventListener("keydown", onKeyDown);
     };
   }, [enabled]);
@@ -151,54 +159,52 @@ function Toast({ visible, children }) {
 /* ════════════════════════════
    ALINTI BALONU
 ════════════════════════════ */
-function QuoteBubble({ workId, workTitle, authorName, genre, currentUser }) {
+function QuoteBubble({ workId, chapterId, contentVersion, currentUser }) {
   const [bubble,    setBubble]    = useState(null);
   const [saving,    setSaving]    = useState(false);
   const [toast,     setToast]     = useState(false);
   const [loginHint, setLoginHint] = useState(false);
+  const [failure, setFailure] = useState('');
   const bubbleRef = useRef(null);
+  const pending = useRef(false);
 
   useEffect(() => {
-    const onMouseUp = (e) => {
+    const syncSelection = (e) => {
       if (bubbleRef.current?.contains(e.target)) return;
       const selection = window.getSelection();
-      if (!selection || selection.isCollapsed) { setBubble(null); return; }
-      const text = selection.toString().trim();
-      if (!text || text.length < 10 || text.length > 500) { setBubble(null); return; }
-      if (!selection.anchorNode?.parentElement?.closest(".rd-body")) { setBubble(null); return; }
+      const body = document.querySelector('.rd-body[data-quote-chapter]');
+      const excerpt = body?.dataset.quoteChapter === chapterId && quoteSelection(body);
+      if (!excerpt?.text || excerpt.text.length < quotePolicy.min || excerpt.text.length > quotePolicy.max) { setBubble(null); return; }
       const range = selection.getRangeAt(0);
       const rect  = range.getBoundingClientRect();
-      setBubble({ x: rect.left + rect.width / 2 + window.scrollX, y: rect.top + window.scrollY - 52, text });
+      setBubble({ x: rect.left + rect.width / 2 + window.scrollX, y: rect.top + window.scrollY - 52, excerpt });
     };
-    const onSelectionChange = () => {
-      if (!window.getSelection()?.toString()) setBubble(null);
-    };
-    document.addEventListener("mouseup", onMouseUp);
-    document.addEventListener("selectionchange", onSelectionChange);
+    document.addEventListener("pointerup", syncSelection);
+    document.addEventListener("selectionchange", syncSelection);
     return () => {
-      document.removeEventListener("mouseup", onMouseUp);
-      document.removeEventListener("selectionchange", onSelectionChange);
+      document.removeEventListener("pointerup", syncSelection);
+      document.removeEventListener("selectionchange", syncSelection);
     };
-  }, []);
+  }, [chapterId]);
 
   async function saveQuote() {
-    if (!bubble || saving) return;
+    if (!bubble || pending.current) return;
     if (!currentUser) {
       setLoginHint(true);
       setTimeout(() => setLoginHint(false), 2500);
       return;
     }
-    setSaving(true);
+    pending.current = true; setSaving(true); setFailure('');
     try {
-      await apiPost("/quotes", { workId, text: bubble.text, workTitle, authorName, genre: genre || "belirtilmemiş" });
+      await apiPost("/quotes", { workId, chapterId, contentVersion, ...bubble.excerpt });
       setBubble(null);
       window.getSelection()?.removeAllRanges();
       setToast(true);
       setTimeout(() => setToast(false), 2500);
-    } catch {
-      // sessiz
+    } catch (error) {
+      setFailure(error.message || 'Alıntı kaydedilemedi.');
     } finally {
-      setSaving(false);
+      pending.current = false; setSaving(false);
     }
   }
 
@@ -209,7 +215,7 @@ function QuoteBubble({ workId, workTitle, authorName, genre, currentUser }) {
           ref={bubbleRef}
           className="rd-quote-bubble"
           style={{ left: bubble.x, top: bubble.y }}
-          onMouseDown={e => e.preventDefault()}
+          onPointerDown={e => e.preventDefault()}
         >
           <button className="rd-quote-bubble-btn" onClick={saveQuote} disabled={saving}>
             {saving ? (
@@ -219,10 +225,11 @@ function QuoteBubble({ workId, workTitle, authorName, genre, currentUser }) {
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor">
                   <path d="M14.017 21v-7.391c0-5.704 3.731-9.57 8.983-10.609l.995 2.151c-2.432.917-3.995 3.638-3.995 5.849h4v10h-9.983zm-14.017 0v-7.391c0-5.704 3.748-9.57 9-10.609l.996 2.151c-2.433.917-3.996 3.638-3.996 5.849h3.983v10h-9.983z"/>
                 </svg>
-                Alıntıla
+                Alıntılarıma ekle
               </>
             )}
           </button>
+          {failure && <p role="alert">{failure}</p>}
         </div>
       )}
       <Toast visible={toast}>Alıntı kaydedildi ✦</Toast>
@@ -237,8 +244,8 @@ function QuoteBubble({ workId, workTitle, authorName, genre, currentUser }) {
 /* ════════════════════════════
    INLINE PARAGRAPH
 ════════════════════════════ */
-function InlineParagraph({ html, index, comments, onOpenDrawer, onOpenCharacter }) {
-  const count = comments.length;
+function InlineParagraph({ html, index, block, comments, onOpenDrawer, onOpenCharacter }) {
+  const count = comments.reduce((total, item) => total + Number(!item.isDeleted) + (item.replies?.length || 0), 0);
   // Drawer önizlemesi için düz metin (etiketsiz)
   const plain = useMemo(() => {
     const d = document.createElement("div");
@@ -258,7 +265,8 @@ function InlineParagraph({ html, index, comments, onOpenDrawer, onOpenCharacter 
   return (
     <div className={`rdic-para-wrap ${count > 0 ? "rdic-para-wrap--has-comments" : ""}`}>
       {/* html zaten cleanHtml'den geçti → güvenli */}
-      <div className="rd-paragraph" style={alignStyle} dangerouslySetInnerHTML={{ __html: html }}
+      <div className="rd-paragraph" style={alignStyle} data-quote-block={index >= 0 ? block?.id : undefined}
+        data-quote-index={index} data-quote-paragraph={block?.paragraphId} dangerouslySetInnerHTML={{ __html: html }}
         onClick={onOpenCharacter && (event => {
           const trigger = event.target.closest("button[data-guide-character]");
           if (trigger) onOpenCharacter(trigger.dataset.guideCharacter, trigger);
@@ -335,6 +343,7 @@ function InlineParagraphs({ text, canonicalBlocks, commentMap, onOpenDrawer, gui
           key={i}
           html={html}
           index={canonicalBlocks ? canonicalBlocks[i].index : i}
+          block={canonicalBlocks?.[i]}
           comments={commentMap[canonicalBlocks ? canonicalBlocks[i].index : i] || []}
           onOpenDrawer={onOpenDrawer}
           onOpenCharacter={guideCharacters?.length ? onOpenCharacter : undefined}
@@ -347,17 +356,22 @@ function InlineParagraphs({ text, canonicalBlocks, commentMap, onOpenDrawer, gui
 /* ════════════════════════════
    INLINE COMMENT DRAWER
 ════════════════════════════ */
-function InlineCommentDrawer({ open, onClose, paragraph, chapterId, workId, currentUser, comments, onCommentAdded, onCommentUpdated, onCommentDeleted }) {
+function InlineCommentDrawer({ open, onClose, paragraph, chapterId, workId, currentUser, comments, focusId, onCommentAdded, onCommentUpdated, onCommentDeleted }) {
   const [text,       setText]   = useState("");
   const [submitting, setSubmit] = useState(false);
   const [error,      setError]  = useState("");
   const drawerRef   = useRef(null);
   const textareaRef = useRef(null);
+  const [reply, setReply] = useState(null);
+  const [drafts, setDrafts] = useState({});
+  const posting = useRef(false), receipt = useRef(null);
+  const input = reply ? drafts[reply._id] || '' : text;
 
   useEffect(() => {
-    if (!open) { setText(""); setError(""); return; }
-    setTimeout(() => textareaRef.current?.focus(), 100);
-  }, [open]);
+    if (!open || !focusId) return;
+    const frame = requestAnimationFrame(() => drawerRef.current?.querySelector(`[data-inline-comment="${CSS.escape(focusId)}"]`)?.scrollIntoView({ block: 'nearest' }));
+    return () => cancelAnimationFrame(frame);
+  }, [open, focusId, comments.length]);
 
   useEffect(() => {
     if (!open) return;
@@ -369,19 +383,25 @@ function InlineCommentDrawer({ open, onClose, paragraph, chapterId, workId, curr
   }, [open, onClose]);
 
   async function submit() {
-    if (!text.trim() || submitting) return;
+    if (!input.trim() || posting.current) return;
+    posting.current = true;
     setError("");
     setSubmit(true);
+    const signature = JSON.stringify([paragraph.blockId, reply?._id, input.trim()]);
+    if (receipt.current?.signature !== signature) receipt.current = { signature, id: crypto.randomUUID() };
     try {
       const data = await apiPost("/inline-comments", {
-        workId, chapterId, paragraphIndex: paragraph.index, blockId: paragraph.blockId, contentVersion: paragraph.contentVersion, content: text.trim(),
+        workId, chapterId, paragraphIndex: paragraph.index, blockId: paragraph.blockId, paragraphId: paragraph.paragraphId,
+        contentVersion: paragraph.contentVersion, content: input.trim(), parentId: reply?._id, requestId: receipt.current.id,
       });
       onCommentAdded(data.item);
-      setText("");
+      if (reply) { setDrafts(values => ({ ...values, [reply._id]: '' })); setReply(null); }
+      else setText("");
+      receipt.current = null;
     } catch (err) {
-      setError(err.status === 403 ? "Yorum yapma yetkiniz kısıtlanmış." : "Gönderilemedi, tekrar dene.");
+      setError(err.message || "Gönderilemedi, tekrar dene.");
     } finally {
-      setSubmit(false);
+      posting.current = false; setSubmit(false);
     }
   }
 
@@ -408,15 +428,11 @@ function InlineCommentDrawer({ open, onClose, paragraph, chapterId, workId, curr
           {comments.length === 0 ? (
             <p className="rdic-empty">Bu paragraf için henüz yorum yok.</p>
           ) : (
-            comments.map(c => (
-              <InlineCommentItem
-                key={c._id}
-                comment={c}
-                currentUser={currentUser}
-                onUpdated={onCommentUpdated}
-                onDeleted={onCommentDeleted}
-              />
-            ))
+            comments.map(root => <div key={root._id}>
+              {[root, ...(root.replies || [])].map((item, index) => <InlineCommentItem key={item._id} comment={item} currentUser={currentUser}
+                nested={index > 0} focused={item._id === focusId} onUpdated={onCommentUpdated} onDeleted={onCommentDeleted}
+                onReply={paragraph?.index >= 0 && !root.isDeleted ? () => { setReply(item); textareaRef.current?.focus(); } : undefined}/>) }
+            </div>)
           )}
         </div>
 
@@ -424,20 +440,25 @@ function InlineCommentDrawer({ open, onClose, paragraph, chapterId, workId, curr
           <div className="rdic-drawer-compose">
             <Avatar user={currentUser} size={28} />
             <div className="rdic-drawer-compose-inner">
+              {reply && <div className="rdic-reply-target"><span>@{reply.author?.kullaniciAdi || 'Okuyucu'} kullanıcısına yanıt</span>
+                <button className="rdic-cancel-btn" aria-label="Yanıttan çık" onClick={() => setReply(null)}>×</button></div>}
               <MentionInput
                 ref={textareaRef}
                 className="rdic-drawer-textarea"
                 placeholder="Bu paragraf hakkında düşünceni yaz…"
-                value={text}
-                onChange={e => setText(e.target.value.slice(0, 1000))}
+                value={input}
+                onChange={e => {
+                  const value = e.target.value.slice(0, 1000);
+                  if (reply) setDrafts(values => ({ ...values, [reply._id]: value })); else setText(value);
+                }}
                 rows={3}
                 onKeyDown={e => { if (e.key === "Enter" && e.ctrlKey) submit(); }}
               />
               {error && <p className="rdic-error">{error}</p>}
               <div className="rdic-drawer-footer">
-                <span className="rdic-char">{text.length}/1000</span>
-                <button className="rdic-submit-btn" onClick={submit} disabled={submitting || !text.trim()}>
-                  {submitting ? <span className="rd-spinner rd-spinner--sm" aria-hidden="true" /> : "Gönder"}
+                <span className="rdic-char">{input.length}/1000</span>
+                <button className="rdic-submit-btn" aria-label="Gönder" onClick={submit} disabled={submitting || !input.trim()}>
+                  {submitting ? <span className="rd-spinner rd-spinner--sm" aria-hidden="true" /> : <Send size={16}/>}
                 </button>
               </div>
             </div>
@@ -454,7 +475,7 @@ function InlineCommentDrawer({ open, onClose, paragraph, chapterId, workId, curr
    INLINE COMMENT ITEM
    Drawer içindeki tekil yorum — düzenle/sil/şikayet
 ════════════════════════════ */
-function InlineCommentItem({ comment, currentUser, onUpdated, onDeleted }) {
+function InlineCommentItem({ comment, currentUser, onUpdated, onDeleted, onReply, nested, focused }) {
   const [editOpen,   setEditOpen]   = useState(false);
   const [editText,   setEditText]   = useState(comment.content ?? "");
   const [editSaving, setEditSaving] = useState(false);
@@ -512,9 +533,9 @@ function InlineCommentItem({ comment, currentUser, onUpdated, onDeleted }) {
     if (deleting) return;
     setDeleting(true);
     try {
-      await apiDelete(`/inline-comments/${comment._id}`);
-      setDeleted(true);
-      onDeleted?.(comment._id);
+      const result = await apiDelete(`/inline-comments/${comment._id}`);
+      setDeleted(!result.tombstone);
+      onDeleted?.(comment._id, result.tombstone);
     } catch {
       setDeleteConfirm(false);
     } finally {
@@ -524,11 +545,12 @@ function InlineCommentItem({ comment, currentUser, onUpdated, onDeleted }) {
 
 
   if (deleted) return null;
+  if (comment.isDeleted) return <p className="rdic-empty">Bu yorum kaldırıldı.</p>;
 
   const authorName = comment.author?.kullaniciAdi || comment.author?.username || "Okuyucu";
 
   return (
-    <div className="rdic-comment-item">
+    <div className={`rdic-comment-item${nested ? ' rdic-reply' : ''}${focused ? ' rdic-focused-comment' : ''}`} data-inline-comment={comment._id}>
       <div className="rdic-comment-top">
         <Avatar user={comment.author} size={26} />
         <div className="rdic-comment-meta">
@@ -620,6 +642,7 @@ function InlineCommentItem({ comment, currentUser, onUpdated, onDeleted }) {
           <blockquote>{comment.paragraphText}</blockquote>
         </details>
       )}
+      {currentUser && onReply && !editOpen && <button className="rdic-cancel-btn" onClick={onReply}>Yanıtla</button>}
 
       {deleteConfirm && (
         <div className="rdic-confirm-bar">
@@ -1178,7 +1201,10 @@ export default function ReadPage() {
   const handleInlineCommentAdded = useCallback((chapterId, paragraphIndex, newComment) => {
     setInlineCommentMap(prev => {
       const chMap = { ...(prev[chapterId] || {}) };
-      chMap[paragraphIndex] = [...(chMap[paragraphIndex] || []), newComment];
+      const roots = chMap[paragraphIndex] || [];
+      chMap[paragraphIndex] = newComment.parentId ? roots.map(root => root._id === newComment.parentId
+        ? { ...root, replies: [...(root.replies || []).filter(item => item._id !== newComment._id), newComment] } : root)
+        : [...roots.filter(item => item._id !== newComment._id), newComment];
       return { ...prev, [chapterId]: chMap };
     });
   }, []);
@@ -1198,7 +1224,26 @@ export default function ReadPage() {
     ? "Anonim Yazar"
     : (work?.author?.kullaniciAdi || work?.author?.username || "Yazar");
 
-  useCopyProtection(!!work);
+  useCopyProtection(!!work && !work.isOwner);
+
+  const sourcePassage = searchParams.get('passage');
+  const notifiedComment = searchParams.get('inlineComment');
+  const openedNotice = useRef('');
+  useEffect(() => {
+    if (!chapter || !sourcePassage) return;
+    const frame = requestAnimationFrame(() => {
+      const block = [...document.querySelectorAll('[data-quote-paragraph]')].find(element => element.dataset.quoteParagraph === sourcePassage);
+      block?.scrollIntoView({ block: 'center' });
+      if (notifiedComment && openedNotice.current !== notifiedComment) {
+        openedNotice.current = notifiedComment;
+        const passage = chapter.blocks?.find(item => item.paragraphId === sourcePassage);
+        setDrawerParagraph(passage ? { index: passage.index, text: passage.text, blockId: passage.id, paragraphId: passage.paragraphId, contentVersion: chapter.contentVersion }
+          : { index: -1, text: 'Önceki sürümdeki paragraf yorumları' });
+        setDrawerOpen(true);
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [chapter, sourcePassage, notifiedComment]);
 
   useEffect(() => {
     if (!shouldLoadGuide) return;
@@ -1403,9 +1448,8 @@ export default function ReadPage() {
 
       {/* Alıntı balonu */}
       {!prefaceOpen && chapter && (
-        <QuoteBubble
-          workId={workId} workTitle={work.title}
-          authorName={authorName} genre={work.genre}
+        <QuoteBubble key={chapter._id} chapterId={String(chapter._id)}
+          workId={workId} contentVersion={chapter.contentVersion}
           currentUser={currentUser}
         />
       )}
@@ -1518,7 +1562,7 @@ export default function ReadPage() {
             <button key={ch._id}
               className={`rd-toc-item ${isActive ? "rd-toc-item--active" : ""}`}
               onClick={() => goToChapter(idx)}>
-              <span className="rd-toc-num">{String(idx + 1).padStart(2, "0")}</span>
+              <span className="rd-toc-num">{String(chapterNumber(ch.order) ?? idx + 1).padStart(2, "0")}</span>
               <span className="rd-toc-name">{ct}</span>
             </button>
           );
@@ -1556,7 +1600,7 @@ export default function ReadPage() {
                 <h2 className="rd-chapter-title">Yazarın Notu</h2>
                 <div className="rd-header-rule" />
               </header>
-              <div className="rd-body">
+              <div className="rd-body" data-quote-chapter={chapter._id}>
                 <p className="rd-paragraph">{work.preface}</p>
               </div>
               <div className="rd-next-wrap">
@@ -1592,13 +1636,14 @@ export default function ReadPage() {
                 <div className="rd-header-rule" />
               </header>
 
-              <div className="rd-body">
+              <div className="rd-body" data-quote-chapter={chapter._id}>
                 <InlineParagraphs
                   text={chapter.content} canonicalBlocks={chapter.blocks} chapterId={chapter._id} workId={workId}
                   guideCharacters={currentGuide?.item?.characters} onOpenCharacter={openCharacterGuide}
                   commentMap={inlineCommentMap[chapter._id] || {}}
                   onOpenDrawer={(paragraphIndex, paragraphText) => {
-                    setDrawerParagraph({ index: paragraphIndex, text: paragraphText, blockId: chapter.blocks?.find(b => b.index === paragraphIndex)?.id, contentVersion: chapter.contentVersion });
+                    const block = chapter.blocks?.find(item => item.index === paragraphIndex);
+                    setDrawerParagraph({ index: paragraphIndex, text: paragraphText, blockId: block?.id, paragraphId: block?.paragraphId, contentVersion: chapter.contentVersion });
                     setDrawerOpen(true);
                   }}
                 />
@@ -1608,8 +1653,10 @@ export default function ReadPage() {
               {!!inlineCommentMap[chapter._id]?.[-1]?.length && <button className="rd-next-btn" onClick={() => { setDrawerParagraph({ index: -1, text: 'Önceki sürümdeki paragraf yorumları' }); setDrawerOpen(true); }}>Eski pasaj yorumları ({inlineCommentMap[chapter._id][-1].length})</button>}
 
               <InlineCommentDrawer
+                key={`${chapter._id}:${drawerParagraph?.index}`}
                 open={drawerOpen} onClose={() => setDrawerOpen(false)}
                 paragraph={drawerParagraph} chapterId={chapter._id}
+                focusId={notifiedComment}
                 workId={workId} currentUser={currentUser}
                 comments={drawerParagraph ? (inlineCommentMap[chapter._id]?.[drawerParagraph.index] || []) : []}
                 onCommentAdded={(c) => handleInlineCommentAdded(chapter._id, drawerParagraph.index, c)}
@@ -1618,18 +1665,18 @@ export default function ReadPage() {
                   const chMap = { ...(prev[chapter._id] || {}) };
                   const idx   = drawerParagraph?.index;
                   if (idx == null) return prev;
-                  chMap[idx] = (chMap[idx] || []).map(c =>
-                    c._id === id ? { ...c, content: newContent } : c
-                  );
+                  chMap[idx] = (chMap[idx] || []).map(c => c._id === id ? { ...c, content: newContent }
+                    : { ...c, replies: c.replies?.map(reply => reply._id === id ? { ...reply, content: newContent } : reply) });
                   return { ...prev, [chapter._id]: chMap };
                 })
               }
-              onCommentDeleted={(id) =>
+              onCommentDeleted={(id, tombstone) =>
                 setInlineCommentMap(prev => {
                   const chMap = { ...(prev[chapter._id] || {}) };
                   const idx   = drawerParagraph?.index;
                   if (idx == null) return prev;
-                  chMap[idx] = (chMap[idx] || []).filter(c => c._id !== id);
+                  chMap[idx] = (chMap[idx] || []).flatMap(c => c._id === id ? (tombstone ? [{ ...c, content: '', author: null, isDeleted: true }] : [])
+                    : [{ ...c, replies: c.replies?.filter(reply => reply._id !== id) }]);
                   return { ...prev, [chapter._id]: chMap };
                 })
               }

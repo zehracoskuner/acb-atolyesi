@@ -1,4 +1,4 @@
-import { createNativeSession } from "../services/authSession.js";
+import { createNativeSession, createWebSession } from "../services/authSession.js";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { once } from "node:events";
 import { Writable } from "node:stream";
@@ -95,6 +95,13 @@ beforeEach(() => {
 });
 afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks(); vi.unstubAllEnvs(); });
 
+async function webCookie() {
+  const res = { cookie: vi.fn(), set: vi.fn() };
+  await createWebSession({ cookies: {} }, res, { _id: id });
+  const [name, token] = res.cookie.mock.calls[0];
+  return `${name}=${token}`;
+}
+
 async function upload({ path = "/api/upload", field = "file", buffer = fixtures.png,
   mime = "image/png", auth = "bearer", address = ip, extra = false,
   origin = auth === "cookie" ? "https://app.example.test" : undefined, referer, cookieAndBearer = false } = {}) {
@@ -104,10 +111,8 @@ async function upload({ path = "/api/upload", field = "file", buffer = fixtures.
   const headers = { "X-Forwarded-For": address };
   if (origin !== undefined) headers.Origin = origin;
   if (referer !== undefined) headers.Referer = referer;
-  const token = await createNativeSession({ _id: id });
-  if (auth === "bearer") headers.Authorization = `Bearer ${token}`;
-  if (auth === "cookie") headers.Cookie = `token=${token}`;
-  if (cookieAndBearer) headers.Cookie = `token=${token}`;
+  if (auth === "bearer") headers.Authorization = `Bearer ${await createNativeSession({ _id: id })}`;
+  if (auth === "cookie" || cookieAndBearer) headers.Cookie = await webCookie();
   if (auth === "invalid") headers.Authorization = "Bearer invalid";
   const response = await fetch(base + path, { method: "POST", headers, body });
   return { status: response.status, data: await response.json() };
@@ -172,6 +177,7 @@ it("does not ask AI to approve technically valid images", async () => {
 });
 it("uses uploaded URLs for work creation and subsequent cover changes", async () => {
   const workId = "000000000000000000001234";
+  await User.create({ _id: id, email: "cover-owner@example.test", kullaniciAdi: "cover-owner" });
   let work;
   vi.spyOn(Work, "create").mockImplementation(async data => {
     const isArray = Array.isArray(data);
@@ -180,7 +186,7 @@ it("uses uploaded URLs for work creation and subsequent cover changes", async ()
   });
   vi.spyOn(Work, "findOne").mockImplementation(async filter =>
     filter._id === workId && filter.user === id ? work : null);
-  const headers = { "Content-Type": "application/json", Origin: 'https://app.example.test', Cookie: `token=${await createNativeSession({ _id: id })}` };
+  const headers = { "Content-Type": "application/json", Origin: 'https://app.example.test', Cookie: await webCookie() };
   const first = await upload({ auth: "cookie" });
   expect(first.status).toBe(200);
   const created = await fetch(base + "/api/works", { method: "POST", headers,

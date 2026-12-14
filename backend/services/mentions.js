@@ -3,6 +3,7 @@ import Notification from "../models/Notification.js";
 import MentionCooldown from "../models/MentionCooldown.js";
 import { canReadLog } from "./logAccess.js";
 import { publishedDiscussion } from "./discussionAccess.js";
+import { threadMuted } from './notificationPreferences.js';
 
 export async function resolveMentions(content) {
   const names = [...new Set([...content.matchAll(/(?:^|[^\w@])@([A-Za-z0-9_]{3,30})(?![A-Za-z0-9_])/g)].map(match => match[1]))];
@@ -21,6 +22,7 @@ export async function notifyMentions({ senderId, mentions, previous = [], log, w
   if (!sender) return;
   await Promise.all(recipients.map(async mention => {
     if (log && !await canReadLog(log, mention.user)) return;
+    if (await threadMuted(mention.user, { workId, chapterId, logId: log?._id })) return;
     const now = new Date();
     const nextAt = new Date(now.getTime() + 5 * 60 * 1000);
     const key = `${senderId}:${mention.user}`;

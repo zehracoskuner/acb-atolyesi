@@ -15,3 +15,16 @@ if (source.includes(old)) {
 } else if (!source.includes(fixed)) {
   throw new Error('React Native Gradle settings changed. Review scripts/patch-gradle.cjs before building.');
 }
+
+// SDK 55 configures the app's NDK, but expo-sqlite's CMake otherwise falls
+// back to the Android Gradle plugin default. Use the same NDK for both.
+const sqlite = path.join(__dirname, '..', 'node_modules', 'expo-sqlite', 'android', 'build.gradle');
+if (fs.existsSync(sqlite)) {
+  const gradle = fs.readFileSync(sqlite, 'utf8');
+  const ndk = 'if (rootProject.ext.has("ndkVersion")) { ndkVersion rootProject.ext.ndkVersion }';
+  if (!gradle.includes('ndkVersion')) {
+    const block = /android \{\r?\n(?=  namespace "expo\.modules\.sqlite")/;
+    if (!block.test(gradle)) throw new Error('Expo SQLite Gradle settings changed. Review the NDK compatibility fix.');
+    fs.writeFileSync(sqlite, gradle.replace(block, line => `${line}  ${ndk}\n`), 'utf8');
+  }
+}

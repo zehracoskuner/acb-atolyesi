@@ -19,6 +19,10 @@ import {
 } from "../services/characterAccounts.js";
 import { listPage, literalRegex, searchText } from "../services/discovery.js";
 import { characterDuplicateError } from "../services/characterDuplicateError.js";
+import { CharacterAiJob, CharacterAiUsage, CharacterMemory } from "../models/CharacterAi.js";
+import { prepareCharacterAi, readCharacterBudget, updateCharacterBudget } from "../services/characterAi/budget.js";
+import { characterAiSettings } from "../services/characterAi/settings.js";
+import { requestCharacterAnalysis, retryCharacterAnalysis } from "../services/characterAi/worker.js";
 
 const router = Router();
 const authorFields = "kullaniciAdi";
@@ -79,6 +83,27 @@ router.get("/profiles", action(req => pageOf(CharacterProfile, {}, req.query,
     { path: "user", select: "kullaniciAdi bio avatarUrl bannerImage" }, { path: "author", select: authorFields },
     { path: "work", select: workFields }, { path: "subscription", select: "status startsAt endsAt" },
   ])));
+
+router.get("/ai/budget", action(async () => {
+  const budget = await readCharacterBudget();
+  const { enabled, ids } = characterAiSettings();
+  const pilots = await CharacterProfile.find({ user: { $in: ids }, activationSource: "admin_pilot" })
+    .select("user characterName displayName status aiState").sort({ characterName: 1 }).lean();
+  const analyzed = new Set((await CharacterMemory.distinct("profile", { profile: { $in: pilots.map(pilot => pilot._id) }, task: "initial" })).map(String));
+  return { ...budget, enabled, pilots: pilots.map(pilot => ({ ...pilot, analyzed: analyzed.has(String(pilot._id)) })) };
+}));
+router.patch("/ai/budget", action(req => updateCharacterBudget(req.user.id, req.body)));
+router.post("/ai/profiles/:userId/analysis", action(req => requestCharacterAnalysis(req.params.userId, req.user.id), 202));
+router.post("/ai/jobs/:id/retry", action(req => retryCharacterAnalysis(req.params.id, req.user.id), 202));
+router.get("/ai/jobs", action(async req => {
+  await prepareCharacterAi();
+  return pageOf(CharacterAiJob, {}, req.query, "profile task state attempt outcome createdAt", [{ path: "profile", select: "characterName displayName" }]);
+}));
+router.get("/ai/usage", action(async req => {
+  await prepareCharacterAi();
+  return pageOf(CharacterAiUsage, {}, req.query, "profile task model status costMicros reservedMicros inputTokens outputTokens thinkingTokens cachedTokens errorCode createdAt",
+    [{ path: "profile", select: "characterName displayName" }]);
+}));
 
 router.patch("/profiles/:userId/activity", action(async req => {
   const profile = await setCharacterActivity(req.user.id, req.params.userId, req.body?.status);

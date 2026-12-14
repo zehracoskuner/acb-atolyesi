@@ -8,6 +8,7 @@ import TopBar from "../components/TopBar";
 import Footer from "../components/Footer";
 import { apiGet } from "../lib/api";
 import FeedComposer from "../components/feed/FeedComposer";
+import LiveWritingAnnouncement, { LiveWritingArchiveLinks } from "../components/LiveWritingAnnouncement";
 import { Avatar as CharacterAvatar } from "../components/feed/FeedCards";
 import { CommentSection } from "../components/LogTab";
 import "../styles/LogTab.css";
@@ -371,27 +372,36 @@ function Landing({ discover, discLoading }) {
    ANA SAYFA
 ══════════════════════════════════════════════ */
 export default function Feed() {
-  const navigate   = useNavigate();
-  const isLoggedIn = useSession().status === "authenticated";
+  const navigate = useNavigate();
+  const { status, user } = useSession();
+  const isLoggedIn = status === "authenticated";
+  const accountId = user?._id || user?.id;
 
   const feedRequestRef = useRef(0);
   const [items,       setItems]       = useState([]);
   const [loading,     setLoading]     = useState(true);
   const [cursor,      setCursor]      = useState(null);
+  const [feedError, setFeedError] = useState("");
   const [discover,    setDiscover]    = useState({ works: [], writers: [] });
   const [discLoading, setDiscLoading] = useState(true);
 
   useEffect(() => {
     document.title = "Akış · ACB Atölyesi";
     loadDiscover();
-    if (isLoggedIn) loadFeed();
-    else setLoading(false);
-  }, [isLoggedIn]);
+    setItems([]); setCursor(null); setFeedError("");
+    if (!isLoggedIn) { setLoading(false); return; }
+    const refresh = () => loadFeed();
+    refresh();
+    window.addEventListener("focus", refresh);
+    const requests = feedRequestRef;
+    return () => { requests.current++; window.removeEventListener("focus", refresh); };
+  }, [isLoggedIn, accountId]);
 
   async function loadFeed(after = null) {
     const requestId = ++feedRequestRef.current;
     try {
       setLoading(true);
+      setFeedError("");
       const res = await apiGet(after ? `/feed?cursor=${encodeURIComponent(after)}` : "/feed");
       if (requestId !== feedRequestRef.current) return;
       setItems(prev => {
@@ -400,7 +410,7 @@ export default function Feed() {
       });
       setCursor(res.nextCursor);
     } catch {
-      // TODO: kullanıcıya hata bildirimi ekle (toast)
+      if (requestId === feedRequestRef.current) setFeedError("Akış yüklenemedi.");
     } finally {
       if (requestId === feedRequestRef.current) setLoading(false);
     }
@@ -433,11 +443,15 @@ export default function Feed() {
         {/* ── Sol: Feed ── */}
         <section style={layout.feed}>
           <h2 style={layout.feedTitle}>Akış</h2>
+          <LiveWritingAnnouncement key={accountId} />
+          {accountId && <LiveWritingArchiveLinks key={`archive:${accountId}`}/>}
           <FeedComposer onPost={() => loadFeed()} />
+          {feedError && <p role="alert">{feedError} <button onClick={() => loadFeed()}>Yenile</button></p>}
 
           {loading && items.length === 0 ? (
             <div style={c.loadingWrap}><div style={c.spinner} /></div>
-          ) : items.length === 0 ? (
+          ) : feedError && items.length === 0 ? null
+          : items.length === 0 ? (
             <EmptyFeed />
           ) : (
             <>

@@ -61,6 +61,7 @@ describe.skipIf(!uri)("private edits to published chapters", () => {
     expect(saved.draftedFromPublished).toBe(false);
     const stored = await Chapter.findById(chapter._id);
     expect(stored.content).toBe("<p>Live text</p>"); expect(stored.draftContent).toBeUndefined();
+    expect(stored.lastPublicRevisionAt).toBeUndefined();
     expect(chapterVersion(stored)).toBe(version);
     expect((await read()).body.item).toMatchObject({ title: "Live title", content: "<p>Live text</p>" });
     expect((await request(`/public/works/${work._id}/chapters`)).body.items[0].title).toBe("Live title");
@@ -81,7 +82,9 @@ describe.skipIf(!uri)("private edits to published chapters", () => {
     expect(result.status).toBe(200); expect(result.body.publicationUpdated).toBe(true);
     expect(result.body.item.hasUnpublishedChanges).toBe(false);
     expect((await read()).body.item.content).toBe(result.body.item.content);
-    expect((await Chapter.findById(chapter._id).select("+draftContent")).draftContent).toBeUndefined();
+    const publishedChapter = await Chapter.findById(chapter._id).select("+draftContent");
+    expect(publishedChapter.draftContent).toBeUndefined();
+    expect(publishedChapter.lastPublicRevisionAt.getTime()).toBeGreaterThanOrEqual(chapter.firstPublishedAt.getTime());
     const other = await User.create({ email: `${randomUUID()}@draft.test`, kullaniciAdi: randomUUID(), birthYear: 1990, ...newTermsAcceptance() });
     token = await createNativeSession(other);
     expect((await publish(2)).status).toBe(403);
@@ -158,7 +161,9 @@ describe.skipIf(!uri)("private edits to published chapters", () => {
     const queued = reviewChapter(await Chapter.findById(chapter._id).select('+reviewSubmission'));
     expect(queued).toMatchObject({ title: 'Submitted title', content: '<p>Submitted</p>', revision: 1, status: 'pending_review' });
     expect((await read()).body.item).toMatchObject({ title: 'Live title', content: '<p>Live text</p>' });
+    expect((await Chapter.findById(chapter._id)).lastPublicRevisionAt).toBeUndefined();
     expect((await review('approve', 1)).status).toBe(200);
+    expect((await Chapter.findById(chapter._id)).lastPublicRevisionAt).toBeInstanceOf(Date);
     expect((await read()).body.item).toMatchObject({ title: 'Submitted title', content: '<p>Submitted</p>' });
     expect((await request(`/chapters/${chapter._id}`)).body.item).toMatchObject({ title: 'Newer private title', content: '<p>Newer private text</p>', hasUnpublishedChanges: true, revision: 2 });
     const guest = await fetch(`${base}/public/works/${work._id}/chapters/${chapter._id}`);

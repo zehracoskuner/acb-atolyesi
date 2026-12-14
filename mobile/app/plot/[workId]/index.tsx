@@ -1,2 +1,6 @@
-import { PlotRoute } from '../../../src/components/PlotScreens';
-export default function Screen() { return <PlotRoute screen="home"/>; }
+import { Redirect, useLocalSearchParams } from 'expo-router';
+
+export default function LegacyPlotRoute() {
+  const { workId } = useLocalSearchParams<{ workId: string }>();
+  return <Redirect href={{ pathname: '/studio/[id]', params: { id: workId } }}/>;
+}

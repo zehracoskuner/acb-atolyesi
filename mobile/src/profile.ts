@@ -1,7 +1,7 @@
 export const profileSections = [
   { id: 'logs', label: 'Günlük' }, { id: 'works', label: 'Eserler' },
-  { id: 'quotes', label: 'Alıntılar' }, { id: 'lists', label: 'Okuma listeleri' },
-  { id: 'drafts', label: 'Taslaklar', owner: true }, { id: 'library', label: 'Kütüphane', owner: true },
+  { id: 'quotes', label: 'Alıntılar' },
+  { id: 'lists', label: 'Okuma listeleri' }, { id: 'drafts', label: 'Taslaklar', owner: true },
 ] as const;
 export type ProfileSection = typeof profileSections[number]['id'];
 export function profileSection(value: unknown, owner: boolean): ProfileSection {
@@ -19,7 +19,7 @@ export function profileColumns(width: number, fontScale: number) { return width 
 export function workState(work: { status?: string; pendingReviewCount?: number; rejectedCount?: number; unpublishedChangesCount?: number }) {
   return [work.status === 'published' ? 'Yayında' : work.status === 'archived' ? 'Arşivde' : 'Taslak',
     work.pendingReviewCount ? `${work.pendingReviewCount} bölüm incelemede` : '',
-    work.rejectedCount ? `${work.rejectedCount} bölüm için düzeltme istendi` : '',
-    work.unpublishedChangesCount ? `${work.unpublishedChangesCount} bölümde yayınlanmamış değişiklik` : '',
+    work.rejectedCount ? `${work.rejectedCount} bölüm düzeltilecek` : '',
+    work.unpublishedChangesCount ? `${work.unpublishedChangesCount} yayımlanmamış düzenleme` : '',
   ].filter(Boolean).join(' · ');
 }

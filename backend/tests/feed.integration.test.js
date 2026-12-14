@@ -136,7 +136,7 @@ it("only owners edit log text and comments, preserving replies and enforcing lim
     expect((await request(logPath, { method: "PATCH", body: { content } })).status).toBe(400);
   }
   expect((await request(commentPath, { method: "PATCH", user: stranger, body: { content: "a".repeat(501) } })).status).toBe(400);
-  expect((await request(logPath, { method: "PATCH", body: { content: " Edited log ", visibility: "private" } })).body.item).toMatchObject({ content: "Edited log", visibility: "public" });
+  expect((await request(logPath, { method: "PATCH", body: { content: " Edited log " } })).body.item).toMatchObject({ content: "Edited log", visibility: "public" });
   expect((await request(commentPath, { method: "PATCH", user: stranger, body: { content: " Edited comment " } })).body.item.content).toBe("Edited comment");
   expect(String((await LogComment.findById(reply._id)).parentId)).toBe(String(comment._id));
   await User.updateOne({ _id: stranger._id }, { commentBanned: true });
@@ -408,6 +408,9 @@ it('cursor pagination is stable across equal dates, inserted/deleted records and
   expect(all.some(i => i.content === 'Inserted after first page')).toBe(false);
   expect((await request(`/feed?scope=following&cursor=${first.nextCursor}`)).status).toBe(400);
   expect((await request('/feed?scope=mixed&cursor=bad')).status).toBe(400);
+  expect((await request('/feed?scope=mixed&_=1796730000000')).status).toBe(200);
+  expect((await request(`/feed?scope=mixed&cursor=${first.nextCursor}&_=1796730000000`)).status).toBe(200);
+  expect((await request('/feed?scope=mixed&_=invalid')).status).toBe(400);
   expect((await request(`/feed?scope=mixed&page=2&cursor=${first.nextCursor}`)).status).toBe(400);
 });
 

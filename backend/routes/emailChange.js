@@ -1,18 +1,17 @@
 import express from 'express';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
-import { createHash, createHmac, randomBytes, randomInt, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import User from '../models/User.js';
 import { humanAccounts } from '../config/accountTypes.js';
 import EmailChange from '../models/EmailChange.js';
 import ensureAuth from '../middlewares/ensureAuth.js';
-import { getJwtSecret } from '../config/jwt.js';
 import { passwordFingerprint } from '../services/authSession.js';
+import { createVerificationCode, matchesVerificationCode, verificationCodeHash } from '../services/verificationCode.js';
 import { sendMail } from '../services/emailService.js';
 
 const router = express.Router();
 const hash = value => createHash('sha256').update(value).digest('hex');
-const codeHash = (id, code) => createHmac('sha256', getJwtSecret()).update(`${id}:${code}`).digest('hex');
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const errorReply = (res, error) => res.status(error.code === 11000 ? 409 : error.status || 503).json({
   message: error.code === 11000 ? 'Bu e-posta adresi zaten kullanılıyor.' : error.status ? error.message : 'İşlem tamamlanamadı. Mevcut e-posta adresin korundu; tekrar dene.',
@@ -30,9 +29,9 @@ async function confirm(pending) {
   const account = await User.findOne({ _id: consumed.user, ...humanAccounts });
   if (!account || consumed.sessionFingerprint !== passwordFingerprint(account)) throw fail(409, 'Hesap güvenliği değişti. Yeniden giriş yapıp yeni kod iste.');
   const user = await User.findOneAndUpdate({ _id: consumed.user, email: consumed.from, sifreHash: account.sifreHash }, {
-    $set: { email: consumed.to, emailVerified: true },
+    $set: { email: consumed.to, emailVerified: true, 'passwordRecovery.revision': randomUUID() },
     $unset: { emailVerifyToken: '', emailVerifyExpires: '', emailVerifyOtp: '', emailVerifyOtpExpires: '',
-      passwordResetToken: '', passwordResetExpires: '', passwordResetOtp: '', passwordResetOtpExpires: '' },
+      passwordResetToken: '', passwordResetExpires: '', passwordResetOtp: '', passwordResetOtpExpires: '', 'passwordRecovery.challenge': '' },
   }, { new: true, runValidators: true });
   if (!user) throw fail(409, 'Hesap adresi bu sırada değişti. Yeni bir istek başlat.');
   return user;
@@ -78,11 +77,11 @@ router.patch('/change-email', ensureAuth, sendLimiter, async (req, res) => {
     if (user.email === email) throw fail(400, 'Yeni adres mevcut adresinden farklı olmalı.');
     if (user.sifreHash && (typeof req.body.currentPassword !== 'string' || !await bcrypt.compare(req.body.currentPassword, user.sifreHash))) throw fail(400, 'Mevcut şifreni doğru gir.');
     if (await User.exists({ email })) throw fail(409, 'Bu e-posta adresi zaten kullanılıyor.');
-    requestId = randomUUID(); const code = String(randomInt(0, 1000000)).padStart(6, '0'); const token = randomBytes(32).toString('hex'); const now = new Date();
+    requestId = randomUUID(); const code = createVerificationCode(); const token = randomBytes(32).toString('hex'); const now = new Date();
     let pending;
     try {
       pending = await EmailChange.findOneAndUpdate({ user: user._id, sentAt: { $lte: new Date(+now - 60000) } }, {
-        $set: { requestId, from: user.email, to: email, codeHash: codeHash(requestId, code), tokenHash: hash(token), sessionFingerprint: passwordFingerprint(user), attempts: 0, sentAt: now, expiresAt: new Date(+now + 15 * 60000) },
+        $set: { requestId, from: user.email, to: email, codeHash: verificationCodeHash('email-change', requestId, code), tokenHash: hash(token), sessionFingerprint: passwordFingerprint(user), attempts: 0, sentAt: now, expiresAt: new Date(+now + 15 * 60000) },
       }, { upsert: true, new: true, runValidators: true });
     } catch (error) { if (error.code === 11000) throw fail(429, 'Yeni kod istemeden önce 60 saniye bekle.'); throw error; }
     const rawBase = process.env.API_URL || (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}/api` : process.env.NODE_ENV !== 'production' ? 'http://localhost:5000/api' : '');
@@ -104,7 +103,7 @@ router.post('/email-change/verify', ensureAuth, attemptLimiter, async (req, res)
     if (typeof req.body.otp !== 'string' || !/^\d{6}$/.test(req.body.otp)) throw fail(400, '6 haneli kodu gir.');
     const pending = await EmailChange.findOneAndUpdate({ user: req.user.id, expiresAt: { $gt: new Date() }, attempts: { $lt: 5 } }, { $inc: { attempts: 1 } }, { new: true });
     if (!pending) throw fail(400, 'Kodun süresi veya deneme hakkın doldu. Yeni kod iste.');
-    if (pending.codeHash !== codeHash(pending.requestId, req.body.otp)) throw fail(400, 'Kod doğru değil. En fazla 5 deneme yapabilirsin.');
+    if (!matchesVerificationCode(pending.codeHash, 'email-change', pending.requestId, req.body.otp)) throw fail(400, 'Kod doğru değil. En fazla 5 deneme yapabilirsin.');
     const user = await confirm(pending); res.json({ user: user.toSafeJSON(), message: 'Yeni e-posta adresin doğrulandı ve kaydedildi.' });
   } catch (error) { errorReply(res, error); }
 });

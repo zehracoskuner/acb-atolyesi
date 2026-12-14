@@ -268,6 +268,7 @@ export default function SceneDetailPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const plotPath = `/work/${workId}/plot`;
+  const fromCharacterArc = location.state?.fromCharacterArc === true;
 
   const returnToPlot = () => {
     // Reuse the board's history entry so Back from it leads to the workshop.
@@ -277,6 +278,9 @@ export default function SceneDetailPage() {
       navigate(plotPath, { replace: true });
     }
   };
+  const returnToOrigin = () => fromCharacterArc
+    ? navigate(`/work/${workId}/characters?view=arc`, { replace: true })
+    : returnToPlot();
 
   const [scene,      setScene]      = useState(null);
   const [allScenes,  setAllScenes]  = useState([]);
@@ -410,7 +414,7 @@ export default function SceneDetailPage() {
     <div className="sd-error">
       <div className="sd-error-icon">⚠</div>
       <div>{error}</div>
-      <button onClick={returnToPlot}>← Geri dön</button>
+      <button onClick={returnToOrigin}>← Geri dön</button>
     </div>
   );
 
@@ -430,8 +434,8 @@ export default function SceneDetailPage() {
 
       {/* ─── ÜST BAR ─── */}
       <div className="sd-topbar">
-        <button className="sd-back" onClick={returnToPlot}>
-          ← Plot Board
+        <button className="sd-back" onClick={returnToOrigin}>
+          {fromCharacterArc ? "← Karakter Arkı" : "← Plot Board"}
         </button>
         <div className="sd-breadcrumb">
           <span style={{ color: sceneActMeta?.color }}>{sceneActMeta?.label} Perdesi</span>

@@ -55,7 +55,7 @@ describe('durable individual form drafts', () => {
   it('keeps a failed network save on disk for later recovery', async () => {
     const { write, disk } = store(); const engine = new FormDraftEngine(initial(), write, async () => { throw new Error('offline'); });
     await engine.keep(); await expect(engine.sync()).rejects.toThrow('offline');
-    expect(disk.get(formKey(engine.draft))?.data).toEqual(initial().data); expect(engine.status).toContain('Cihazda kayıtlı'); expect(engine.draft.dirty).toBe(true);
+    expect(disk.get(formKey(engine.draft))?.data).toEqual(initial().data); expect(engine.status).toBe('Senkronizasyon bekleniyor'); expect(engine.draft.dirty).toBe(true);
   });
   it('does not restore a device draft deleted while a request is pending', async () => {
     const { write, disk } = store(); let finish!: (value: RemoteForm) => void;

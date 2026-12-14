@@ -1,16 +1,21 @@
 import { paragraphTrackerScript } from '../../shared/chapterParagraphEditor.js';
 import { paragraphAttribute, paragraphIdPattern, paragraphTags } from '../../shared/chapterParagraphs.js';
 import { proseBlocks, proseGutter, proseSerif, proseSize, proseSpacing, proseTitle, proseWidth } from './proseStyle';
+import { appColors, defaultPalette, type AppColors } from './palette';
 
 type EditorPoint = { path: number[]; offset: number };
 export type EditorPosition = { scroll: number; start?: number; end?: number; points?: [EditorPoint, EditorPoint] };
+export type EditorFormatting = {
+  bold: boolean; italic: boolean; underline: boolean; heading: boolean; quote: boolean;
+  insertUnorderedList: boolean; insertOrderedList: boolean; alignment: string;
+};
 
 // The isolated editor uses the same tag/style whitelist as backend/utils/sanitizeHtml.js.
-export function editorDocument(initial: string, scale = 1, title?: string, position?: EditorPosition) {
+export function editorDocument(initial: string, scale = 1, title?: string, position?: EditorPosition, colors: AppColors = appColors(defaultPalette, 'light')) {
   const serialized = JSON.stringify(initial).replace(/</g, '\\u003c');
   return `<!doctype html><html lang="tr"><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=5">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline';">
-  <style>html{overflow-anchor:none;--accent:#236455;--muted:#64716b}body{margin:0;background:#fffdf8;color:#281f18;font-family:${proseSerif};font-size:${proseSize * scale}px;line-height:${proseSpacing};-webkit-text-size-adjust:100%}#editor{outline:none;min-height:65vh;padding:12px ${proseGutter}px 48px;overflow-wrap:anywhere}#title{outline:none;${proseTitle};margin:0;padding:26px ${proseGutter}px 12px;overflow-wrap:anywhere}#title,#editor{max-width:${proseWidth}px;margin-inline:auto;box-sizing:border-box}${proseBlocks}#editor:empty:before{content:'İlk cümlene yer aç…';color:var(--muted);pointer-events:none}body.reading #editor{white-space:pre-wrap;min-height:100vh;padding-bottom:40px}body.reading #editor:empty:before{content:none}body.reading :is(p,div)[style*="justify"]{text-align:left!important}</style></head>
+  <style>html{overflow-anchor:none;background:${colors.inputSurface};--accent:${colors.accent};--muted:${colors.textSecondary};--placeholder:${colors.placeholder};--selection:${colors.selectedSurface}}body{margin:0;background:${colors.inputSurface};color:${colors.textPrimary};font-family:${proseSerif};font-size:${proseSize * scale}px;line-height:${proseSpacing};-webkit-text-size-adjust:100%}#editor{outline:none;min-height:65vh;padding:12px ${proseGutter}px 48px;overflow-wrap:anywhere}#title{outline:none;${proseTitle};margin:0;padding:26px ${proseGutter}px 12px;overflow-wrap:anywhere}#title,#editor{max-width:${proseWidth}px;margin-inline:auto;box-sizing:border-box;caret-color:var(--accent)}::selection{background:var(--selection)}${proseBlocks}#editor:empty:before{content:'İlk cümlene yer aç…';color:var(--placeholder);pointer-events:none}body.reading #editor{white-space:pre-wrap;min-height:100vh;padding-bottom:40px}body.reading #editor:empty:before{content:none}body.reading :is(p,div)[style*="justify"]{text-align:left!important}</style></head>
   <body>${title === undefined ? '' : '<header id="title" contenteditable="plaintext-only" role="textbox" aria-label="Bölüm başlığı" spellcheck="true"></header>'}<main id="editor" contenteditable="true" role="textbox" aria-label="Bölüm metni" aria-multiline="true" spellcheck="true"></main><script>
   const post=data=>window.ReactNativeWebView.postMessage(JSON.stringify(data));
   const paragraphs=${title === undefined ? 'null' : paragraphTrackerScript};
@@ -31,25 +36,129 @@ export function editorDocument(initial: string, scale = 1, title?: string, posit
   function insideEditor(range){return range&&el.contains(range.startContainer)&&el.contains(range.endContainer)}
   function currentRange(){const s=window.getSelection();if(!s||!s.rangeCount)return null;const range=s.getRangeAt(0);return insideEditor(range)?range.cloneRange():null}
   function rememberSelection(){const range=currentRange();if(range)selection=range}
-  document.addEventListener('selectionchange',()=>{if(document.activeElement===el)rememberSelection()});
+  function blockOfSelection(){
+    const range=currentRange(), node=range?.startContainer;
+    return (node?.nodeType===Node.ELEMENT_NODE?node:node?.parentElement)?.closest('h1,h2,h3,p,div,li,blockquote');
+  }
+  let lastFormatting='';
+  function reportFormatting(){
+    if(!heading||locked||preview||document.activeElement!==el)return;
+    const isHeading=/^H[1-3]$/.test(blockOfSelection()?.tagName||'');
+    const quote=!!blockOfSelection()?.closest('blockquote');
+    const state=name=>document.queryCommandState(name);
+    const alignment=['justifyCenter','justifyRight','justifyFull','justifyLeft'].find(state)||'';
+    const formatting={bold:state('bold'),italic:state('italic'),underline:state('underline'),heading:isHeading,quote,
+      insertUnorderedList:state('insertUnorderedList'),insertOrderedList:state('insertOrderedList'),alignment};
+    const next=JSON.stringify(formatting);
+    if(next!==lastFormatting){lastFormatting=next;post({formatting})}
+  }
+  document.addEventListener('selectionchange',()=>{if(document.activeElement===el){rememberSelection();reportFormatting()}});
   function restore(){
     // Read the live selection before focus can change it. selectionchange is
     // asynchronous, so the saved range may still refer to the previous word.
-    const live=document.activeElement===el?currentRange():null;
-    const target=live||(insideEditor(selection)?selection.cloneRange():null);
+    // Replacing a live caret resets the browser's pending typing formats.
+    if(document.activeElement===el&&currentRange())return;
+    const target=insideEditor(selection)?selection.cloneRange():null;
     el.focus({preventScroll:true});
     if(target){const s=window.getSelection();s.removeAllRanges();s.addRange(target)}
   }
   function bodyEdited(type){bodyChanged=true;if(!composing)paragraphs?.update(el,type);emit()}
   function moveHistory(type){if(!paragraphs?.moveHistory(el,type))return false;rememberSelection();organic=false;bodyChanged=true;emit();return true}
-  window.command=(name,value)=>{if(locked||preview)return;restore();if((name==='undo'||name==='redo')&&moveHistory(name==='undo'?'historyUndo':'historyRedo'))return;const before=el.innerHTML;paragraphs?.capture(el,'format');commandRunning=true;try{document.execCommand(name,false,value||null)}finally{commandRunning=false}if(el.innerHTML!==before)bodyEdited('format');rememberSelection()};
+  function toggleQuote(){
+    const range=currentRange();
+    if(!range)return;
+    const start=range.startContainer;
+    const quote=(start.nodeType===Node.ELEMENT_NODE?start:start.parentElement)?.closest('blockquote');
+    const insideQuote=quote&&el.contains(quote)&&quote.contains(range.endContainer);
+    document.execCommand('formatBlock',false,insideQuote?'p':'blockquote');
+    // Pasted/Web-authored quotes may contain paragraphs, for which formatBlock only edits the inner paragraph.
+    if(insideQuote&&el.contains(quote))document.execCommand('outdent',false,null);
+  }
+  window.command=(name,value)=>{
+    if(locked||preview||composing)return;
+    restore();
+    if((name==='undo'||name==='redo')&&moveHistory(name==='undo'?'historyUndo':'historyRedo')){reportFormatting();return}
+    const before=el.innerHTML;
+    paragraphs?.capture(el,'format');
+    commandRunning=true;
+    try{
+      if(name==='toggleQuote')toggleQuote();
+      else if(name==='toggleHeading')document.execCommand('formatBlock',false,/^H[1-3]$/.test(blockOfSelection()?.tagName||'')?'p':'h2');
+      else document.execCommand(name,false,value||null);
+    }finally{commandRunning=false}
+    if(el.innerHTML!==before)bodyEdited('format');
+    rememberSelection();
+    reportFormatting();
+  };
   window.replaceContent=html=>{el.innerHTML=cleanHtml(html);paragraphs?.reset(el);selection=null};
+  let findQuery='', findIndex=0, fallbackRange=null;
+  function findRanges(query){
+    if(!query)return [];
+    const groups=[];let pending=[];
+    function finish(){if(pending.length)groups.push(pending);pending=[]}
+    function scan(node){
+      if(node.nodeType===Node.TEXT_NODE){if(node.length)pending.push(node);return}
+      const boundary=node!==el&&(paragraphTags.has(node.localName)||node.localName==='br');
+      if(boundary)finish();
+      for(const child of node.childNodes)scan(child);
+      if(boundary)finish();
+    }
+    scan(el);finish();
+    const spans=[];
+    for(const nodes of groups){
+      const text=nodes.map(node=>node.data).join('');
+      const lowerText=text.toLocaleLowerCase('tr-TR'),lowerQuery=query.toLocaleLowerCase('tr-TR');
+      const useLower=lowerText.length===text.length&&lowerQuery.length===query.length;
+      const haystack=useLower?lowerText:text,needle=useLower?lowerQuery:query;
+      let found=0;
+      while((found=haystack.indexOf(needle,found))!==-1){
+        spans.push({nodes,start:found,end:found+needle.length});found+=needle.length;
+      }
+    }
+    return spans;
+  }
+  function toRange(match){
+    function at(offset,end){for(const node of match.nodes){if(offset<node.length||(end&&offset===node.length))return [node,offset];offset-=node.length}const last=match.nodes.at(-1);return [last,last.length]}
+    const range=document.createRange();range.setStart(...at(match.start,false));range.setEnd(...at(match.end,true));return range;
+  }
+  window.editorFind=function(query,operation,replacement){
+    if(locked||preview||composing){post({find:{count:0,index:0,replaced:0,blocked:true}});return}
+    const highlights=window.CSS?.highlights;
+    highlights?.delete('editor-find');
+    const current=getSelection();
+    if(fallbackRange&&current?.rangeCount&&current.getRangeAt(0)===fallbackRange)current.removeAllRanges();
+    fallbackRange=null;
+    if(query!==findQuery){findQuery=query;findIndex=0}
+    let matches=findRanges(query),replaced=0;
+    if(matches.length){
+      findIndex=Math.min(findIndex,matches.length-1);
+      if(operation==='next')findIndex=(findIndex+1)%matches.length;
+      if(operation==='previous')findIndex=(findIndex+matches.length-1)%matches.length;
+      if(operation==='replace'||operation==='replaceAll'){
+        const selected=operation==='replaceAll'?matches.slice().reverse():[matches[findIndex]];
+        paragraphs?.capture(el,'format');
+        for(const match of selected){const range=toRange(match);range.deleteContents();if(replacement)range.insertNode(document.createTextNode(replacement))}
+        replaced=selected.length;organic=false;bodyEdited('format');
+        matches=findRanges(query);findIndex=Math.min(findIndex,Math.max(0,matches.length-1));
+      }
+      if(matches.length){
+        const range=toRange(matches[findIndex]);
+        if(highlights&&window.Highlight)highlights.set('editor-find',new Highlight(range));
+        else{current?.removeAllRanges();current?.addRange(range);fallbackRange=range}
+        const rect=range.getBoundingClientRect();
+        if(rect.top<20||rect.bottom>innerHeight-20)window.scrollBy(0,rect.top-innerHeight/3);
+      }
+    }
+    post({find:{count:matches.length,index:matches.length?findIndex+1:0,replaced}});
+  };
+  const findStyle=document.createElement('style');findStyle.textContent='::highlight(editor-find){background-color:#f3ca64;color:#222}';document.head.append(findStyle);
   el.addEventListener('beforeinput',e=>{if(!commandRunning){
     if(e.cancelable&&['historyUndo','historyRedo'].includes(e.inputType)&&moveHistory(e.inputType)){e.preventDefault();return}
     organic=!['insertFromPaste','insertFromDrop'].includes(e.inputType);paragraphs?.capture(el,e.inputType)}});
   [el,heading].filter(Boolean).forEach(n=>{n.addEventListener('compositionstart',()=>composing=true);n.addEventListener('compositionend',()=>{composing=false;if(n===el&&bodyChanged)paragraphs?.update(el,'insertCompositionText');emit()})});
+  [el,heading].filter(Boolean).forEach(n=>n.addEventListener('focus',()=>post({focused:true})));
   if(heading){heading.addEventListener('input',emit);heading.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();el.focus()}})}
-  el.addEventListener('input',e=>{if(!commandRunning)bodyEdited(e.inputType)});el.addEventListener('blur',()=>{rememberSelection();window.ReactNativeWebView.postMessage(JSON.stringify({blur:true}))});
+  el.addEventListener('input',e=>{if(!commandRunning){bodyEdited(e.inputType);reportFormatting()}});el.addEventListener('blur',()=>{rememberSelection();post({blur:true})});
   el.addEventListener('cut',e=>{if(!locked)paragraphs?.copyForMove(el,e)});
   el.addEventListener('paste',e=>{e.preventDefault();organic=false;const data=e.clipboardData;const html=data.getData('text/html');
     if(paragraphs?.pasteForMove(el,data)){bodyChanged=true;emit();return}
@@ -60,6 +169,7 @@ export function editorDocument(initial: string, scale = 1, title?: string, posit
   el.addEventListener('drop',e=>e.preventDefault());
   function caretVisible(){if(composing||document.activeElement!==el)return;const r=currentRange();if(!r||!r.collapsed)return;const rect=r.getBoundingClientRect();const top=window.visualViewport?.offsetTop||0,bottom=top+(window.visualViewport?.height||innerHeight);if(rect.bottom>bottom-24)window.scrollBy(0,rect.bottom-bottom+32);else if(rect.top<top)window.scrollBy(0,rect.top-top-24)}
   window.visualViewport?.addEventListener('resize',()=>requestAnimationFrame(caretVisible));
+  window.addEventListener('resize',()=>requestAnimationFrame(caretVisible));
   el.addEventListener('input',()=>requestAnimationFrame(caretVisible));
   let positionTimer,preview=null;
   function textOffset(node,offset){const pre=document.createRange();pre.selectNodeContents(el);pre.setEnd(node,offset);return pre.toString().length}

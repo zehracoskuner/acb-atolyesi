@@ -21,15 +21,34 @@ function requestMatureAcknowledgement(workId) {
   return pendingMaturePrompts.get(workId);
 }
 
-const ADMIN_BASE = `${API_BASE}/${import.meta.env.VITE_ADMIN_SECRET_PATH || "admin"}`;
+const ADMIN_PREFIX = '/admin';
+const ADMIN_BASE = `${API_BASE}${ADMIN_PREFIX}`;
 
-const ADMIN_PREFIX = `/${import.meta.env.VITE_ADMIN_SECRET_PATH || "admin"}`;
-
-export const adminGet    = (path)       => apiGet(ADMIN_PREFIX + path);
+export const adminGet    = (path, options) => apiGet(ADMIN_PREFIX + path, options);
 export const adminPost   = (path, body) => apiPost(ADMIN_PREFIX + path, body);
 export const adminPut    = (path, body) => apiPut(ADMIN_PREFIX + path, body);
-export const adminPatch  = (path, body) => apiPatch(ADMIN_PREFIX + path, body);
+export const adminPatch  = (path, body, options) => apiPatch(ADMIN_PREFIX + path, body, options);
 export const adminDelete = (path)       => apiDelete(ADMIN_PREFIX + path);
+
+export async function adminDownloadArchive(path, signal) {
+  const session = getSession();
+  const response = await fetch(ADMIN_BASE + path, { credentials: 'include', cache: 'no-store', redirect: 'error', signal });
+  if (!response.ok) {
+    if (response.status === 401) handleAuthError();
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.message || 'Arşiv indirilemedi.');
+  }
+  if (!response.headers.get('Content-Type')?.startsWith('application/zip')) throw new Error('Geçersiz arşiv yanıtı.');
+  const blob = await response.blob();
+  if (signal.aborted || getSession().user?._id !== session.user?._id) throw new Error('Oturum değişti veya indirme iptal edildi.');
+  const filename = response.headers.get('Content-Disposition')?.match(/filename="([a-z0-9_.-]+\.zip)"/i)?.[1] ?? 'Birlikte_Yaziyoruz.zip';
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  try { link.click(); } finally { link.remove(); setTimeout(() => URL.revokeObjectURL(url), 30000); }
+}
 
 // 401 alındığında — token gerçekten geçersiz mi önce kontrol et
 async function handleAuthError() {
@@ -46,11 +65,7 @@ export function describeAiError(e, { fallback = "Analiz yapılamadı. Tekrar den
 }
 
 function getHeaders(includeContentType = true) {
-  const token = localStorage.getItem("token");
-  const headers = {};
-  if (includeContentType) headers["Content-Type"] = "application/json";
-  if (token) headers["Authorization"] = `Bearer ${token}`;
-  return headers;
+  return includeContentType ? { 'Content-Type': 'application/json' } : {};
 }
 
 export async function apiGet(path, { timeoutMs, matureRetry = false, signal } = {}) {
@@ -185,9 +200,10 @@ export async function apiPost(path, body, { timeoutMs } = {}) {
   return data;
 }
 
-export async function apiPut(path, body) {
+export async function apiPut(path, body, { timeoutMs } = {}) {
   const res = await fetch(API_BASE + path, {
     method: "PUT",
+    ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
     headers: getHeaders(),
     credentials: "include",
     cache: "no-store",
@@ -223,19 +239,22 @@ export function isChapterSaveReceipt(result, chapterId, baseRevision) {
     && typeof result.savedAt === "string" && Number.isFinite(Date.parse(result.savedAt));
 }
 
-export async function apiDelete(path) {
+export async function apiDelete(path, body) {
   const res = await fetch(API_BASE + path, {
     method: "DELETE",
-    headers: getHeaders(false),
+    headers: getHeaders(body !== undefined),
     credentials: "include",
     cache: "no-store",
+    ...(body !== undefined && { body: JSON.stringify(body) }),
   });
 
   let data = {};
   try {
     data = await res.json();
   } catch {
-    data = {};
+    if (res.ok && res.status !== 204 && res.status !== 205) {
+      throw new Error(`Sunucu silme işlemini doğrulayamadı (status ${res.status}).`);
+    }
   }
 
   if (!res.ok) {

@@ -3,8 +3,19 @@ import ensureAuth from "../middlewares/ensureAuth.js";
 import Note from "../models/Note.js";
 import Work from "../models/Work.js";
 import mongoose from "mongoose";
+import { lockActiveAccount } from "../services/accountWrites.js";
 
 const router = express.Router();
+const noteSummary = note => ({
+  _id: note._id,
+  title: note.title,
+  content: note.content,
+  workId: note.workId || null,
+  revision: note.__v ?? 0,
+  createdAt: note.createdAt,
+  updatedAt: note.updatedAt,
+});
+const noteReceipt = note => ({ ...note._doc, ...noteSummary(note) });
 
 // 1. TÜM NOTLARI GETİR
 router.get("/", ensureAuth, async (req, res) => {
@@ -12,17 +23,7 @@ router.get("/", ensureAuth, async (req, res) => {
     const userId = req.user?.id || req.userId;
     const notes = await Note.find({ user: userId }).sort({ updatedAt: -1 });
 
-    // Frontend'de kafa karışıklığı olmasın diye _id'yi id olarak dönüyoruz
-    res.json({
-      items: notes.map((n) => ({
-        _id: n._id, // Frontend'de sel._id kullandığın için bunu koruyalım
-        title: n.title,
-        content: n.content,
-        workId: n.workId || null,
-        createdAt: n.createdAt,
-        updatedAt: n.updatedAt,
-      })),
-    });
+    res.json({ items: notes.map(noteSummary) });
   } catch (err) {
     res.status(500).json({ message: "Notlar alınamadı." });
   }
@@ -37,36 +38,53 @@ router.post("/", ensureAuth, async (req, res) => {
       return res.status(403).json({ message: "Bu esere not bağlayamazsın." });
     }
 
-    const note = await Note.create({
-      title: title || "(Başlıksız)",
-      content: content || "",
-      user: userId,
-      workId: workId || null,
+    const note = await mongoose.connection.transaction(async session => {
+      await lockActiveAccount(userId, session);
+      const [saved] = await Note.create([{
+        title: title || "(Başlıksız)",
+        content: content || "",
+        user: userId,
+        workId: workId || null,
+      }], { session });
+      return saved;
     });
 
-    res.status(201).json({ item: { ...note._doc, _id: note._id } });
+    res.status(201).json({ item: noteReceipt(note) });
   } catch (err) {
-    res.status(500).json({ message: "Not oluşturulamadı." });
+    res.status(err.status || 500).json({ message: err.status ? err.message : "Not oluşturulamadı." });
   }
 });
 
-// 3. GÜNCELLE (Hem PATCH hem PUT desteklesin diye ikisini de yazabiliriz)
 router.patch("/:id", ensureAuth, async (req, res) => {
   try {
     const userId = req.user?.id || req.userId;
-    const { title, content, workId } = req.body;
+    const { title, content, workId, expectedRevision } = req.body;
+    if (expectedRevision !== undefined && (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0)) {
+      return res.status(400).json({ message: "Geçersiz not sürümü." });
+    }
     if (workId && (!mongoose.isValidObjectId(workId) || !await Work.exists({ _id: workId, user: userId }))) {
       return res.status(403).json({ message: "Bu esere not bağlayamazsın." });
     }
 
-    const note = await Note.findOneAndUpdate(
-      { _id: req.params.id, user: userId },
-      { $set: { ...(title !== undefined && { title }), ...(content !== undefined && { content }), ...(workId !== undefined && { workId: workId || null }) } },
-      { new: true }
-    );
+    const owner = { _id: req.params.id, user: userId };
+    const patch = {
+      ...(title !== undefined && { title: typeof title === "string" ? title.trim() : title }),
+      ...(content !== undefined && { content }),
+      ...(workId !== undefined && { workId: workId || null }),
+    };
+    const revision = expectedRevision === undefined ? {}
+      : expectedRevision === 0 ? { $or: [{ __v: 0 }, { __v: { $exists: false } }] } : { __v: expectedRevision };
+    const note = Object.keys(patch).length
+      ? await Note.findOneAndUpdate({ ...owner, ...revision }, { $set: patch, $inc: { __v: 1 } }, { new: true })
+      : await Note.findOne(owner);
+    if (note) return res.json({ item: noteReceipt(note) });
 
-    if (!note) return res.status(404).json({ message: "Not bulunamadı." });
-    res.json({ item: { ...note._doc, _id: note._id } });
+    const current = expectedRevision === undefined ? null : await Note.findOne(owner);
+    if (!current) return res.status(404).json({ message: "Not bulunamadı." });
+    const alreadySaved = Object.entries(patch).every(([key, value]) =>
+      key === "workId" ? String(current.workId || "") === String(value || "") : current[key] === value);
+    if (alreadySaved) return res.json({ item: noteReceipt(current) });
+    return res.status(409).json({ message: "Not başka bir cihazda güncellendi.", current: noteSummary(current) });
   } catch (err) {
     res.status(500).json({ message: "Güncelleme başarısız." });
   }

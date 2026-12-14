@@ -13,6 +13,7 @@ const commentSchema = new mongoose.Schema(
     mentions: [{ user: { type: mongoose.Schema.Types.ObjectId, ref: "User" }, name: String, _id: false }],
     content: { type: String, required() { return !this.isDeleted; }, maxlength: 2000, trim: true },
     parentId: { type: ObjectId, ref: "Comment", default: null },
+    requestId: { type: String, select: false },
 
     // Beğeni — toggle destekli array. likeCount denormalize, $size ile senkron tutulur.
     likes:     [{ type: ObjectId, ref: "User" }],
@@ -58,6 +59,7 @@ const commentSchema = new mongoose.Schema(
 commentSchema.index({ chapter: 1, parentId: 1, status: 1, createdAt: -1 });
 commentSchema.index({ work: 1,    parentId: 1, status: 1, createdAt: -1 });
 commentSchema.index({ parentId: 1, status: 1, createdAt: 1 });
+commentSchema.index({ author: 1, requestId: 1 }, { unique: true, partialFilterExpression: { requestId: { $type: 'string' } } });
 commentSchema.index({ status: 1,  isDeleted: 1, createdAt: 1 });
 
 export default mongoose.model("Comment", commentSchema);

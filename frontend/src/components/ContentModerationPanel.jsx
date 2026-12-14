@@ -17,8 +17,7 @@ export default function ContentModerationPanel({ caseId, onChanged }) {
     let disposed = false, objectUrl;
     setEvidence('');
     if (detail?.item.asset) {
-      const token = localStorage.getItem('token');
-      fetch(`${API}/moderation/cases/${detail.item._id}/evidence`, { credentials: 'include', headers: token ? { Authorization: `Bearer ${token}` } : {} })
+      fetch(`${API}/moderation/cases/${detail.item._id}/evidence`, { credentials: 'include' })
         .then(async res => { if (!res.ok) return; objectUrl = URL.createObjectURL(await res.blob()); if (!disposed) setEvidence(objectUrl); else URL.revokeObjectURL(objectUrl); })
         .catch(() => { if (!disposed) setError('Özel kanıt yüklenemedi.'); });
     }

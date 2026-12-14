@@ -2,6 +2,8 @@ import { chapterReviewFilter, reviewChapter } from '../services/chapterPublicati
 import { chapterReview } from "../services/chapterReview.js";
 import adminReportsRouter from "./adminReports.js";
 import adminCharactersOnlineRouter from "./adminCharactersOnline.js";
+import adminLiveWritingEvents from "./adminLiveWritingEvents.js";
+import { liveWritingPath } from "../../shared/liveWritingEvents.js";
 // backend/routes/admin.js
 // server.js'de: app.use("/api/admin", ensureAuth, requireRole("admin"), adminRouter);
 
@@ -14,18 +16,18 @@ import Chapter      from "../models/Chapter.js";
 import Report       from "../models/Report.js";
 import Feedback from "../models/Feedback.js";
 import { reportCategoryFilter } from '../services/reportCategories.js';
-import { sendMail } from "../services/emailService.js";
 import Notification from "../models/Notification.js";
 import Comment      from "../models/Comment.js";
+import { eraseAccount } from "../services/accountDeletion.js";
 
 const router = Router();
 router.use("/characters-online", adminCharactersOnlineRouter);
+router.use(liveWritingPath, adminLiveWritingEvents);
 
 function isValidId(id) {
   return mongoose.Types.ObjectId.isValid(id);
 }
 
-const ADMIN_EMAIL = process.env.ADMIN_EMAIL || process.env.EMAIL_USER;
 
 function getPageQuery(req) {
   return Math.max(1, parseInt(req.query.sayfa ?? req.query.page, 10) || 1);
@@ -95,15 +97,13 @@ router.delete("/users/:id", async (req, res) => {
     if (!isValidId(req.params.id))
       return res.status(400).json({ message: "Geçersiz kullanıcı ID." });
 
-    if (req.params.id === req.user.id)
+    if (req.params.id.toLowerCase() === String(req.user.id))
       return res.status(400).json({ message: "Kendinizi silemezsiniz." });
 
-    const kullanici = await User.findOne({ _id: req.params.id, ...humanAccounts });
-    if (!kullanici)
+    if (!await eraseAccount(req.params.id))
       return res.status(404).json({ message: "Kullanıcı bulunamadı." });
 
-    await User.deleteOne({ _id: req.params.id, ...humanAccounts });
-    return res.json({ message: `${kullanici.kullaniciAdi || kullanici.email} silindi.` });
+    return res.json({ message: "Hesap silindi." });
   } catch (err) {
     console.error("Admin DELETE /users/:id hatası:", err);
     return res.status(500).json({ message: "Sunucu hatası." });
@@ -490,7 +490,7 @@ router.get("/stories", async (req, res) => {
     const [eserler, toplam] = await Promise.all([
       Work.find(filtre)
         .populate("user", "kullaniciAdi email")
-        .select("title status coverImage likeCount createdAt updatedAt user")
+        .select("title status coverImage likeCount createdAt updatedAt user featured")
         .sort({ createdAt: -1 })
         .skip((sayfa - 1) * limit)
         .limit(limit)

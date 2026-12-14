@@ -26,18 +26,19 @@ describe("Shared server-validated session", () => {
     fetch.mockResolvedValue(reply(200, { user: { _id: "member", role: "admin" } }));
     await Promise.all([session.refreshSession(), session.refreshSession()]);
     expect(fetch).toHaveBeenCalledTimes(1);
-    expect(fetch.mock.calls[0][1]).toMatchObject({ credentials: "include", headers: {} });
+    expect(fetch.mock.calls[0][1]).toEqual({ credentials: "include", cache: "no-store" });
     expect(session.getSession()).toMatchObject({ status: "authenticated", user: { _id: "member", role: "admin" } });
   });
-  it.each([403, 429, 500, 503, "network"])("preserves identity and credentials on %s and allows retry", async status => {
-    values.set("token", "valid");
+  it.each([403, 429, 500, 503, "network"])("preserves the in-memory identity on %s and retries using cookies", async status => {
+    values.set("token", "stale");
     fetch.mockResolvedValueOnce(reply(200, { user: { _id: "member" } }));
     await session.refreshSession();
     if (status === "network") fetch.mockRejectedValueOnce(new Error("offline"));
     else fetch.mockResolvedValueOnce(reply(status));
     await session.refreshSession();
     expect(session.getSession()).toMatchObject({ status: "error", user: { _id: "member" } });
-    expect(values.get("token")).toBe("valid");
+    expect(values.has("token")).toBe(false);
+    expect(fetch.mock.calls[1][1]).toEqual({ credentials: "include", cache: "no-store" });
     fetch.mockResolvedValueOnce(reply(200, { user: { _id: "member" } }));
     await session.refreshSession();
     expect(session.getSession().status).toBe("authenticated");
@@ -67,19 +68,24 @@ describe("Shared server-validated session", () => {
   });
 });
 
-it('forget-session waits for server revocation before clearing identity and sends a stored Bearer credential', async () => {
-  values.set('token', 'credential');
+it('forget-session waits for server revocation before clearing identity and sends only cookies', async () => {
   fetch.mockResolvedValueOnce(reply(200, { user: { _id: 'member' } })); await session.refreshSession();
+  values.set('token', 'stale');
   let finish; fetch.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
   const forgetting = session.forgetSession();
   expect(session.getSession().status).toBe('authenticated');
-  expect(values.get('token')).toBe('credential');
-  expect(fetch.mock.calls[1]).toEqual([expect.stringContaining('/auth/logout'), expect.objectContaining({ method: 'POST', credentials: 'include', headers: { Authorization: 'Bearer credential' } })]);
+  expect(values.has('token')).toBe(false);
+  expect(fetch.mock.calls[1]).toEqual([expect.stringContaining('/auth/logout'), { method: 'POST', credentials: 'include', cache: 'no-store' }]);
   finish(reply(200)); await forgetting;
   expect(session.getSession().status).toBe('guest'); expect(values.has('token')).toBe(false);
 });
 it('failed forget-session preserves credentials and can retry', async () => {
-  values.set('token', 'credential'); fetch.mockResolvedValueOnce(reply(503));
-  await expect(session.forgetSession()).rejects.toThrow(); expect(values.get('token')).toBe('credential');
-  fetch.mockResolvedValueOnce(reply(200)); await session.forgetSession(); expect(values.has('token')).toBe(false);
+  fetch.mockResolvedValueOnce(reply(200, { user: { _id: 'member' } }));
+  await session.refreshSession();
+  fetch.mockResolvedValueOnce(reply(503));
+  await expect(session.forgetSession()).rejects.toThrow();
+  expect(session.getSession().status).toBe('authenticated');
+  fetch.mockResolvedValueOnce(reply(200));
+  await session.forgetSession();
+  expect(session.getSession().status).toBe('guest');
 });

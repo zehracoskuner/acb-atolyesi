@@ -3,12 +3,14 @@ import Notification from "../models/Notification.js";
 import User         from "../models/User.js";
 import Work         from "../models/Work.js";
 import Chapter from "../models/Chapter.js";
+import { threadMuted } from './notificationPreferences.js';
 
 /* ─── Ortak yardımcı ─── */
-const createNotification = async ({ recipientId, senderId, type, workId, logId, chapterId, text }) => {
+const createNotification = async ({ recipientId, senderId, type, workId, logId, chapterId, text, passageId, inlineCommentId }) => {
   if (senderId && String(recipientId) === String(senderId)) return;
+  if (['comment', 'log_comment'].includes(type) && await threadMuted(recipientId, { workId, chapterId, logId })) return;
 
-  await Notification.create({
+  const fields = {
     recipient: recipientId,
     sender:    senderId || null,
     type,
@@ -17,7 +19,11 @@ const createNotification = async ({ recipientId, senderId, type, workId, logId, 
     chapter:   chapterId || null,
     text,
     read:      false,
-  });
+  };
+  if (inlineCommentId) {
+    await Notification.updateOne({ recipient: recipientId, inlineCommentId }, { $setOnInsert: { ...fields, passageId } },
+      { upsert: true, timestamps: { createdAt: true, updatedAt: false } });
+  } else await Notification.create(fields);
 };
 
 /* ═══════════════════════════════════════════
@@ -129,7 +135,7 @@ export const notifyComment = async ({ senderId, workId, commentPreview, chapterI
      metinle yanıt olduğu belli. İstersen enum'a "comment_reply" ekleyip
      burada değiştirebilirsin.
 ═══════════════════════════════════════════ */
-export const notifyReply = async ({ senderId, recipientId, workId, chapterId }) => {
+export const notifyReply = async ({ senderId, recipientId, workId, chapterId, passageId, inlineCommentId }) => {
   if (String(senderId) === String(recipientId)) return;
 
   const sender = await User.findById(senderId).select("username kullaniciAdi").lean();
@@ -141,6 +147,8 @@ export const notifyReply = async ({ senderId, recipientId, workId, chapterId }) 
     type:   "comment",
     workId,
     chapterId,
+    passageId,
+    inlineCommentId,
     text:   `${senderName} bir yorumunuza yanıt verdi.`,
   });
 };
@@ -253,6 +261,6 @@ export async function notifyReport(report, operation) {
   if (report.decisions?.length && report.targetOwner) recipients.push(report.targetOwner);
   await Promise.all([...new Set(recipients.map(String))].map(recipient => Notification.create({
     recipient, type: 'report_update', report: report._id,
-    text: `Başvuru ${report._id}: ${operation === 'decision' ? 'Gerekçeli karar verildi. Kararı okuyabilir ve itiraz edebilirsiniz.' : 'Dosyanız güncellendi.'}`,
+    text: operation === 'decision' ? 'Başvurunuza ilişkin gerekçeli karar yayımlandı.' : 'Başvuru dosyanız güncellendi.',
   })));
 }

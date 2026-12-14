@@ -1,47 +1,36 @@
-import React, { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 //import "../styles/Dashboard.css";
 import styles from '../App.module.css';
 import Footer from "../components/Footer";
 
 import { API_BASE } from "../lib/apiBase";
+import { refreshSession, useSession } from "../lib/session";
 
 const Dashboard = () => {
   const navigate = useNavigate();
-  const [user, setUser] = useState(null);
+  const { user, status } = useSession();
 
   useEffect(() => {
-  const storedUser = JSON.parse(localStorage.getItem("user"));
-  if (!storedUser) {
-    navigate("/login");
-    return;
-  }
-  setUser(storedUser);
-
-  if (storedUser.experienceLevel) {
-    navigate("/yazma");
-  }
-}, [navigate]);
+    if (status === "guest") navigate("/login");
+    if (user?.experienceLevel) navigate("/yazma");
+  }, [navigate, status, user?.experienceLevel]);
 
 
   const handleChoice = async (choice) => {
+    if (!user) return;
     try {
       const response = await fetch(`${API_BASE}/set-experience`, {
       method: "POST",
+        credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ userId: user._id, experienceLevel: choice }),
 });
 
 
       if (response.ok) {
-        const updatedUser = await response.json();
-        localStorage.setItem("user", JSON.stringify(updatedUser));
-
-        if (choice === "no-experience") {
-          navigate("/yazma");
-        } else {
-          navigate("/yazma");
-        }
+        await refreshSession({ force: true });
+        navigate("/yazma");
       } else {
         console.error("Seviye güncellenemedi");
       }
