@@ -29,7 +29,7 @@ Backend ve bildirim işçileri otomatik koleksiyon ve indeks oluşturmaz. Backen
 
 ## Railway ve Vercel
 
-1. Doğrulanmış Git commit'ini iki hizmetin erişeceği dala gönder. Railway kaynak dalı ve commit'i, depo kökünde çalışan Railpack ayarlarını ve `/api/ready` kontrolünü doğrula. Kimlik doğrulama trafiğini eski ve yeni backendlere aynı anda açma.
+1. Doğrulanmış Git commit'ini iki hizmetin erişeceği dala gönder. Railway'de kaynak dalını ve commit'i doğrula. Root Directory `/` (depo kökü), Config File `/railway.json`, Builder Dockerfile ve Dockerfile Path `Dockerfile` olmalı. Backend servisinde `RAILWAY_DOCKERFILE_PATH` ayarlıysa `Dockerfile` ile eşleştir. Özel Build, Start ve Pre-deploy Command alanlarını boş bırak. Etkin başlangıç komutu `node --experimental-strip-types /app/backend/server.js` olmalı. Healthcheck Path `/api/ready`, timeout 300 saniye olmalı. Kimlik doğrulama trafiğini eski ve yeni backendlere aynı anda açma.
 2. Railway'de o commit'i yayımla. `GET /api/ready` yanıtının 200 olduğunu ve varsa `X-ACB-Release` üstbilgisinin beklenen commit'i gösterdiğini kontrol et. `GET /api/live-writing-events/pinned` 404 dönmeli.
 3. Vercel'de aynı commit'i seç. Proje kökü `frontend` ise yapı bağlamı `shared/` dizinine de erişmeli. Üretim API adresini ve mevcut ortam ayarlarını doğrula. Web sürümünü aynı geçişte üretime al.
 4. Uygulama hatası çıkarsa kaydettiğin sağlıklı Railway ve Vercel dağıtımlarına dön. Sağlık ve Atölye erişim kontrollerini tekrarla. Veritabanı geri dönüşünü ayrıca değerlendir.
