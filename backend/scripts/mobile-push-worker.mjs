@@ -1,11 +1,12 @@
 import 'dotenv/config';
 import mongoose from 'mongoose';
-import PushDevice from '../models/PushDevice.js';
-import PushDelivery from '../models/PushDelivery.js';
+import { managedDatabaseOptions } from '../config/db.js';
+import { checkManagedDatabaseReady } from '../services/databaseRelease.js';
 import { drainPush } from '../services/pushDelivery.js';
 if (!process.env.MONGO_URI) throw new Error('MONGO_URI is required for the push worker.');
-await mongoose.connect(process.env.MONGO_URI);
-await Promise.all([PushDevice.init(), PushDelivery.init()]);
+await mongoose.connect(process.env.MONGO_URI, managedDatabaseOptions);
+try { await checkManagedDatabaseReady(); }
+catch (error) { await mongoose.disconnect(); throw error; }
 let running = true;
 process.on('SIGINT', () => { running = false; });
 process.on('SIGTERM', () => { running = false; });

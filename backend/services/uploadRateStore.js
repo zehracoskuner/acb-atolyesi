@@ -1,13 +1,14 @@
 import mongoose from "mongoose";
 
-const COLLECTION = "upload_rate_limits";
+export const uploadRateCollection = "upload_rate_limits";
+export const uploadRateIndex = [{ expiresAt: 1 }, { expireAfterSeconds: 0 }];
 function collection() {
   if (mongoose.connection.readyState !== 1) throw new Error("Upload quota database unavailable");
-  return mongoose.connection.db.collection(COLLECTION);
+  return mongoose.connection.db.collection(uploadRateCollection);
 }
 
 export async function prepareUploadRateLimits() {
-  await collection().createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+  await collection().createIndex(...uploadRateIndex);
 }
 
 // Both upload counters are shared by all processes using the application's DB.

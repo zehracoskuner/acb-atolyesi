@@ -76,8 +76,6 @@ const plotSchema = new mongoose.Schema(
       type:     mongoose.Schema.Types.ObjectId,
       ref:      "Work",
       required: true,
-      unique:   true,
-      index:    true,
     },
     // Sahneler flat array — act field'ı hangi perdeye ait olduğunu tutar
     scenes: { type: [sceneSchema], default: [] },
@@ -90,5 +88,7 @@ const plotSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
+plotSchema.index({ work: 1 }, { unique: true, name: "unique_plot_work" });
 
 export default mongoose.model("Plot", plotSchema);

@@ -25,8 +25,6 @@ const worldSchema = new mongoose.Schema(
       type:     mongoose.Schema.Types.ObjectId,
       ref:      "Work",
       required: true,
-      unique:   true,
-      index:    true,
     },
     title:     { type: String, default: "" },
     // Dinamik perde yapısı — StructureSetupModal'dan kaydedilir
@@ -48,5 +46,7 @@ const worldSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
+worldSchema.index({ work: 1 }, { unique: true, name: "unique_world_work" });
 
 export default mongoose.model("World", worldSchema);

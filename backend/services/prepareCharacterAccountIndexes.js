@@ -7,6 +7,11 @@ import SubscriptionPlan from "../models/SubscriptionPlan.js";
 // Keep real email addresses unique throughout this explicit maintenance step.
 export async function prepareCharacterAccountIndexes() {
   await User.collection.createIndex({ email: 1 }, userEmailIndex);
+  await removeLegacyUserEmailIndex();
+  await Promise.all([CharacterApplication, CharacterProfile, Subscription, SubscriptionPlan].map(model => model.createIndexes()));
+}
+
+export async function removeLegacyUserEmailIndex() {
   const indexes = await User.listIndexes();
   const legacy = indexes.find(index => index.name === "email_1");
   if (legacy) {
@@ -20,6 +25,4 @@ export async function prepareCharacterAccountIndexes() {
       if (error.code !== 27) throw error;
     }
   }
-
-  await Promise.all([CharacterApplication, CharacterProfile, Subscription, SubscriptionPlan].map(model => model.createIndexes()));
 }

@@ -6,23 +6,16 @@ import cookieOrigin, { allowedOrigins as getAllowedOrigins } from "./middlewares
 import "dotenv/config";
 import { apiSecurityHeaders } from './config/httpSecurity.js';
 import mongoose from "mongoose";
-import AuthSession from "./models/AuthSession.js";
-import Log from "./models/Log.js";
-import Work from "./models/Work.js";
-import Chapter from "./models/Chapter.js";
 import ImageAsset from "./models/ImageAsset.js";
 import { readModerationImage } from "./services/imageAssets.js";
 import { createLifecycle } from "./services/serverLifecycle.js";
 import { connectDB } from "./config/db.js";
+import { checkManagedDatabaseReady } from "./services/databaseRelease.js";
 import passport      from "passport";
 import "./config/passport-google.js";
-import { prepareGoogleIdentityIndexes } from "./utils/googleUpsert.js";
 import ensureAuth from "./middlewares/ensureAuth.js";
 import readerAccess from "./middlewares/readerAccess.js";
-import { prepareUploadRateLimits } from "./services/uploadRateStore.js";
-import { prepareNotificationRetention } from "./services/notificationRetention.js";
-import { prepareCharacterAccountIndexes } from "./services/prepareCharacterAccountIndexes.js";
-import { prepareSpotlight, startSpotlightWorker } from "./services/spotlight.js";
+import { startSpotlightWorker } from "./services/spotlight.js";
 
 // ── Rate limiters ──
 import {
@@ -40,9 +33,6 @@ import mobileLinkRoutes from './routes/mobileLinks.js';
 import adminRoutes from "./routes/admin.js";
 import liveWritingEvents from "./routes/liveWritingEvents.js";
 import { liveWritingPath } from "../shared/liveWritingEvents.js";
-import { prepareLiveWritingIndexes, startLiveWritingParticipationWorker } from "./services/liveWritingParticipation.js";
-import { liveWritingEventsEnabled } from './config/liveWritingEvents.js';
-import { startLiveWritingWorker } from "./services/liveWritingTimeline.js";
 import requireRole from "./middlewares/requireRole.js";
 import userRoutes           from "./routes/user.js";
 import profileRoutes        from "./routes/profile.js";
@@ -80,7 +70,6 @@ import readingListsRoutes   from "./routes/readingLists.js";
 import reportsRouter from "./routes/reports.js";
 import feedbackRouter from "./routes/feedback.js";
 import contentModeration from "./routes/contentModeration.js";
-import { prepareContentModeration } from './services/prepareContentModeration.js';
 import moderatorRouter from "./routes/moderator.js";
 import adminReportsRouter from "./routes/adminReports.js";
 
@@ -290,41 +279,35 @@ app.use((err, req, res, _next) => {
 const startServer = async () => {
   try {
     await connectDB();
-    await Promise.all([AuthSession.init(), Work.init(), Chapter.init(), Log.init()]);
-    if (liveWritingEventsEnabled()) await prepareLiveWritingIndexes();
-    await prepareCharacterAccountIndexes();
-    await prepareGoogleIdentityIndexes();
-    await prepareNotificationRetention();
-    await prepareUploadRateLimits();
-    await prepareContentModeration();
-    await prepareSpotlight();
+    await checkManagedDatabaseReady();
     if (hasRailwayRelease) {
       // Prove that the deployed reader can retrieve evidence without loading MongoDB bytes.
       ImageAsset.findOne({ "evidence.publicId": { $exists: true } }).select("evidence").maxTimeMS(3000).lean()
         .then(async asset => { imageEvidenceVerified = Boolean(await readModerationImage(asset)); })
         .catch(error => console.error("Image evidence verification failed:", error.code || error.name));
     }
-    const stopLiveWriting = startLiveWritingWorker();
-    const stopLiveWritingParticipation = startLiveWritingParticipationWorker();
-    const stopSpotlight = startSpotlightWorker();
-    const stopCharacterAi = startCharacterAiWorker();
-    let sweep;
-    const sweepTimer = setInterval(() => {
-      if (!sweep) sweep = sweepCharacterImages().catch(error => console.error("Character image cleanup:", error.name))
-        .finally(() => { sweep = undefined; });
-    }, 15 * 60_000);
-    sweepTimer.unref();
-    stopWorker = async () => { clearInterval(sweepTimer); await Promise.all([stopSpotlight(), stopCharacterAi(), stopLiveWriting(), stopLiveWritingParticipation(), sweep]); };
     console.log("📥 Veritabanı bağlantısı başarılı.");
 
     const server = app.listen(PORT, "0.0.0.0", () => {
+      const stopSpotlight = startSpotlightWorker();
+      const stopCharacterAi = startCharacterAiWorker();
+      let sweep;
+      const sweepTimer = setInterval(() => {
+        if (!sweep) sweep = sweepCharacterImages().catch(error => console.error("Character image cleanup:", error.name))
+          .finally(() => { sweep = undefined; });
+      }, 15 * 60_000);
+      sweepTimer.unref();
+      stopWorker = async () => {
+        clearInterval(sweepTimer);
+        await Promise.all([stopSpotlight(), stopCharacterAi(), sweep]);
+      };
       console.log(`🚀 ACB Atölyesi ${PORT} portunda çalışıyor`);
     });
     process.once("SIGTERM", () => { void lifecycle.shutdown(server); });
     process.once("SIGINT", () => { void lifecycle.shutdown(server); });
     server.once("error", () => { void lifecycle.shutdown(server); });
   } catch (error) {
-    console.error("💥 Sunucu başlatılırken kritik hata oluştu:", error);
+    console.error("💥 Sunucu başlatılırken kritik hata oluştu:", error.code ?? error.name, error.details ?? "");
     process.exit(1);
   }
 };
