@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { ArrowRight, CalendarDays } from 'lucide-react';
 import { apiGet, apiPatch, apiPost } from '../lib/api';
 import { useSession } from '../lib/session';
 import { liveWritingParticipationApi, participationActions } from '../../../shared/liveWritingEvents.js';
@@ -120,17 +121,24 @@ function WorkshopAnnouncement({ account }) {
 
 function WorkshopSummary({ item }) {
   const label = workshopApplicationLabel(item);
-  return <section className="live-feed-event" aria-label="Canlı Yazı Atölyesi duyurusu">
+  return <section className="live-feed-event live-feed-workshop" aria-label="Canlı Yazı Atölyesi duyurusu">
     <div className="live-feed-heading">
       <div><p className="live-feed-meta">ACB Atölyesi · {workshopSubtitle(item)}</p>
-        <h3>{item.name} {item.beta && <span className="live-feed-beta">Beta</span>}</h3></div>
-      <span className="live-feed-meta">{item.activeApplications} başvuru</span>
+        <h3>{item.name}{item.beta && <> <span className="live-feed-beta">Beta</span></>}</h3></div>
+      <span className="live-feed-count">{item.activeApplications} başvuru</span>
     </div>
-    <p className="live-feed-meta">{workshopFeedSchedule(item)}</p>
-    {label && <p className="live-feed-status">{label}</p>}
-    <div className="live-feed-actions"><Link to={`${workshopWebPath(item.id)}${canApplyToWorkshop(item) ? '?apply=1' : ''}`}>
-      {workshopFeedAction(item)}
-    </Link></div>
+    <div className="live-feed-workshop-footer">
+      <div className="live-feed-workshop-details">
+        <p className="live-feed-meta live-feed-schedule">
+          <CalendarDays size={16} aria-hidden="true" />
+          <span>{workshopFeedSchedule(item)}</span>
+        </p>
+        {label && <p className="live-feed-status">{label}</p>}
+      </div>
+      <Link className="live-feed-primary" to={`${workshopWebPath(item.id)}${canApplyToWorkshop(item) ? '?apply=1' : ''}`}>
+        {workshopFeedAction(item)} <ArrowRight size={16} aria-hidden="true" />
+      </Link>
+    </div>
   </section>;
 }
 
@@ -152,6 +160,7 @@ export function WorkshopApplicationDetails({ id, onApplied }) {
 }
 
 function WorkshopAnnouncementCard({ item, onUpdate }) {
+  const formId = useId();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [consent, setConsent] = useState(false);
@@ -209,24 +218,40 @@ function WorkshopAnnouncementCard({ item, onUpdate }) {
     </select></label><button type="submit" disabled={busy || !target}>Oturum talep et</button>
       {person.requestedSession && <span className="live-feed-meta">Oturum talebin alındı.</span>}</form>}
     {!join && !person && <p>Bu etkinliğe şu anda başvuru alınmıyor.</p>}
-    {join && <form className="live-feed-application" onSubmit={event => { event.preventDefault(); command('join'); }}>
-      <h4>Katılım tercihleri</h4>
-      <p>{workshopConditions(item)}.</p>
-      {item.beta && <p>{workshopBetaNotice}</p>}
-      {[['text','Metin görünürlüğü'],['feedback','Geri bildirim görünürlüğü']].map(([field,label]) => <fieldset key={field}>
-        <legend>{label}</legend>
-        {[['anonymous','Anonim kalmak istiyorum'],['username','Kullanıcı adım görünebilir']].map(([value,title]) =>
-          <label key={value}><input name={field} type="radio" checked={visibility[field] === value}
-            onChange={() => setVisibility(current => ({ ...current,[field]:value }))} /> {title}</label>)}
-      </fieldset>)}
-      <label><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} /> {notice.label}</label>
-      <p className="live-feed-meta">{notice.detail} {liveWritingPrivacyNotice}</p>
-      {item.constructiveNoticeVersion && <label><input type="checkbox" checked={constructive}
-        onChange={event => setConstructive(event.target.checked)} /> {constructiveReviewNotice.label}</label>}
-      {item.contestCommunityNoticeVersion && <><label><input type="checkbox" checked={community}
-        onChange={event => setCommunity(event.target.checked)}/> {contestCommunityNotice.label}</label><p>{contestCommunityNotice.detail}</p></>}
-      <div className="live-feed-actions"><button disabled={busy || (item.requiresPublicationConsent && !consent) ||
-        (!!item.constructiveNoticeVersion && !constructive)}>Başvuruyu gönder</button></div>
+    {join && <form className="live-feed-application" aria-labelledby={`${formId}-title`} onSubmit={event => { event.preventDefault(); command('join'); }}>
+      <div className="live-feed-application-intro">
+        <h4 id={`${formId}-title`}>Katılım tercihleri</h4>
+        <p>{workshopConditions(item)}.</p>
+        {item.beta && <p>{workshopBetaNotice}</p>}
+      </div>
+      <div className="live-feed-preferences">
+        {[['text','Metin görünürlüğü'],['feedback','Geri bildirim görünürlüğü']].map(([field,label]) => <fieldset key={field}>
+          <legend>{label}</legend>
+          {[['anonymous','Anonim kalmak istiyorum'],['username','Kullanıcı adım görünebilir']].map(([value,title]) =>
+            <label key={value}><input name={field} type="radio" checked={visibility[field] === value}
+              onChange={() => setVisibility(current => ({ ...current,[field]:value }))} /><span>{title}</span></label>)}
+        </fieldset>)}
+      </div>
+      <div className="live-feed-consents">
+        <div className="live-feed-consent">
+          <label><input type="checkbox" checked={consent} aria-describedby={`${formId}-publication`}
+            onChange={event => setConsent(event.target.checked)} /><span>{notice.label}</span></label>
+          <div id={`${formId}-publication`} className="live-feed-meta live-feed-consent-note">
+            <p>{notice.detail}</p><p>{liveWritingPrivacyNotice}</p>
+          </div>
+        </div>
+        {item.constructiveNoticeVersion && <div className="live-feed-consent">
+          <label><input type="checkbox" checked={constructive}
+            onChange={event => setConstructive(event.target.checked)} /><span>{constructiveReviewNotice.label}</span></label>
+        </div>}
+        {item.contestCommunityNoticeVersion && <div className="live-feed-consent">
+          <label><input type="checkbox" checked={community} aria-describedby={`${formId}-community`}
+            onChange={event => setCommunity(event.target.checked)} /><span>{contestCommunityNotice.label}</span></label>
+          <p id={`${formId}-community`} className="live-feed-consent-note">{contestCommunityNotice.detail}</p>
+        </div>}
+      </div>
+      <button type="submit" className="live-feed-primary" disabled={busy || (item.requiresPublicationConsent && !consent) ||
+        (!!item.constructiveNoticeVersion && !constructive)}>Başvuruyu gönder</button>
     </form>}
     {error && <p role="alert">{error}</p>}
   </section>;

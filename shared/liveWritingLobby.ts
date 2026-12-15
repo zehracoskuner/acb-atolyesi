@@ -51,7 +51,7 @@ export function workshopLobbyView(sample: WorkshopLobby, time: number | null) {
   if (member.status === 'reserved' && member.canConfirm) return {
     title:'Katılım onayı bekleniyor', detail:sample.previousSchedule ? 'Yeni saati kabul ederek katılımını yeniden onayla.' : 'Oturum için ayrılan yeri onayla.',
   };
-  if (member.status === 'reserved' && sample.previousSchedule) return { title:'Oturum atandı', detail:'Yeni saati kontrol et. Onay açıldığında katılımını kesinleştirebilirsin.' };
+  if (member.status === 'reserved' && sample.previousSchedule) return { title:'Yeni saatin belli', detail:'Saat sana uyuyorsa katılımını daha sonra buradan onaylayabilirsin.' };
   if (member.status === 'confirmed') {
     if (sample.room.writingAccess) {
       if (sample.status === 'writing') return { title:'Ortak yazma sürüyor', detail:'Yazma ekranından kalan süreyi ve taslağını görebilirsin.' };

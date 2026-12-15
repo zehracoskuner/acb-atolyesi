@@ -4,6 +4,7 @@ import {
 } from '../../../shared/liveWritingEvents.js';
 import { adminGet } from '../lib/api';
 import { liveEventDate as eventDate, liveParticipationBody, liveParticipationForm, liveParticipationSettings } from '../../../shared/liveWritingAdmin';
+import { confirmWorkshopDates } from '../lib/workshopDateConfirmation';
 
 const date = (value, zone) => value ? eventDate(value, zone) : '—';
 
@@ -142,6 +143,12 @@ export function ParticipationControls({ item, maxCapacity, followUp, submit, ref
     {action && <form className="adm-live-confirm" onSubmit={async event => {
       event.preventDefault();
       if (busy) return;
+      if (action === 'registration_deadline' && !confirmWorkshopDates(item, fields, {
+        labels: { registrationClosesAt: 'Son başvuru' },
+      })) return;
+      if (action === 'confirmation' && !confirmWorkshopDates({ ...item.confirmation, timeZone: item.timeZone }, fields, {
+        labels: { opensAt: 'Onay başlangıcı', closesAt: 'Son onay' },
+      })) return;
       setBusy(true); setError(null);
       try {
         await submit(action, liveParticipationBody(action, item.revision, reason, fields));

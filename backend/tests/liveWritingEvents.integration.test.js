@@ -199,6 +199,21 @@ describe.skipIf(!uri)('live writing admin routes with test accounts and MongoDB'
     expect((await edit(writing, { ...body, exerciseId: 'dialogue' })).status).toBe(409);
   });
 
+  it('keeps the original registration opening when rescheduling an announced event', async () => {
+    const body = draft({ timeZone: 'UTC' });
+    const { data: { item } } = await create(body);
+    const announced = (await status(item, 'announce')).data.item;
+    const registrationOpensAt = `${day(-1)}T12:00`;
+    await LiveWritingEvent.updateOne({ _id: item._id }, { $set: { registrationOpensAt: new Date(`${registrationOpensAt}Z`) } });
+
+    const dates = { ...body, startsAt: `${day(41)}T20:30`, registrationOpensAt };
+    expect((await status(announced, 'postpone', { ...dates, registrationOpensAt: `${day(-2)}T12:00` })).status).toBe(400);
+    const saved = await status(announced, 'postpone', dates);
+    expect(saved).toMatchObject({ status: 200, data: { item: {
+      status: 'postponed', startsAt: `${dates.startsAt}:00.000Z`, registrationOpensAt: `${registrationOpensAt}:00.000Z`,
+    } } });
+  });
+
   it('records postponement and cancellation, and only deletes empty drafts without reviving retries', async () => {
     const body = draft();
     const { data: { item } } = await create(body);

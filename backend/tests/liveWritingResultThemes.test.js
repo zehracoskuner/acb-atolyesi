@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { defaultResultAppearance, plainResultTheme, resolveResultTheme, resultAppearance, resultCoverFrame, resultMotionAllowed,
-  resultShareFrame, resultThemeAvailable, resultThemeInventory } from '../../shared/liveWritingResultThemes.js';
+  resultShareFrame, resultThemeAvailable, resultThemeInventory, resultThemes } from '../../shared/liveWritingResultThemes.js';
 import { mountResultMotion, watchResultMotion } from '../../shared/liveWritingResultMotion.js';
 
 const rain = 'yagmur-sokagi';
@@ -27,7 +27,7 @@ describe('result themes', () => {
 
   it('reports the inventory separately from the share frame and keeps focal crops in bounds', () => {
     const inventory = resultThemeInventory(files);
-    expect(inventory).toHaveLength(4);
+    expect(inventory.map(row => row.id)).toEqual(resultThemes.map(theme => theme.id).filter(id => id !== plainResultTheme));
     expect(inventory.find(row => row.id === rain)).toEqual({ id: rain,
       web: { still: true, preview: false, motion: true },
       mobile: { still: false, preview: false, motion: false }, share: ['4x5'] });

@@ -363,7 +363,7 @@ export async function changeEventStatus(id, body, by, now) {
     }
     if (next === 'postponed') {
       const schedule = parseEventSchedule(body, event.timeZone);
-      requireFutureSchedule(schedule, at);
+      requireFutureSchedule(schedule, at, { timeZone: event.timeZone, registrationOpensAt: event.registrationOpensAt });
       const publicReason = text(body.publicReason, 'Katılımcılara açıklama', 240, false);
       if (+schedule.startsAt === +event.startsAt || event.writingStartedAt) throw fail(409, 'Erteleme için farklı bir başlangıç zamanı seçin.');
       if (event.followUpFrom) {

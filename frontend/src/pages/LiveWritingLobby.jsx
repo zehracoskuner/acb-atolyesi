@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
+import { CalendarDays } from 'lucide-react';
 import Footer from '../components/Footer';
 import TopBar from '../components/TopBar';
 import { apiDelete, apiGet, apiPatch, apiPost } from '../lib/api';
 import { useSession } from '../lib/session';
 import { workshopSubtitle, workshopTime } from '../../../shared/liveWritingAnnouncement.ts';
-import { workshopOrganizations } from '../../../shared/liveWritingOrganization.js';
 import { personalResultWebPath, workshopHasResultLink } from '../../../shared/liveWritingPersonalResult.ts';
 import { officialWebPath } from '../../../shared/liveWritingPublication.ts';
 import { WorkshopApplicationDetails } from '../components/LiveWritingAnnouncement';
@@ -63,7 +63,6 @@ function Workshop({ id }) {
   const option = sample?.options.find(row => row.id === target);
   const countdown = lobbyCountdown(time,sample?.schedule.startsAt);
   const confirmation = lobbyCountdown(time,member?.offer?.expiresAt ?? member?.confirmationDeadline);
-  const name = sample?.organizationKind ? workshopOrganizations[sample.organizationKind].label : 'Canlı Yazı Atölyesi';
   async function run(work) {
     if (!canAct) return;
     setPending(true); setError('');
@@ -93,43 +92,46 @@ function Workshop({ id }) {
     <main className="workshop-lobby">
       {back}
       {highlighted && <WorkshopHighlight id={id}/>}
-      <section className="live-feed-event workshop-lobby-body">
+      <section className="live-feed-event workshop-lobby-body workshop-lobby-participation">
         <div className="workshop-lobby-heading">
-          <p className="live-feed-meta">{name}{sample && ` · ${workshopSubtitle(sample)}`}</p>
+          {sample && <p className="live-feed-meta">{workshopSubtitle(sample)}</p>}
           <h1>{sample?.name ?? 'Canlı Yazı Atölyesi'} {sample?.beta && <span className="live-feed-beta">Beta</span>}</h1>
         </div>
-        <p className="workshop-connection" role="status">{lobbyConnectionText[connection]}</p>
+        {connection !== 'ready' && <p className="workshop-connection" role="status">{lobbyConnectionText[connection]}</p>}
         {connection === 'denied' && <p>{state.error?.message || 'Bu oturuma erişilemiyor.'}</p>}
         {!sample && connection === 'unavailable' && <button type="button" onClick={() => controller.current?.refresh()}>Tekrar dene</button>}
         {sample && <>
-          <h2>{entered ? 'Bekleme odası' : view.title}</h2>
-          <p>{sample.assigned ? `Oturum ${sample.schedule.number} · ` : 'Etkinlik saati · '}
-            {workshopTime(sample.schedule.startsAt,sample.schedule.timeZone)}</p>
-          <p className="live-feed-meta">{sample.schedule.writingMinutes} dk yazma · {sample.schedule.reviewMinutes} dk okuma ve değerlendirme</p>
+          <div className="workshop-lobby-status">
+            <h2>{entered ? 'Bekleme odası' : view.title}</h2>
+            <p className="live-feed-schedule"><CalendarDays size={16} aria-hidden="true" />
+              <span>{sample.assigned ? `Oturum ${sample.schedule.number} · ` : 'Etkinlik saati · '}
+                <time dateTime={sample.schedule.startsAt}>{workshopTime(sample.schedule.startsAt,sample.schedule.timeZone)}</time></span>
+            </p>
+            <p className="live-feed-meta">{sample.schedule.writingMinutes} dk yazma · {sample.schedule.reviewMinutes} dk okuma ve değerlendirme</p>
+            {!entered && sample.previousSchedule && <p className="live-feed-meta">Önceki saat · <time dateTime={sample.previousSchedule.startsAt}>
+              {workshopTime(sample.previousSchedule.startsAt,sample.previousSchedule.timeZone)}</time></p>}
+          </div>
           {(sample.technicalNotice || sample.technicalEnd) && <p role="status" style={{ whiteSpace:'pre-wrap' }}>{sample.technicalNotice || sample.technicalEnd}</p>}
-          {sample.publicationAllowed && <button type="button" disabled={!canAct} onClick={() => void run(() =>
-            apiPatch(`/live-writing-events/${sample.schedule.id}/leaderboard-consent`, { allowed:false }))}>Resmî metin yayım iznimi geri çek</button>}
-          {sample.contestCommunityAllowed && <button type="button" disabled={!canAct} onClick={() => void run(() =>
-            apiDelete(`/live-writing-events/${sample.schedule.id}/community-consent`))}>Topluluk değerlendirmesi iznimi geri çek</button>}
           {entered ? <>
-            <p>Yoklaman tamamlandı. {member.attendance?.kind === 'late' && 'Geç giriş yaptın. Ortak süre herkes için aynı.'}</p>
-            <div className="workshop-lobby-clock">
-              {sample.status === 'writing_paused' ? <p>Yazmaya ara verildi.</p> : countdown === '0:00'
-                ? <p>Ortak başlangıç için sunucu onayı bekleniyor.</p>
-                : <><p>Planlanan başlangıca kalan</p><strong>{countdown ?? '—'}</strong></>}
+            <div className="workshop-lobby-arrival">
+              <p>Atölyeye giriş yaptın. {member.attendance?.kind === 'late' && 'Geç giriş yaptın. Ortak süre herkes için aynı.'}</p>
+              <div className="workshop-lobby-clock">
+                {sample.status === 'writing_paused' ? <p>Yazmaya ara verildi.</p> : countdown === '0:00'
+                  ? <p>Yazma başlayınca ekran kendiliğinden açılacak.</p>
+                  : <><p>Planlanan başlangıca kalan</p><strong>{countdown ?? '—'}</strong></>}
+              </div>
             </div>
             {sample.organizationKind === 'contest' ? <div>
               <p>Değerlendirme anonimdir{sample.rankingEnabled ? ' ve derece grup içinde hesaplanır' : ''}. Ortak süreyi takip et.</p>
               <ul>{sample.criteria.map(label => <li key={label}>{label}</li>)}</ul>
               {(sample.trophyEnabled || sample.criterionAwardsEnabled) && <p>Ödüller önceden açıklanan koşullara göre yönetici onayıyla verilir.</p>}
-            </div> : sample.welcomeMessage && <div>
+            </div> : sample.welcomeMessage && <div className="workshop-lobby-welcome">
               {sample.welcomeMessage.split(/\n\s*\n/).map((paragraph, index) => <p key={index}>{paragraph}</p>)}
-              <p><strong>{sample.workshopRules}</strong></p>
+              <p className="workshop-lobby-rules">{sample.workshopRules}</p>
             </div>}
             <p className="live-feed-meta">Yazarken kendi sesini, değerlendirirken başka bir yazarın emeğini hatırla.</p>
           </> : <>
-            <p>{view.detail}</p>
-            {sample.previousSchedule && <p className="live-feed-meta">Önceki saat · {workshopTime(sample.previousSchedule.startsAt,sample.previousSchedule.timeZone)}</p>}
+            <p className="workshop-lobby-next">{view.detail}</p>
             {sample.scheduleNote && <p>{sample.scheduleNote}</p>}
             {confirmation && member.canConfirm && <p>Onay için kalan süre · {confirmation}</p>}
             {member.status === 'confirmed' && !room.checkInOpen && !room.admitted && time < Date.parse(room.opensAt) &&
@@ -139,8 +141,8 @@ function Workshop({ id }) {
                 {member.offer || sample.previousSchedule ? 'Yeni oturumu kabul et' : 'Katılımımı onayla'}
               </button> : room.writingAccess ? <Link to={`/yazi-atolyesi/${sample.schedule.id}/yaz`}>Yazma ekranına dön</Link> : (room.checkInOpen || room.admitted) &&
                 <button type="button" className="workshop-primary" disabled={!canAct} onClick={enter}>{room.writingReady ? 'Yazmaya geç' : 'Bekleme odasına gir'}</button>}
-              {member.canDecline && <button type="button" disabled={!canAct} onClick={() => run(() => command('decline-session'))}>Yeni saati reddet</button>}
-              {member.canWithdraw && <button type="button" disabled={!canAct} onClick={() => run(() => command('withdraw'))}>Katılımımı geri çek</button>}
+              {member.canDecline && <button type="button" disabled={!canAct} onClick={() => run(() => command('decline-session'))}>Bu saati kabul etmiyorum</button>}
+              {member.canWithdraw && <button type="button" disabled={!canAct} onClick={() => run(() => command('withdraw'))}>Katılımımı iptal et</button>}
               {workshopHasResultLink(sample) && <Link to={personalResultWebPath(sample.schedule.id)}>Kişisel sonucum</Link>}
               {sample.technicalEnd && member.attendance && <>
                 <Link to={`/yazi-atolyesi/${sample.schedule.id}/yaz`}>Cihazdaki taslağı kurtar</Link>
@@ -164,6 +166,13 @@ function Workshop({ id }) {
             <p className="live-feed-prompt">{sample.exercise.prompt}</p>
             {sample.exercise.constraints && <p className="live-feed-prompt">{sample.exercise.constraints}</p>}
           </details> : <p>Sürpriz yazı egzersizi</p>)}
+          {(sample.publicationAllowed || sample.contestCommunityAllowed) && <div className="workshop-lobby-permissions">
+            <h3>Paylaşım izinleri</h3>
+            {sample.publicationAllowed && <button type="button" disabled={!canAct} onClick={() => void run(() =>
+              apiPatch(`/live-writing-events/${sample.schedule.id}/leaderboard-consent`, { allowed:false }))}>Metnimin yayım iznini geri al</button>}
+            {sample.contestCommunityAllowed && <button type="button" disabled={!canAct} onClick={() => void run(() =>
+              apiDelete(`/live-writing-events/${sample.schedule.id}/community-consent`))}>Topluluk değerlendirmesi iznimi geri al</button>}
+          </div>}
         </>}
         {error && <p role="alert">{error}</p>}
       </section>

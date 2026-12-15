@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { liveScheduleFields as scheduleFields, localEventTime, workshopRevealOptions } from '../../../shared/liveWritingAdmin';
 import { constructiveReviewNotice, defaultWorkshopWelcome, meetupPilotDefaults, workshopOrganizations } from '../../../shared/liveWritingOrganization.js';
+import { confirmWorkshopDates } from '../lib/workshopDateConfirmation';
 import AdminLiveWritingExercise, { LiveWritingExercisePreview } from './AdminLiveWritingExercise';
 
 export function ScoringFields({ scoring }) {
@@ -29,7 +30,7 @@ function initialValues(catalog, item) {
   };
 }
 
-export default function AdminLiveWritingEventForm({ catalog, item, source, save, close, reload }) {
+export default function AdminLiveWritingEventForm({ catalog, item, source, datesOnly, save, close, reload }) {
   const [form, setForm] = useState(() => ({ ...initialValues(catalog, item || source),
     ...(source && Object.fromEntries(Object.keys(scheduleFields).map(key => [key, '']))) }));
   const [exercise, setExercise] = useState((item || source)?.exercise);
@@ -67,6 +68,7 @@ export default function AdminLiveWritingEventForm({ catalog, item, source, save,
     event.preventDefault();
     if (saving.current) return;
     if (!exercise && !kind) { setError({ message: 'Etkinlik için bir egzersiz seçin.' }); return; }
+    if (item && canEditSchedule && !confirmWorkshopDates(item, form)) return;
     saving.current = true;
     setBusy(true);
     setError(null);
@@ -87,7 +89,7 @@ export default function AdminLiveWritingEventForm({ catalog, item, source, save,
 
   return <form className="adm-live-form" onSubmit={submit}>
     <fieldset disabled={busy} className="adm-live-form-body">
-      <section className="adm-live-card">
+      {!datesOnly && <section className="adm-live-card">
         <h2>{source ? 'Yedekler için yeni etkinlik' : item ? 'Etkinliği düzenle' : 'Etkinlik oluştur'}</h2>
         <div className="adm-live-grid">
           <label>Etkinlik adı<input required maxLength={120} readOnly={!!item?.parentEvent} value={form.name} onChange={set('name')} /></label>
@@ -117,22 +119,22 @@ export default function AdminLiveWritingEventForm({ catalog, item, source, save,
               <option value="">Paylaşma</option>{Object.entries(values).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
             </select></label>)}
         </div>
-      </section>
+      </section>}
       <section className="adm-live-card">
-        <h2>Etkinlik takvimi</h2>
+        <h2>{datesOnly ? 'Tarihleri düzenle' : 'Etkinlik takvimi'}</h2>
         <div className="adm-live-grid adm-live-grid--four">
           {Object.entries(scheduleFields).map(([key, label]) => <label key={key}>{label}
             <input required readOnly={!canEditSchedule} type="datetime-local" value={form[key]} onChange={set(key)} />
           </label>)}
-          <label>Saat dilimi (IANA)<input required readOnly={!canEditSchedule} maxLength={80} list="adm-live-zones" value={form.timeZone} onChange={set('timeZone')} /></label>
+          <label>Saat dilimi<input required readOnly={!canEditSchedule} maxLength={80} list="adm-live-zones" value={form.timeZone} onChange={set('timeZone')} /></label>
           <datalist id="adm-live-zones">
             <option value={catalog.defaultTimeZone} /><option value="UTC" />
             {(Intl.supportedValuesOf?.('timeZone') || []).filter(zone => zone !== catalog.defaultTimeZone).map(zone => <option key={zone} value={zone} />)}
           </datalist>
         </div>
-        {!canEditSchedule && <p className="adm-live-meta">Yeni bir tarih belirlemek için etkinlik ayrıntılarındaki Ertele işlemini kullanın.</p>}
+        {!canEditSchedule && <p className="adm-live-meta">Yeni tarih seçmek için etkinlik ayrıntılarında Tarihleri düzenle’yi aç.</p>}
       </section>
-      <section className="adm-live-card">
+      {!datesOnly && <><section className="adm-live-card">
         <header className="adm-live-heading">
           <h2>Etkinlik egzersizi</h2>
           {!picker && <button type="button" className="adm-btn" disabled={exerciseLocked} onClick={() => setPicker(true)}>{exercise ? 'Egzersizi değiştir' : 'Katalogdan egzersiz seç'}</button>}
@@ -175,7 +177,7 @@ export default function AdminLiveWritingEventForm({ catalog, item, source, save,
             readOnly={policyLocked} value={contestSettings[key]} onChange={event => setContestSettings(current => ({ ...current,[key]:event.target.value }))}/></label>)}
         {kind && <p className="adm-live-meta">İki geri bildirim alanı toplam en fazla {Math.min(500, Number(form.settings.feedbackLimit))} karakter. Yapıcı değerlendirme onayı sürüm {constructiveReviewNotice.version}.</p>}
         {scored && <ScoringFields scoring={item?.scoring || catalog.scoring} />}
-      </section>
+      </section></>}
       {item && <label className="adm-live-reason">Değişiklik gerekçesi{canEditSchedule ? ' (isteğe bağlı)' : ''}<textarea required={!canEditSchedule} maxLength={500} rows={2} value={form.reason} onChange={set('reason')} /></label>}
     </fieldset>
     {error && <div className="adm-live-error" role="alert">
@@ -183,7 +185,7 @@ export default function AdminLiveWritingEventForm({ catalog, item, source, save,
     </div>}
     <footer className="adm-live-actions">
       <button type="button" disabled={busy} className="adm-btn" onClick={close}>Vazgeç</button>
-      <button type="submit" disabled={busy} className="adm-btn adm-btn--approve">{busy ? 'Kaydediliyor…' : item ? 'Değişiklikleri kaydet' : 'Taslağı kaydet'}</button>
+      <button type="submit" disabled={busy} className="adm-btn adm-btn--approve">{busy ? 'Kaydediliyor…' : datesOnly ? 'Tarihleri kaydet' : item ? 'Değişiklikleri kaydet' : 'Taslağı kaydet'}</button>
     </footer>
   </form>;
 }

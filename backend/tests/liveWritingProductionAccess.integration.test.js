@@ -20,6 +20,10 @@ it('enables both organizations with the production flag, hides drafts, and perfo
   expect((await request(adminPath, member)).status).toBe(403);
   const catalog = await request(`${adminPath}/catalog`, admin);
   expect(catalog.data).toMatchObject({ memberAccessEnabled: true, tournament: expect.any(Object) });
+  const appearance = '/api/live-writing-events/result-appearance';
+  expect((await request(appearance, member, 'PATCH', { themeId: 'boslukta-harabeler' })).data)
+    .toMatchObject({ themeId: 'boslukta-harabeler' });
+  expect((await request(appearance, member)).data).toMatchObject({ themeId: 'boslukta-harabeler' });
   const ids = [];
   for (const organizationKind of ['meetup', 'contest']) {
     const body = {

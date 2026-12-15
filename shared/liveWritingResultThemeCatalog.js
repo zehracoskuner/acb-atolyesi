@@ -9,6 +9,8 @@ export const resultThemeFormats = {
 
 export const resultThemes = [
   { id: plainResultTheme, name: 'Sade', description: 'Atölyenin açık veya koyu kâğıt görünümü.' },
+  { id: 'boslukta-harabeler', name: 'Boşlukta Birleşmeyi Bekleyen Harabeler', description: 'Sis içinde süzülen taş kemerler ve harabeler.',
+    focal: { web: [.13, .5], mobile: [.13, .5] }, scrim: { light: .24, dark: .28 } },
   { id: 'yagmur-sokagi', name: 'Yağmur Sokağı', description: 'Yağmur altındaki bir sokağın sakin atmosferi.',
     focal: { web: [.58, .48], mobile: [.5, .42] }, scrim: { light: .4, dark: .46 } },
   { id: 'yildizli-gece', name: 'Yıldızlı Gece', description: 'Yıldızların aydınlattığı sakin bir gece.',

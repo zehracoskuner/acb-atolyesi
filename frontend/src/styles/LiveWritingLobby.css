@@ -19,3 +19,68 @@
 [data-theme="dark"] .workshop-lobby .workshop-lobby-body{background:var(--cream-1,#211f1a);color:var(--ink-0,#f0eadf);border-color:var(--cream-4,#3e3a33)}
 [data-theme="dark"] .workshop-lobby :is(.workshop-connection,.live-feed-meta){color:var(--ink-2,#c8bfb1)}
 [data-theme="dark"] .workshop-lobby .workshop-primary{background:var(--ink-0,#f0eadf);color:var(--cream-1,#211f1a)}
+
+.workshop-lobby-participation { line-height: 1.6; }
+.workshop-lobby-participation .workshop-lobby-heading {
+  padding-block-end: 14px;
+  border-bottom: 1px solid var(--live-feed-divider);
+}
+.workshop-lobby-status {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--live-feed-divider);
+  border-radius: 8px;
+  background: var(--live-feed-tint);
+}
+.workshop-lobby-status time { font-weight: 600; }
+.workshop-lobby-status .live-feed-meta time { font-weight: inherit; }
+.workshop-lobby-next { max-width: 62ch; }
+.workshop-lobby-arrival {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 20px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--live-feed-divider);
+}
+.workshop-lobby-arrival > p { flex: 1 1 14rem; }
+.workshop-lobby-arrival .workshop-lobby-clock { color: var(--live-feed-accent); }
+.workshop-lobby-welcome {
+  display: grid;
+  gap: 10px;
+  padding: clamp(14px, 3.5vw, 20px);
+  background: var(--live-feed-tint);
+  border-radius: 10px;
+}
+.workshop-lobby-welcome p { max-width: 62ch; }
+.workshop-lobby-welcome .workshop-lobby-rules {
+  margin-block-start: 3px;
+  padding-block-start: 10px;
+  border-top: 1px solid var(--live-feed-divider);
+  font-weight: 600;
+}
+.workshop-lobby-permissions {
+  display: grid;
+  justify-items: start;
+  padding-top: 12px;
+  border-top: 1px solid var(--live-feed-divider);
+}
+.workshop-lobby-permissions h3 { font: inherit; font-weight: 600; }
+.workshop-lobby-permissions button {
+  padding: 4px 0;
+  border: 0;
+  color: var(--live-feed-accent);
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+.workshop-lobby-participation :is(a, button, select):focus-visible {
+  outline: 2px solid var(--live-feed-accent);
+  outline-offset: 3px;
+}
+
+@media (max-width: 520px) {
+  .workshop-lobby .workshop-actions .workshop-primary { width: 100%; }
+}
