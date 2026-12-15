@@ -3,12 +3,11 @@ import Text from '../models/LiveWritingText.js';
 import { LiveWritingParticipant as Participant } from '../models/LiveWritingParticipation.js';
 import { contestCapacity, numberSettings } from '../config/liveWritingEvents.js';
 import { allocateEventNumber } from './liveWritingNumbers.js';
-import { eventExercise, exerciseRevealConfig } from './liveWritingCatalog.js';
+import { contentHash, eventExercise, exerciseRevealConfig, randomWorkshopExercise } from './liveWritingCatalog.js';
 import { eventSelect, fail, lockEvent, mutateEvent, readParticipationSnapshot, reconcileSeats, validId, validRequestId }
   from './liveWritingParticipation.js';
 import { confirmationSchedule, gatheringOpensAt, parseWorkshopLocalTime } from './liveWritingSchedule.js';
 import { nextLiveAction } from './liveWritingTimeline.js';
-import { contentHash } from './liveWritingCatalog.js';
 import { removePilotStartReminder, writeWorkshopNotice } from './liveWritingSessionNotices.js';
 import { requireArchiveScope, requireLiveWritingRole } from './liveWritingStaffAccess.js';
 import { auditLiveWritingAccess } from './liveWritingAdminAccess.js';
@@ -123,20 +122,25 @@ export function createWorkshopSession(id, by, body) {
       if (!Number.isInteger(value) || value < min || value > max) throw fail(400, 'Oturum süresi veya kontenjanı geçersiz.');
       settings[field] = value;
     }
-    const exercise = body.exerciseId !== undefined || body.customExercise ? eventExercise({ ...body, organizationKind:root.organizationKind },at,root.exercise) : root.exercise;
+    const priorExercises = root.automaticFlow ? await Event.distinct('exercise.id', { ...familyQuery(root), deletedAt: null }).session(session) : [];
+    const exercise = body.exerciseId || body.customExercise ? eventExercise({ ...body, organizationKind:root.organizationKind },at,root.exercise) :
+      root.automaticFlow ? randomWorkshopExercise(at, priorExercises) : root.exercise;
+    const status = root.automaticFlow && root.announcedAt ? 'approved' : 'draft';
     const event = { name:root.name, shortDescription:root.shortDescription, description:root.description, organizationKind:root.organizationKind,
       parentEvent:root._id, sessionNumber:number, seriesNumber:root.seriesNumber, type:root.type, scoring:root.scoring,
       beta:root.beta, betaExtended:root.betaExtended, pilotReview:root.pilotReview, welcomeMessage:root.welcomeMessage,
       contestPolicy:root.contestPolicy, contestSettings:root.contestSettings,
       rankingEnabled:root.rankingEnabled, trophyEnabled:root.trophyEnabled,
       criterionAwardsEnabled:root.criterionAwardsEnabled, timeZone:root.timeZone, startsAt, settings, exercise,
-      registrationOpensAt:root.registrationOpensAt, registrationClosesAt:root.registrationClosesAt, announcedAt:root.announcedAt,
-      exerciseReveal:body.exerciseReveal ? exerciseRevealConfig(body.exerciseReveal,startsAt) :
+      registrationOpensAt:root.registrationOpensAt,
+      registrationClosesAt:root.automaticFlow ? new Date(+startsAt - minute) : root.registrationClosesAt, announcedAt:root.announcedAt,
+      ...(root.automaticFlow && { automaticFlow: true, resultThemeId: root.resultThemeId, ...(status === 'approved' && { approvedAt: at }) }),
+      exerciseReveal:root.automaticFlow ? { mode: 'start' } : body.exerciseReveal ? exerciseRevealConfig(body.exerciseReveal,startsAt) :
         root.exerciseReveal?.mode === 'scheduled' ? { mode:'start' } : root.exerciseReveal,
-      createdBy:by, requestId:body.requestId, requestHash, status:'draft',
-      history:[{ action:'session_created',by,at,to:'draft' }] };
+      createdBy:by, requestId:body.requestId, requestHash, status,
+      history:[{ action:'session_created',by,at,to:status }] };
     await requireSeparatePilotSlot(event, session);
-    event.confirmation = confirmationSchedule(event,undefined,at);
+    if (!root.automaticFlow) event.confirmation = confirmationSchedule(event,undefined,at);
     event.nextLiveActionAt = nextLiveAction(event);
     const [created] = await Event.create([{ ...event, eventNumber:await allocateEventNumber(session) }], { session });
     await Event.updateOne({ _id:root._id }, { $set:{ sessionSequence:number, hasActivity:true }, $push:{ history:{
@@ -148,13 +152,14 @@ export function createWorkshopSession(id, by, body) {
 
 export function transferWorkshopSession(id, by, body) {
   if (!validId(body?.user) || !validId(body?.from) || !validId(body?.target) || body.from === body.target ||
-      typeof body.reason !== 'string' || !body.reason.trim() || body.reason.length > 500) throw fail(400, 'Oturum, katılımcı ve gerekçe gerekli.');
+      (body.reason != null && (typeof body.reason !== 'string' || body.reason.length > 500))) throw fail(400, 'Oturumu ve katılımcıyı seçin.');
   return mutateEvent(id, async (root, session, at) => {
     organizer(root);
     await requireLiveWritingRole(by, 'admin', session);
     const rooms = new Map([[id,root]]);
     for (const slot of [body.from,body.target].filter(slot => slot !== id).sort()) rooms.set(slot, await lockEvent(slot,session,{parentEvent:root._id}));
     const source = rooms.get(body.from), target = rooms.get(body.target);
+    if (!target.automaticFlow && !body.reason?.trim()) throw fail(400, 'Aktarım gerekçesi gerekli.');
     await requireArchiveScope(source, by, session);
     await requireArchiveScope(target, by, session);
     const row = await Participant.findOne({ seriesEvent:root._id,user:body.user }).session(session).lean();
@@ -166,15 +171,16 @@ export function transferWorkshopSession(id, by, body) {
     await reconcileSeats(target,session,at);
     const count = await Participant.countDocuments({ event:target._id,status:{ $in:occupied } }).session(session);
     if (count >= target.settings.totalCapacity) throw fail(409, 'Hedef oturumda boş yer yok.');
-    await Participant.updateOne({ _id:row._id }, { $set:{ event:target._id,status:'reserved',statusChangedAt:at,queueOrder:row.firstQueueOrder,
+    await Participant.updateOne({ _id:row._id }, { $set:{ event:target._id,status:target.automaticFlow ? 'confirmed' : 'reserved',statusChangedAt:at,queueOrder:row.firstQueueOrder,
+      ...(target.automaticFlow && { confirmedAt: at }),
       previousSession:{ startsAt:source.startsAt,timeZone:source.timeZone,number:source.sessionNumber ?? 1 } },
-      $unset:{ confirmedAt:1,offerExpiresAt:1,requestedSession:1,declinedSessionAt:1,roomEnteredAt:1,lastSeenAt:1 },$inc:{offerVersion:1} },{session});
+      $unset:{ ...(!target.automaticFlow && { confirmedAt: 1 }),offerExpiresAt:1,requestedSession:1,declinedSessionAt:1,roomEnteredAt:1,lastSeenAt:1 },$inc:{offerVersion:1} },{session});
     await Event.updateOne({ _id:target._id },{ $set:{ hasActivity:true }, $max:{ queueSequence:row.firstQueueOrder } },{session});
     await Event.updateOne({ _id:root._id },{ $push:{ history:{ action:'session_transfer',by,at,subject:body.user,
-      from:String(source.sessionNumber ?? 1),to:String(target.sessionNumber),reason:body.reason.trim() } } },{session});
+      from:String(source.sessionNumber ?? 1),to:String(target.sessionNumber),reason:body.reason?.trim() } } },{session});
     await reconcileSeats(source,session,at);
     await removePilotStartReminder(source, session, row.user);
-    if (target.announcedAt) await writeWorkshopNotice(target,[row.user],'recheck',
+    if (target.announcedAt) await writeWorkshopNotice(target,[row.user],target.automaticFlow ? 'rescheduled' : 'recheck',
       `${root._id}:transfer:${row._id}:${(row.offerVersion ?? 0) + 1}`,at,session);
     return { changed:true };
   });

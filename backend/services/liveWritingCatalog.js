@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomInt } from 'node:crypto';
 import { exerciseById, exerciseCategories, exerciseDurations, exerciseLevels, writingExercises } from '../../shared/writingExercises.ts';
 
 const recommended = new Set([
@@ -29,6 +29,14 @@ export function snapshotExercise(id, now) {
   if (!exercise) throw Object.assign(new Error('Ortak katalogdan geçerli bir egzersiz seçin.'), { status: 400 });
   const content = exerciseContent(exercise);
   return { ...content, contentHash: contentHash(content), capturedAt: now };
+}
+
+export function randomWorkshopExercise(now, excluded = []) {
+  const unused = writingExercises.filter(item => !excluded.includes(item.id));
+  const available = unused.length ? unused : writingExercises;
+  const recommendedExercises = available.filter(item => recommended.has(item.id));
+  const choices = recommendedExercises.length ? recommendedExercises : available;
+  return snapshotExercise(choices[randomInt(choices.length)].id, now);
 }
 
 export function eventExercise(body, now, previous) {

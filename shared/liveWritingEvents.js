@@ -75,7 +75,7 @@ export function balancedLiveWritingGroups(count, capacity = 15) {
 
 export const liveWritingNotificationTypes = [
   'announced', 'interest_received', 'event_approved', 'confirmation_open', 'seat_offered',
-  'reminder_24h', 'reminder_1h', 'reminder_10m', 'room_open', 'postponed', 'cancelled', 'priority_invitation',
+  'reminder_24h', 'reminder_1h', 'reminder_10m', 'room_open', 'postponed', 'cancelled', 'priority_invitation', 'rescheduled',
 ];
 
 export function liveWritingNotificationKey({ eventId, scheduleVersion, type, subject = 'event', occurrence = '1' }) {

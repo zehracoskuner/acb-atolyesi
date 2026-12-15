@@ -48,9 +48,13 @@ it('enables both organizations with the production flag, hides drafts, and perfo
   }
   expect((await request(`${eventPath}/pinned?announcements=1`, member)).data.announcements.map(item => item.id))
     .toEqual(expect.arrayContaining(ids));
+  const management = `${adminPath}/${ids[0]}`;
+  expect((await request(`${management}/deletion-backup`, member)).status).toBe(403);
+  expect((await request(`${management}/purge`, member, 'POST', {})).status).toBe(403);
   await server.send('workshop-enabled', { enabled: false });
   expect((await request(`${eventPath}/pinned`, member)).status).toBe(404);
   expect((await request(adminPath, admin)).status).toBe(404);
+  expect((await request(`${management}/deletion-backup`, admin)).status).toBe(404);
   expect((await request('/api/feedback', member, 'POST', { kind: 'suggestion', workshopEvent: ids[0], message: 'Kapalı.' })).status).toBe(404);
   expect((await server.send('schema-commands')).schemaCommands).toEqual([]);
 }, 20000);

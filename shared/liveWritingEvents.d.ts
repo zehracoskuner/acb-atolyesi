@@ -36,6 +36,7 @@ export type OwnParticipation = {
 export type WorkshopSlot = { id:string; number:number; startsAt:string; timeZone:string; status:string; writingMinutes:number; reviewMinutes:number };
 export type RevealedExercise = { title:string; prompt:string; constraints?:string; hint?:string; examples?:string[] };
 export type Announcement = {
+  automaticFlow?: boolean;
   id: string; eventNumber: number; name: string; shortDescription: string; description: string; startsAt: string; timeZone: string;
   status: string; type: 'scored' | 'unscored'; category: string | null; level: string | null; pinned: true;
   scheduleVersion: number; estimatedMinutes: number; writingMinutes: number; reviewMinutes: number;

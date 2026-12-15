@@ -52,6 +52,16 @@ export function parseEventSchedule(input, defaultTimeZone) {
   return { timeZone, startsAt, registrationOpensAt, registrationClosesAt };
 }
 
+export function automaticEventSchedule(input, defaultTimeZone, previous) {
+  const { timeZone, parse } = eventClock(input, defaultTimeZone);
+  const startsAt = parse(input.startsAt, 'Etkinlik başlangıcı');
+  if (+startsAt === +previous?.startsAt && timeZone === previous.timeZone) {
+    return { timeZone, startsAt, registrationOpensAt: previous.registrationOpensAt, registrationClosesAt: previous.registrationClosesAt };
+  }
+  return { timeZone, startsAt, registrationOpensAt: new Date(+startsAt - 7 * 86400_000),
+    registrationClosesAt: new Date(+startsAt - 60_000) };
+}
+
 export function requireFutureSchedule(schedule, now, previous) {
   for (const key of ['startsAt', 'registrationOpensAt', 'registrationClosesAt']) {
     if (schedule[key] <= now && (previous?.timeZone !== schedule.timeZone || +previous?.[key] !== +schedule[key])) {

@@ -41,7 +41,7 @@ export default function AdminLiveWritingSessions({ item, openSession, statusLabe
         setMessage(`${count} uygulama içi bildirim kaydedildi.`);
       } else {
         await adminPost(`${path}/sessions/transfer`, { user: mode.user, from: mode.session, target, reason });
-        setMessage('Katılımcı aktarıldı ve yeniden onay bekliyor.');
+        setMessage(item.automaticFlow ? 'Katılımcının oturumu değişti.' : 'Katılımcı aktarıldı ve yeniden onay bekliyor.');
       }
       setMode(null);
       setRevision(value => value + 1);
@@ -92,10 +92,10 @@ export default function AdminLiveWritingSessions({ item, openSession, statusLabe
         {(mode !== 'notice' || audience !== 'applicants') && <label>Hedef oturum<select required value={target} onChange={event => setTarget(event.target.value)}>
           <option value="">Oturum seç</option>{selection.map(slot => <option key={slot.id} value={slot.id}>Oturum {slot.number} · {liveEventDate(slot.startsAt,slot.timeZone)}</option>)}
         </select></label>}
-        {typeof mode === 'object' && <label>Aktarım gerekçesi<textarea required maxLength={500} value={reason} onChange={event => setReason(event.target.value)}/></label>}
+        {typeof mode === 'object' && !item.automaticFlow && <label>Aktarım gerekçesi<textarea required maxLength={500} value={reason} onChange={event => setReason(event.target.value)}/></label>}
       </>}
       <div className="adm-btn-row"><button type="button" className="adm-btn" disabled={busy} onClick={() => setMode(null)}>Vazgeç</button>
-        <button className="adm-btn adm-btn--approve" disabled={busy}>{mode === 'notice' ? 'Uygulama içi bildirimi oluştur' : mode === 'create' ? 'Oturumu kaydet' : 'Aktar ve yeniden onay iste'}</button>
+        <button className="adm-btn adm-btn--approve" disabled={busy}>{mode === 'notice' ? 'Uygulama içi bildirimi oluştur' : mode === 'create' ? 'Oturumu kaydet' : item.automaticFlow ? 'Oturumu değiştir' : 'Aktar ve yeniden onay iste'}</button>
       </div>
     </form>}
     {message && <p role="status">{message}</p>}

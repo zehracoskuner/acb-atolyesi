@@ -7,9 +7,9 @@ import { adoptLegacyReviewPool, freezeReviewPool } from './liveWritingReviewPool
 import { activeReviewStatuses, LiveWritingReview as Review } from '../models/LiveWritingReview.js';
 import { lockEvent, queueLiveEventWrite } from './liveWritingParticipation.js';
 import { settleLiveSubmissions } from './liveWritingSubmission.js';
-import { effectiveExerciseReveal } from './liveWritingCatalog.js';
+import { effectiveExerciseReveal, randomWorkshopExercise } from './liveWritingCatalog.js';
 import { processPilotStartNotices, processWorkshopAnnouncements, writeWorkshopPhaseNotice } from './liveWritingSessionNotices.js';
-import { evaluatePilotClosure, openPilotReview } from './liveWritingReviewResults.js';
+import { evaluatePilotClosure, finishAutomaticReviews, openPilotReview } from './liveWritingReviewResults.js';
 
 export const liveError = (status, message) => Object.assign(new Error(message), { status });
 export const liveConflict = () => liveError(409, 'Etkinlik veya taslak değişti. Güncel bilgileri alıp yeniden deneyin.');
@@ -43,6 +43,7 @@ export function nextLiveAction(event) {
 
 function nextPhaseAction(event) {
   if (event.status === 'approved' && hasApproval(event)) return gatheringOpensAt(event);
+  if (event.status === 'gathering' && event.organizationKind && !event.exercise) return gatheringOpensAt(event);
   if (event.status === 'gathering' && liveStartMode(event) === 'automatic' && startReady(event)) return event.startsAt;
   if (event.status === 'writing') return event.writingEndsAt;
   if (event.status === 'submission' && !event.finalizedAt) return event.submissionEndsAt;
@@ -57,6 +58,10 @@ function writingChange(event, at) {
 }
 
 export function automaticLiveChange(event, now) {
+  if (event.organizationKind && !event.exercise && hasApproval(event) && !event.writingStartedAt &&
+      ['approved', 'gathering'].includes(event.status) && now >= gatheringOpensAt(event)) {
+    return { fields: { exercise: randomWorkshopExercise(now), exerciseReveal: { mode: 'start' } }, action: 'edited', at: now };
+  }
   const reveal = canReveal(event) && effectiveExerciseReveal(event);
   if (reveal && now >= reveal) return { fields: { exerciseRevealedAt: now }, action: 'reveal', at: now };
   if (event.status === 'approved' && hasApproval(event) && !event.writingStartedAt && now >= gatheringOpensAt(event)) {
@@ -92,7 +97,7 @@ export function manualLiveChange(event, body, by, now) {
   if (!availableLiveActions(event, now).includes(body?.action)) throw liveConflict();
   const { action } = body;
   const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
-  if (!reason || reason.length > 500) throw liveError(400, 'En fazla 500 karakterlik bir işlem gerekçesi girin.');
+  if ((!event.automaticFlow && !reason) || reason.length > 500) throw liveError(400, 'En fazla 500 karakterlik bir işlem gerekçesi girin.');
   let fields;
   if (action === 'start_mode') {
     if (!['automatic', 'manual'].includes(body.startMode) || body.startMode === liveStartMode(event)) throw liveError(400, 'Farklı bir başlangıç biçimi seçin.');
@@ -171,7 +176,10 @@ export async function refreshLiveEvent(id, now = new Date()) {
     else if (event.status === 'submission' && !event.finalizedAt && event.submissionEndsAt && now >= event.submissionEndsAt) {
       await finalizeLiveEvent(id, now);
       return loadLiveEvent(id);
-    } else if (event.pilotReview && ['reviewing','review_paused'].includes(event.status) && event.nextLiveActionAt && now >= event.nextLiveActionAt) {
+    } else if (event.automaticFlow && event.status === 'reviewing' && event.nextLiveActionAt && now >= event.nextLiveActionAt) {
+      await finishAutomaticReviews(id, now);
+      return loadLiveEvent(id);
+    } else if (!event.automaticFlow && event.pilotReview && ['reviewing','review_paused'].includes(event.status) && event.nextLiveActionAt && now >= event.nextLiveActionAt) {
       await evaluatePilotClosure(id, now);
       return loadLiveEvent(id);
     } else if (!event.pilotReview && event.status === 'reviewing' && event.reviewEndsAt && now >= event.reviewEndsAt) {
@@ -196,7 +204,7 @@ export async function finalizeLiveEvent(id, now) {
       submittedAt: { $toDate: +event.submissionEndsAt }, kind: 'automatic',
     } } }], { session });
     const pool = await freezeReviewPool({ ...event, finalizedAt: now }, now, session);
-    if (event.pilotReview) await openPilotReview({ ...event, ...pool, finalizedAt: now }, now, session);
+    if (event.pilotReview || event.automaticFlow) await openPilotReview({ ...event, ...pool, finalizedAt: now }, now, session);
     else await LiveWritingEvent.updateOne({ _id: event._id }, { $set: pool }, { session });
   }));
 }
@@ -226,6 +234,7 @@ export async function runLiveWritingTick(now = new Date()) {
   await processWorkshopAnnouncements(now).catch(() => console.error('Atölye duyuru bildirimi işlenemedi.'));
   const due = await LiveWritingEvent.find({ ...activeOrganizationScope(), deletedAt: null, $or: [
     { nextLiveActionAt: { $lte: now } },
+    { status: 'gathering', organizationKind: { $in: ['meetup', 'contest'] }, exercise: null },
     { pilotReview: { $ne: true }, status: 'reviewing', nextLiveActionAt: null, reviewEndsAt: { $lte: now } },
     { status: 'approved', nextLiveActionAt: null, startsAt: { $lte: new Date(+now + 60 * minute) } },
   ] }).select('_id').sort('nextLiveActionAt').limit(100).lean();

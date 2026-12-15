@@ -172,7 +172,7 @@ export function IconButton({ icon, label, onPress, active = false, expanded }: {
 export function TextAction({ title, icon, onPress, disabled, textStyle, danger }: { title: string; icon?: IconName; onPress: () => void; disabled?: boolean; textStyle?: StyleProp<TextStyle>; danger?: boolean }) {
   const { colors } = useUI();
   const foreground = disabled ? colors.textDisabled : danger ? colors.error : colors.accent;
-  return <Pressable accessibilityRole="button" accessibilityState={{ disabled: !!disabled }} disabled={disabled} onPress={onPress}
+  return <Pressable accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ disabled: !!disabled }} disabled={disabled} onPress={onPress}
     style={({ pressed }) => ({ minHeight: spacing.touch, flexDirection: 'row', alignItems: 'center', gap: spacing.group, flexShrink: 1,
       borderRadius: radii.small, backgroundColor: pressed ? colors.pressedSurface : 'transparent' })}>
     <Text style={[typography.action, { color: foreground, flexShrink: 1 }, textStyle, disabled && { color: foreground }]}>{title}</Text>

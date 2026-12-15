@@ -4,10 +4,9 @@ import Feedback from '../models/Feedback.js';
 import requireRole from '../middlewares/requireRole.js';
 import { writeLimiter } from '../middlewares/rateLimiter.js';
 import { textField } from '../services/reportWorkflow.js';
-import Event from '../models/LiveWritingEvent.js';
 import { LiveWritingParticipant as Participant } from '../models/LiveWritingParticipation.js';
 import { isolatedLiveWritingTest, requireLiveWritingEventsEnabled } from '../config/liveWritingEvents.js';
-import { requireManagedWorkshopStorage } from '../services/liveWritingParticipation.js';
+import { lockEvent, requireManagedWorkshopStorage } from '../services/liveWritingParticipation.js';
 import { lockActiveAccount } from '../services/accountWrites.js';
 import { meetupBetaChoices, meetupBetaQuestions } from '../../shared/liveWritingOrganization.js';
 
@@ -35,8 +34,8 @@ router.post('/', writeLimiter, (req, res, next) => {
     const item = await mongoose.connection.transaction(async session => {
       const author = req.user.id;
       await lockActiveAccount(author, session);
-      const event = await Event.findOne({ _id: workshopEvent, organizationKind: 'meetup', beta: true, deletedAt: null,
-        announcedAt: { $type: 'date' } }).select('eventNumber').session(session).lean();
+      const event = await lockEvent(workshopEvent, session, { organizationKind: 'meetup', beta: true,
+        announcedAt: { $type: 'date' } }, 'eventNumber').catch(error => { if (error.status !== 404) throw error; });
       if (!event || !await Participant.exists({ event: workshopEvent, user: author, 'attendance.at': { $type: 'date' } }).session(session)) {
         throw Object.assign(new Error('Beta katılımı bulunamadı.'), { status: 404 });
       }

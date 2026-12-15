@@ -5,15 +5,16 @@ import { formatLiveRemaining, isCurrentLiveSample, liveActionLabels, liveRemaini
   type LiveActionName, type LiveAdminRoom } from '../../../shared/liveWriting.js';
 import { liveEventDate } from '../../../shared/liveWritingAdmin';
 import { ApiError, api } from '../api';
-import { Button, ErrorBox, Field, SectionHeading, fonts, useUI } from '../ui';
+import { Button, ErrorBox, Field, SectionHeading, TextAction, fonts, useUI } from '../ui';
 import { AdminRefresh, useAdminAction } from './AdminShared';
 import { mobileLiveEventsPath } from './AdminLiveWritingForms';
 
 const dateLabels = { writingStartedAt: 'Gerçek başlangıç', writingEndsAt: 'Yazma bitişi', submissionEndsAt: 'Teslim toleransı bitişi',
   pausedAt: 'Duraklatıldı', finalizedAt: 'Teslimler kesinleşti', lastDraftAt: 'Son sunucu taslak kaydı' } as const;
 
-export default function AdminLiveWritingMonitor({ id, statusLabels, changed, onPoolReady }: {
-  id: string; statusLabels: Record<string, string>; changed: () => void; onPoolReady?: () => void;
+export default function AdminLiveWritingMonitor({ id, statusLabels, changed, eventStatus, automatic = false, showOptions = true, showSummary = true, openOptions }: {
+  id: string; statusLabels: Record<string, string>; changed: () => void; eventStatus: string;
+  automatic?: boolean; showOptions?: boolean; showSummary?: boolean; openOptions: () => void;
 }) {
   const { styles, colors } = useUI();
   const path = `${mobileLiveEventsPath}/${id}/live`;
@@ -23,25 +24,33 @@ export default function AdminLiveWritingMonitor({ id, statusLabels, changed, onP
   const [action, setAction] = useState<LiveActionName>();
   const [reason, setReason] = useState('');
   const [minutes, setMinutes] = useState('5');
+  const [showStats, setShowStats] = useState(false);
   const save = useAdminAction();
   const refresh = useRef<() => Promise<void>>(undefined);
   const previous = useRef<LiveAdminRoom>(undefined);
+  const lastStatus = useRef(eventStatus);
+  const changedRef = useRef(changed);
+  useEffect(() => { changedRef.current = changed; }, [changed]);
   const receive = useCallback((value: LiveAdminRoom) => {
     if (!isCurrentLiveSample(value, previous.current)) return;
-    if (value.finalizedAt && !previous.current?.finalizedAt) onPoolReady?.();
+    if (value.status !== lastStatus.current) {
+      lastStatus.current = value.status;
+      changedRef.current();
+    }
     previous.current = value;
     setSample({ value, clock: liveServerClock(value.serverTime) });
     setNetworkError(undefined);
-  }, [onPoolReady]);
+  }, []);
 
   useFocusEffect(useCallback(() => {
     const poll = pollLiveWriting(() => api<LiveAdminRoom>(path), receive, setNetworkError, value =>
-      !value || (value.enabled && !value.finalizedAt && (value.status === 'approved' || liveWritingStages.includes(value.status))));
+      !value || (value.enabled && (value.status === 'approved' || liveWritingStages.includes(value.status) ||
+        (automatic && value.status === 'reviewing'))));
     refresh.current = poll.refresh;
     const app = AppState.addEventListener('change', state => { if (state === 'active') void poll.refresh(); else poll.pause(); });
     void poll.refresh();
     return () => { poll.pause(); app.remove(); refresh.current = undefined; };
-  }, [path, receive]));
+  }, [automatic, path, receive]));
 
   useEffect(() => {
     if (!sample) return;
@@ -68,40 +77,57 @@ export default function AdminLiveWritingMonitor({ id, statusLabels, changed, onP
     }
   }
 
+  if (!showOptions) {
+    if (!showSummary || !room?.enabled) return null;
+    const manualStart = room.mode === 'manual' && room.actions.includes('start');
+    if (!liveWritingStages.includes(room.status) && !manualStart) return null;
+    return <View style={styles.row}>
+      <Text style={styles.muted}>{room.stats.roomEntered} kişi odaya girdi{remaining != null && ` · Kalan süre ${formatLiveRemaining(remaining)}`}</Text>
+      <Button secondary title={manualStart ? 'Etkinliği başlat' : 'Canlı oturum'} onPress={() => {
+        if (manualStart) { setAction('start'); setReason(''); }
+        openOptions();
+      }}/>
+    </View>;
+  }
+
   return <View style={styles.card}>
-    <SectionHeading title="Canlı takip" detail={room && `${statusLabels[room.status]} · ${room.mode === 'manual' ? 'Manuel başlangıç' : 'Otomatik başlangıç'}`}/>
-    <AdminRefresh onPress={() => void refresh.current?.()} busy={!room && !networkError}/>
+    <SectionHeading title={room ? statusLabels[room.status] ?? 'Canlı oturum' : 'Canlı takip'}
+      detail={room && (room.mode === 'manual' ? 'Manuel başlangıç' : 'Otomatik başlangıç')}/>
+    {!!networkError && <AdminRefresh onPress={() => void refresh.current?.()}/>}
     <ErrorBox error={networkError}/>
     {room && <>
       {!room.enabled && <Text style={styles.muted}>Bu ortamda canlı yazı erişimi kapalı.</Text>}
-      {room.finalizedAt && <Text style={styles.text}>Teslim havuzu kesinleşti</Text>}
-      {room.rankingDisabled && <Text style={styles.text}>Puanlamasız etkinlik</Text>}
-      <Text style={styles.muted}>Ortak başlangıç · {liveEventDate(room.startsAt, room.timeZone)} · {room.exerciseRevealed ? 'Egzersiz açıklandı' : 'Egzersiz bekliyor'}</Text>
-      <View style={[styles.row, { alignItems: 'stretch' }]}>{[
-        ['Yazma süresi', `${room.writingMinutes} dk${room.extendedMinutes ? ` + ${room.extendedMinutes} dk` : ''}`],
-        [room.status === 'submission' ? 'Teslim toleransında kalan' : 'Kalan ortak süre', formatLiveRemaining(remaining)],
-        ...(Object.keys(liveStatLabels) as (keyof typeof liveStatLabels)[]).map(key => [liveStatLabels[key], room.stats[key]]),
-      ].map(([label, value]) => <View key={label} style={{ flexBasis: '44%', flexGrow: 1, backgroundColor: colors.soft, padding: 10, borderRadius: 8 }}>
-        <Text style={[styles.text, { fontFamily: fonts.semibold }]}>{value}</Text><Text style={styles.muted}>{label}</Text>
-      </View>)}</View>
-      {(Object.keys(dateLabels) as (keyof typeof dateLabels)[]).map(key => {
-        const value = room[key];
-        return value ? <Text style={styles.muted} key={key}>{dateLabels[key]} · {liveEventDate(value, room.timeZone)}</Text> : null;
-      })}
-      <View style={styles.row}>{room.actions.map(key => <Button key={key} secondary disabled={save.busy || Boolean(networkError)}
+      <Text style={styles.muted}>{room.stats.roomEntered} kişi odaya girdi{remaining != null && ` · Kalan süre ${formatLiveRemaining(remaining)}`}</Text>
+      {!action && <View style={styles.row}>{room.actions.map(key => <Button key={key} secondary disabled={save.busy || Boolean(networkError)}
         title={key === 'start_mode' ? (room.mode === 'manual' ? 'Otomatik başlangıca geç' : 'Manuel başlangıca geç') : liveActionLabels[key]}
-        onPress={() => { setAction(key); setReason(''); }}/>)}</View>
+        onPress={() => { setAction(key); setReason(''); }}/>)}</View>}
       {action && <>
         <SectionHeading title={liveActionLabels[action]}/>
         {action === 'extend' && <Field label="Ek süre (dakika)" keyboardType="number-pad" value={minutes} onChangeText={setMinutes}/>}
-        <Field label="İşlem gerekçesi" value={reason} multiline maxLength={500} onChangeText={setReason} editable={!save.busy}/>
+        {!automatic && <Field label="İşlem gerekçesi" value={reason} multiline maxLength={500} onChangeText={setReason} editable={!save.busy}/>}
         <ErrorBox error={save.error}/>
         <View style={styles.row}>
           <Button title="Vazgeç" secondary disabled={save.busy} onPress={() => setAction(undefined)}/>
-          <Button title="Onayla" busy={save.busy} disabled={!reason.trim() || !room.actions.includes(action) ||
+          <Button title="Onayla" busy={save.busy} disabled={(!automatic && !reason.trim()) || !room.actions.includes(action) ||
             (action === 'extend' && (!Number.isInteger(extra) || extra < 1 || extra + room.extendedMinutes > 180))}
             onPress={() => void save.run(apply)}/>
         </View>
+      </>}
+      {!action && <TextAction title={showStats ? 'Canlı verileri gizle' : 'Canlı verileri gör'} onPress={() => setShowStats(!showStats)}/>}
+      {!action && showStats && <>
+        <Text style={styles.muted}>Başlangıç · {liveEventDate(room.startsAt, room.timeZone)}</Text>
+        {room.finalizedAt && <Text style={styles.text}>Teslimler kapandı</Text>}
+        {room.rankingDisabled && <Text style={styles.text}>Puanlama kapalı</Text>}
+        <View style={[styles.row, { alignItems: 'stretch' }]}>{[
+          ['Yazma süresi', `${room.writingMinutes} dk${room.extendedMinutes ? ` + ${room.extendedMinutes} dk` : ''}`],
+          ...(Object.keys(liveStatLabels) as (keyof typeof liveStatLabels)[]).map(key => [liveStatLabels[key], room.stats[key]]),
+        ].map(([label, value]) => <View key={label} style={{ flexBasis: '44%', flexGrow: 1, backgroundColor: colors.soft, padding: 10, borderRadius: 8 }}>
+          <Text style={[styles.text, { fontFamily: fonts.semibold }]}>{value}</Text><Text style={styles.muted}>{label}</Text>
+        </View>)}</View>
+        {(Object.keys(dateLabels) as (keyof typeof dateLabels)[]).map(key => {
+          const value = room[key];
+          return value ? <Text style={styles.muted} key={key}>{dateLabels[key]} · {liveEventDate(value, room.timeZone)}</Text> : null;
+        })}
       </>}
     </>}
   </View>;

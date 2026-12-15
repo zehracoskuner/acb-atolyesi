@@ -20,6 +20,7 @@ import { previewLeaderboard, publishLeaderboard } from '../services/liveWritingL
 import { previewDiscoveryContribution } from '../services/liveWritingDiscovery.js';
 import { archiveFilters, readArchivePage } from '../services/liveWritingArchiveRows.js';
 import { downloadLiveWritingArchive } from '../services/liveWritingArchiveZip.js';
+import { deleteBackedUpWorkshop, downloadDeletionBackup } from '../services/liveWritingDeletion.js';
 import { changeEventModerator, readEventModerators, readLiveWritingModeration, updateLiveWritingCase } from '../services/liveWritingEventModeration.js';
 import { createWorkshopSession, readWorkshopSessions, transferWorkshopSession } from '../services/liveWritingSessions.js';
 import { manageWorkshopIncident } from '../services/liveWritingWorks.js';
@@ -62,6 +63,11 @@ router.post('/:id/sessions/transfer', requireLiveWritingEventsEnabled, handle(as
 router.post('/:id/session-notices', requireLiveWritingEventsEnabled, handle(async (req,res) =>
   res.json(await sendWorkshopSessionNotice(req.params.id,req.user.id,req.body))));
 router.get('/:id/archive/download', requireLiveWritingEventsEnabled, handle(downloadLiveWritingArchive));
+router.get('/:id/deletion-backup', handle(downloadDeletionBackup));
+router.post('/:id/purge', handle(async (req, res) => {
+  await deleteBackedUpWorkshop(req.params.id, String(req.user.id), req.body?.receipt);
+  res.sendStatus(204);
+}));
 router.get('/:id/archive', requireLiveWritingEventsEnabled, handle(async (req, res) => {
   const { category = 'summary', page, submission, participant, ...filters } = req.query;
   res.json(await readArchivePage(req.params.id, req.user.id,

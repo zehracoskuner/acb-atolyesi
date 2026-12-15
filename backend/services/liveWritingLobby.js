@@ -56,6 +56,10 @@ export async function readWorkshopLobby(id, user, visitRoom = false, now) {
       seriesNumber:event.seriesNumber, beta:!!event.beta, type:event.type, status:event.status, approved:!!event.approvedAt,
       serverTime:at.toISOString(), revision:event.revision, scheduleVersion:scheduleVersion(event),
       schedule:slotDetails(event), assigned:!['waitlisted','withdrawn'].includes(row.status),
+      ...(event.automaticFlow && { automaticFlow: true }),
+      ...(event.organizationKind && eligible && event.status === 'gathering' && +at >= +event.startsAt - 5 * 60_000 && {
+        exerciseTitle: event.exercise?.title,
+      }),
       previousSchedule:previous ?? null, scheduleNote:event.publicScheduleChange?.reason || null,
       rankingEnabled:event.rankingEnabled === true, trophyEnabled:event.trophyEnabled === true,
       publicationAllowed: readLeaderboardConsent(row, event).allowed,

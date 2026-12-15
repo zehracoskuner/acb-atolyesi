@@ -35,6 +35,7 @@ export const canCheckIn = (event, row, at) => row?.status === 'confirmed' && !!e
   checkInStates.includes(event.status) && at >= roomOpensAt(event) && at <= gatheringClosesAt(event);
 const pendingAssignedChange = (event, row, at) => !!row?.previousSession && event.status === 'draft' && event.startsAt > at;
 export const canDeclineSession = (event, row, at) => !!row &&
+  !event.automaticFlow &&
   (placementActive(event, at) || pendingAssignedChange(event,row,at) || (event.status === 'postponed' && event.startsAt > at)) &&
   (row.status === 'offered' || (row.status === 'reserved' && (!!row.previousSession || !!event.postponedFromStartsAt)));
 export const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -137,7 +138,7 @@ export function mutateEvent(id, task, { now, scope, user, project = user ? event
 }
 
 function registrationOpen(event, now) {
-  return Boolean(event.announcedAt && registrationStates.includes(event.status) && !event.registrationClosedAt &&
+  return Boolean(event.announcedAt && (registrationStates.includes(event.status) || (event.automaticFlow && event.status === 'gathering')) && !event.registrationClosedAt &&
     now >= event.registrationOpensAt && now < event.registrationClosesAt && now < event.startsAt);
 }
 
@@ -153,7 +154,7 @@ const canReconcile = (event, now) => event.announcedAt &&
   (placementActive(event, now) || (event.approvedAt && approvedStages.includes(event.status)));
 
 function canConfirm(event, now) {
-  return confirmedEvent(event) && !!event.confirmation && now >= event.confirmation.opensAt && now < event.confirmation.closesAt;
+  return !event.automaticFlow && confirmedEvent(event) && !!event.confirmation && now >= event.confirmation.opensAt && now < event.confirmation.closesAt;
 }
 
 const eventRows = event => ({ event: event._id });
@@ -163,6 +164,19 @@ export const committedSeats = (event, session) => Participant.countDocuments(occ
 export async function reconcileSeats(event, session, now) {
   if (!canReconcile(event, now)) return 0;
   const filter = eventRows(event);
+  if (event.automaticFlow) {
+    if (!placementActive(event, now)) return 0;
+    const available = Math.max(0, event.settings.totalCapacity - await committedSeats(event, session));
+    const waitlisted = available ? await Participant.find({ ...filter, status: 'waitlisted' }).sort(queue)
+      .limit(available).select('_id user joinCount').session(session).lean() : [];
+    if (!waitlisted.length) return 0;
+    const promoted = await Participant.updateMany({ _id: { $in: waitlisted.map(row => row._id) } }, {
+      $set: { status: 'confirmed', statusChangedAt: now, confirmedAt: now },
+    }, { session });
+    for (const row of waitlisted) await writeWorkshopNotice(event, [row.user], 'confirmed',
+      `${event._id}:confirmed:${scheduleVersion(event)}:${row._id}:${row.joinCount}`, now, session);
+    return promoted.modifiedCount;
+  }
   const approval = event.approvedAt && event.confirmation;
   let nextDeadline = approval && now < approval.closesAt ? approval.closesAt : null;
   if (approval && now >= approval.closesAt) {
@@ -287,9 +301,9 @@ export async function ownParticipation(event, row, session, now, includeQueue = 
     offer: status === 'offered' ? { expiresAt: offerExpiresAt, version: offerVersion } : null,
     canWithdraw: status !== 'withdrawn' && (placementActive(event, now) ||
       (event.status === 'postponed' && now < event.startsAt) || canLeaveCancelledSession(event, row) || pendingAssignedChange(event,row,now)),
-    canConfirm: (status === 'reserved' && canConfirm(event, now)) ||
-      (status === 'offered' && confirmedEvent(event) && now < offerExpiresAt && now < event.startsAt),
-    confirmationDeadline: status === 'reserved' && confirmedEvent(event) ? event.confirmation?.closesAt ?? null : null,
+    canConfirm: !event.automaticFlow && ((status === 'reserved' && canConfirm(event, now)) ||
+      (status === 'offered' && confirmedEvent(event) && now < offerExpiresAt && now < event.startsAt)),
+    confirmationDeadline: !event.automaticFlow && status === 'reserved' && confirmedEvent(event) ? event.confirmation?.closesAt ?? null : null,
   };
 }
 const canLeaveCancelledSession = (event, row) => !!event.organizationKind && event.status === 'cancelled' &&
@@ -301,11 +315,12 @@ export function announcement(event, stats, now, admin = false) {
   return {
     id: String(_id), eventNumber: event.eventNumber, name, shortDescription, description, startsAt, timeZone, status, type,
     organizationKind: event.organizationKind, seriesNumber: event.seriesNumber, sessionNumber: event.sessionNumber,
+    ...(event.automaticFlow && { automaticFlow: true }),
     parentEvent: event.parentEvent ? String(event.parentEvent) : null, beta: event.beta === true, exercise: publicExercise(event),
     rankingEnabled: event.organizationKind === 'meetup' ? false : event.rankingEnabled,
     trophyEnabled: event.organizationKind === 'contest' && event.trophyEnabled === true,
     criterionAwardsEnabled: event.organizationKind === 'contest' && event.criterionAwardsEnabled === true,
-    requiresPublicationConsent: !!event.organizationKind, publicationNoticeVersion: publicationNoticeVersion(event),
+    requiresPublicationConsent: !!event.organizationKind && !event.automaticFlow, publicationNoticeVersion: publicationNoticeVersion(event),
     ...(event.contestPolicy && { contestCommunityNoticeVersion:contestCommunityNotice.version }),
     ...(event.organizationKind && { constructiveNoticeVersion: constructiveReviewNotice.version }),
     category: publicCategory || null, level: publicLevel || null, pinned: true, scheduleVersion: scheduleVersion(event),
@@ -387,7 +402,7 @@ async function join(event, filter, row, session, now, visibility, consent, commu
   if (row && row.status !== 'withdrawn') return false;
   if (event.parentEvent) throw fail(409, 'Başvuruyu ana etkinlik duyurusundan yapın.');
   if (!registrationOpen(event, now)) throw fail(409, 'Katılım isteği toplama süresi kapalı.');
-  if (event.organizationKind && consent !== true) throw fail(400, 'Başvuru için etkinlik yayım iznini işaretleyin.');
+  if (event.organizationKind && !event.automaticFlow && consent !== true) throw fail(400, 'Başvuru için etkinlik yayım iznini işaretleyin.');
   if (event.priorityUntil > now && !await Invitation.exists(filter).session(session)) {
     throw fail(409, 'Öncelikli başvuru süresi devam ediyor.');
   }
@@ -488,7 +503,8 @@ export async function participantCommand(id, user, action, body, now) {
       }
     }
     if (!previous && scheduleVersion(event) !== body.scheduleVersion) throw fail(409, 'Etkinlik takvimi değişti. Güncel bilgileri açın.');
-    if (!previous && action === 'join' && event.organizationKind && body.publicationNoticeVersion !== publicationNoticeVersion(event)) {
+    if (!previous && action === 'join' && event.organizationKind && (!event.automaticFlow || consent === true) &&
+        body.publicationNoticeVersion !== publicationNoticeVersion(event)) {
       throw fail(400, 'Güncel etkinlik yayım iznini onaylayın.');
     }
     if (!previous && action === 'join' && event.organizationKind && body.constructiveNoticeVersion !== constructiveReviewNotice.version) {

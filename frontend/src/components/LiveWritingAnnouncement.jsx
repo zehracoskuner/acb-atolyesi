@@ -173,7 +173,7 @@ function WorkshopAnnouncementCard({ item, onUpdate }) {
   const slot = item.assignedSession;
   const exercise = slot ? slot.exercise : item.exercise;
   const join = canApplyToWorkshop(item);
-  const notice = item.requiresPublicationConsent ? workshopPublicationNotice : liveWritingLeaderboardNotice;
+  const notice = item.requiresPublicationConsent || item.automaticFlow ? workshopPublicationNotice : liveWritingLeaderboardNotice;
   async function run(task) {
     setBusy(true); setError('');
     try { await task(); onUpdate((await endpoint.read(item.id)).item); }
@@ -185,8 +185,8 @@ function WorkshopAnnouncementCard({ item, onUpdate }) {
     const request = { requestId:crypto.randomUUID(), scheduleVersion: action === 'join' ? item.scheduleVersion : slot?.scheduleVersion ?? item.scheduleVersion,
       ...(action === 'confirm' && person?.offer && { offerVersion:person.offer.version }),
       ...(action === 'join' && { visibility,leaderboardConsent:consent,
-        ...(item.requiresPublicationConsent && {publicationNoticeVersion:notice.version}),
-        ...(constructive && { constructiveNoticeVersion: constructiveReviewNotice.version }),
+        ...((item.requiresPublicationConsent || (item.automaticFlow && consent)) && {publicationNoticeVersion:notice.version}),
+        ...((constructive || item.automaticFlow) && { constructiveNoticeVersion: constructiveReviewNotice.version }),
         ...(community && item.contestCommunityNoticeVersion && { contestCommunityVersion:contestCommunityNotice.version }) }) };
     void run(() => endpoint.command(destination,action,request));
   }
@@ -237,10 +237,10 @@ function WorkshopAnnouncementCard({ item, onUpdate }) {
           <label><input type="checkbox" checked={consent} aria-describedby={`${formId}-publication`}
             onChange={event => setConsent(event.target.checked)} /><span>{notice.label}</span></label>
           <div id={`${formId}-publication`} className="live-feed-meta live-feed-consent-note">
-            <p>{notice.detail}</p><p>{liveWritingPrivacyNotice}</p>
+            <p>{item.automaticFlow ? 'Paylaşım isteğe bağlıdır. İzin verirsen metnin anonimlik seçimine göre yayımlanabilir ve izni daha sonra geri alabilirsin.' : notice.detail}</p><p>{liveWritingPrivacyNotice}</p>
           </div>
         </div>
-        {item.constructiveNoticeVersion && <div className="live-feed-consent">
+        {item.constructiveNoticeVersion && !item.automaticFlow && <div className="live-feed-consent">
           <label><input type="checkbox" checked={constructive}
             onChange={event => setConstructive(event.target.checked)} /><span>{constructiveReviewNotice.label}</span></label>
         </div>}
@@ -250,8 +250,9 @@ function WorkshopAnnouncementCard({ item, onUpdate }) {
           <p id={`${formId}-community`} className="live-feed-consent-note">{contestCommunityNotice.detail}</p>
         </div>}
       </div>
+      {item.automaticFlow && <p className="live-feed-meta">Katılarak diğer yazarlara saygılı ve yapıcı geri bildirim vermeyi kabul edersin.</p>}
       <button type="submit" className="live-feed-primary" disabled={busy || (item.requiresPublicationConsent && !consent) ||
-        (!!item.constructiveNoticeVersion && !constructive)}>Başvuruyu gönder</button>
+        (!!item.constructiveNoticeVersion && !item.automaticFlow && !constructive)}>{item.automaticFlow ? 'Katıl' : 'Başvuruyu gönder'}</button>
     </form>}
     {error && <p role="alert">{error}</p>}
   </section>;

@@ -30,6 +30,7 @@ const texts = {
   reminder: event => `${workshopTitle(event)} · Oturum saati ${writingTime(event)}.`,
   series_reminder: event => `${workshopTitle(event)} · Güncel oturum saatini Akış’taki duyurudan görebilirsin.`,
   recheck: event => `${workshopTitle(event)} · Yeni oturum saati ${writingTime(event)}. Katılımını yeniden onaylayabilirsin.`,
+  rescheduled: event => `${workshopTitle(event)} · Yeni oturum saati ${writingTime(event)}. Başvurun geçerli.`,
   cancelled: event => `${workshopTitle(event)} iptal edildi.`,
   confirmed: event => `${workshopTitle(event)} · ${writingTime(event)} oturumuna katılımın onaylandı.`,
   offer: event => `${workshopTitle(event)} · Oturum için yer açıldı. Teklifi Akış’taki duyurudan açabilirsin.`,
@@ -49,8 +50,7 @@ export async function processWorkshopAnnouncements(now) {
   const deliveries = [['pilotAnnouncementDelivery','pilot_announcement'], ['pilotHighlightDelivery','pilot_highlight']];
   if (contestTournamentEnabled()) deliveries.push(['contestResultDelivery','contest_results']);
   for (const [field, kind] of deliveries) {
-    const pending = { ...(kind === 'contest_results' ? { contestPolicy:true } : { pilotReview:true }), announcedAt:{ $type:'date' },
-      status:{ $ne:'draft' }, deletedAt:null, [`${field}.done`]:false };
+    const pending = { ...(kind === 'contest_results' ? { contestPolicy:true } : { pilotReview:true }), deletedAt:null, [`${field}.done`]:false };
     const events = await Event.find(pending).sort(`${field}.at _id`).limit(10).select('_id').lean();
     for (const { _id } of events) await mutateEvent(String(_id), async (event, session) => {
       const job = event[field];

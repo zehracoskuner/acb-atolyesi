@@ -110,6 +110,7 @@ function Workshop({ id }) {
             <p className="live-feed-meta">{sample.schedule.writingMinutes} dk yazma · {sample.schedule.reviewMinutes} dk okuma ve değerlendirme</p>
             {!entered && sample.previousSchedule && <p className="live-feed-meta">Önceki saat · <time dateTime={sample.previousSchedule.startsAt}>
               {workshopTime(sample.previousSchedule.startsAt,sample.previousSchedule.timeZone)}</time></p>}
+            {sample.exerciseTitle && !sample.exercise && <p><strong>Yazı egzersizi</strong> · {sample.exerciseTitle}</p>}
           </div>
           {(sample.technicalNotice || sample.technicalEnd) && <p role="status" style={{ whiteSpace:'pre-wrap' }}>{sample.technicalNotice || sample.technicalEnd}</p>}
           {entered ? <>

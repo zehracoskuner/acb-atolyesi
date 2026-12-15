@@ -3,7 +3,7 @@ import { adminGet, adminPatch } from '../lib/api';
 import { formatLiveRemaining, isCurrentLiveSample, liveActionLabels, liveAdminPath, liveRemaining, liveServerClock, liveStatLabels, liveWritingStages, pollLiveWriting } from '../../../shared/liveWriting.js';
 import { liveEventDate } from '../../../shared/liveWritingAdmin';
 
-export default function AdminLiveWritingMonitor({ id, statusLabels, changed, onPoolReady }) {
+export default function AdminLiveWritingMonitor({ id, statusLabels, changed, eventStatus, automatic = false, showOptions = true, openOptions }) {
   const path = `${liveAdminPath}/${id}/live`;
   const [sample, setSample] = useState(null);
   const [remaining, setRemaining] = useState(null);
@@ -15,25 +15,30 @@ export default function AdminLiveWritingMonitor({ id, statusLabels, changed, onP
   const [error, setError] = useState(null);
   const refresh = useRef(null);
   const previous = useRef(null);
+  const lastStatus = useRef(eventStatus);
   const saving = useRef(false);
 
   const receive = useCallback(value => {
     if (!isCurrentLiveSample(value, previous.current)) return;
-    if (value.finalizedAt && !previous.current?.finalizedAt) onPoolReady?.();
+    if (value.status !== lastStatus.current) {
+      lastStatus.current = value.status;
+      changed();
+    }
     previous.current = value;
     setSample({ value, clock: liveServerClock(value.serverTime) });
     setNetworkError(null);
-  }, [onPoolReady]);
+  }, [changed]);
 
   useEffect(() => {
     const poll = pollLiveWriting(() => adminGet(path, { timeoutMs: 15_000 }), receive, setNetworkError, value =>
-      !value || (value.enabled && !value.finalizedAt && (value.status === 'approved' || liveWritingStages.includes(value.status))));
+      !value || (value.enabled && (value.status === 'approved' || liveWritingStages.includes(value.status) ||
+        (automatic && value.status === 'reviewing'))));
     refresh.current = poll.refresh;
     const visibility = () => { if (document.hidden) poll.pause(); else void poll.refresh(); };
     document.addEventListener('visibilitychange', visibility);
     visibility();
     return () => { poll.pause(); document.removeEventListener('visibilitychange', visibility); refresh.current = null; };
-  }, [path, receive]);
+  }, [automatic, path, receive]);
 
   useEffect(() => {
     if (!sample) return;
@@ -61,6 +66,23 @@ export default function AdminLiveWritingMonitor({ id, statusLabels, changed, onP
       setError(failure);
       if (failure.status === 409) void refresh.current?.();
     } finally { saving.current = false; setBusy(false); }
+  }
+
+  if (!showOptions) {
+    if (!room?.enabled) return null;
+    const manualStart = room.mode === 'manual' && room.actions.includes('start');
+    const live = liveWritingStages.includes(room.status);
+    if (!live && !manualStart) return null;
+    return <div className="adm-live-brief" aria-label="Canlı oturum">
+      <span>{room.stats.roomEntered} kişi odaya girdi</span>
+      {remaining != null && <span>Kalan süre {formatLiveRemaining(remaining)}</span>}
+      <button type="button" className={`adm-btn${manualStart ? ' adm-btn--approve' : ''}`} onClick={() => {
+        if (manualStart) { setAction('start'); setReason(''); setError(null); }
+        openOptions();
+      }}>
+        {manualStart ? 'Etkinliği başlat' : 'Canlı oturum'}
+      </button>
+    </div>;
   }
 
   return <section className="adm-live-card" aria-label="Canlı takip">
@@ -91,11 +113,11 @@ export default function AdminLiveWritingMonitor({ id, statusLabels, changed, onP
       {action && <form className="adm-live-confirm" onSubmit={apply}>
         <strong>{liveActionLabels[action]}</strong>
         {action === 'extend' && <label>Ek süre (dakika)<input value={minutes} type="number" min={1} max={180 - room.extendedMinutes} required onChange={event => setMinutes(event.target.value)} /></label>}
-        <label>İşlem gerekçesi<textarea rows={2} maxLength={500} required value={reason} onChange={event => setReason(event.target.value)} /></label>
+        {!automatic && <label>İşlem gerekçesi<textarea rows={2} maxLength={500} required value={reason} onChange={event => setReason(event.target.value)} /></label>}
         {error && <p className="adm-live-error" role="alert">{error.message}</p>}
         <div className="adm-btn-row">
           <button type="button" className="adm-btn" disabled={busy} onClick={() => setAction(null)}>Vazgeç</button>
-          <button type="submit" className={`adm-btn ${action === 'cancel' ? 'adm-btn--reject' : 'adm-btn--approve'}`} disabled={busy || !reason.trim() || !room.actions.includes(action)}>Onayla</button>
+          <button type="submit" className={`adm-btn ${action === 'cancel' ? 'adm-btn--reject' : 'adm-btn--approve'}`} disabled={busy || (!automatic && !reason.trim()) || !room.actions.includes(action)}>Onayla</button>
         </div>
       </form>}
     </>}

@@ -31,13 +31,25 @@
 .adm-live-tabs { display: flex; gap: .5rem; flex-wrap: wrap; }
 .adm-live-tabs button[aria-pressed='true'] { border-color: var(--adm-ink-dim); color: var(--adm-ink); }
 .adm-live-list { overflow-x: auto; margin: 0; }
-.adm-live .adm-table { min-width: 590px; }
+.adm-live .adm-table { min-width: 390px; }
 .adm-live .adm-table th { color: var(--adm-ink-dim); }
 .adm-live .adm-table td:first-child { width: 45%; overflow-wrap: anywhere; }
 .adm-live .adm-table td p { margin-top: .25rem; }
 .adm-live .adm-empty { color: var(--adm-ink-dim); }
 .adm-live-state { display: inline-flex; border: 1px solid var(--adm-border-hi); padding: .17rem .55rem; border-radius: 5px; background: var(--adm-surface3); color: var(--adm-ink); font-size: .74rem; }
 .adm-live-card { padding: 1.2rem; border-radius: 6px; background: var(--adm-surface2); border: 1px solid var(--adm-border); display: grid; gap: .85rem; min-width: 0; overflow-wrap: anywhere; }
+.adm-live-overview { gap: 1.15rem; }
+.adm-live-facts { display: flex; flex-wrap: wrap; gap: .75rem 2rem; }
+.adm-live-facts dd { font-weight: 600; }
+.adm-live-list-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 16rem)); gap: .75rem; }
+.adm-live-section-picker { width: min(100%, 20rem); }
+.adm-live-event-link { border: 0; background: none; padding: .25rem 0; font: inherit; font-weight: 600; color: var(--adm-ink); text-align: left; cursor: pointer; }
+.adm-live-event-link:not(:disabled):hover { text-decoration: underline; text-underline-offset: .22em; }
+.adm-live-event-link:disabled { opacity: .55; cursor: default; }
+.adm-live-brief { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; color: var(--adm-ink-dim); }
+.adm-live :is(.adm-live-beta-settings, .adm-live-card) summary { cursor: pointer; }
+.adm-live-beta-settings > summary { width: fit-content; color: var(--adm-ink-dim); }
+.adm-live-beta-settings[open] > summary { margin-block-end: .75rem; }
 .adm-live-form, .adm-live-form-body, .adm-live-detail { display: grid; gap: .85rem; min-width: 0; }
 .adm-live-form-body { border: 0; }
 .adm-live-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .85rem; }

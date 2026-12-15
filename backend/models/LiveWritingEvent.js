@@ -37,6 +37,7 @@ const schema = new Schema({
   name: String, shortDescription: String, description: String,
   eventNumber: { type: Number, min: 1, validate: Number.isSafeInteger, immutable: true },
   organizationKind: { type: String, enum: ['meetup', 'contest'], immutable: true },
+  automaticFlow: Boolean,
   seriesNumber: { type: Number, min: 1, immutable: true },
   parentEvent: { type: Schema.Types.ObjectId, ref: 'LiveWritingEvent', immutable: true },
   sessionNumber: { type: Number, min: 1, immutable: true },

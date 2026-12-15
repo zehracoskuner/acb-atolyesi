@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Plus } from 'lucide-react';
-import { liveEventDate as eventDate, liveScheduleFields as scheduleFields, localEventTime, meetupBetaPending, meetupBetaSummary } from '../../../shared/liveWritingAdmin';
+import { liveEventDate as eventDate, liveScheduleFields as scheduleFields, localEventTime, meetupBetaPending, meetupBetaSummary, workshopAdminSections } from '../../../shared/liveWritingAdmin';
 import { liveWritingPath as path, participationAdminActions } from '../../../shared/liveWritingEvents.js';
-import { adminDelete, adminGet, adminPatch, adminPost, adminPut } from '../lib/api';
+import { adminDownloadArchive, adminGet, adminPatch, adminPost, adminPut } from '../lib/api';
 import { confirmWorkshopDates } from '../lib/workshopDateConfirmation';
 import { LiveWritingExercisePreview } from './AdminLiveWritingExercise';
 import AdminLiveWritingArchive from './AdminLiveWritingArchive';
@@ -61,20 +61,77 @@ function WorkshopIncident({ item, reload }) {
 
 const actionLabels = { ...participationAdminActions, created: 'Taslak oluşturuldu', edited: 'Etkinlik düzenlendi', result_theme: 'Sonuç teması güncellendi' };
 
-function EventDetail({ item, catalog, edit, editDates, save, remove, reload, followUp, manage, openSession }) {
+function WorkshopRemoval({ item, removed }) {
+  const [receipt, setReceipt] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const eventPath = `${path}/${item._id}`;
+  const active = ['gathering', 'writing', 'writing_paused', 'submission', 'reviewing', 'review_paused'].includes(item.status);
+
+  async function backup() {
+    setBusy(true); setError(''); setReceipt(null);
+    try {
+      const proof = await adminDownloadArchive(`${eventPath}/deletion-backup`, AbortSignal.timeout(60_000));
+      if (!proof) throw new Error('Yedek doğrulanamadı.');
+      setReceipt(proof);
+    } catch (error) { setError(error.message); }
+    finally { setBusy(false); }
+  }
+
+  async function remove() {
+    if (!window.confirm('ZIP yedeğini bilgisayarına kaydettin mi? Onaylarsan etkinlik ve ilişkili kayıtları kalıcı olarak silinecek.')) return;
+    setBusy(true); setError('');
+    try { await adminPost(`${eventPath}/purge`, { receipt }); removed(); }
+    catch (error) { setError(error.message); if (error.status === 409) setReceipt(null); }
+    finally { setBusy(false); }
+  }
+
+  return <details className="adm-live-card">
+    <summary>Etkinliği sil</summary>
+    {active ? <p>Silmeden önce açık oturumu bitir veya iptal et.</p> : <>
+      <p>Önce ZIP yedeğini indirip bilgisayarında sakla.</p>
+      <div className="adm-btn-row">
+        <button type="button" className="adm-btn" disabled={busy} onClick={() => void backup()}>Silme yedeğini indir</button>
+        {receipt && <button type="button" className="adm-btn adm-btn--reject" disabled={busy} onClick={() => void remove()}>Kalıcı sil</button>}
+      </div>
+    </>}
+    {error && <p className="adm-live-error" role="alert">{error}</p>}
+  </details>;
+}
+
+function EventDetail({ item, catalog, edit, editDates, save, removed, reload, followUp, manage, openSession }) {
   const [action, setAction] = useState(null);
   const [reason, setReason] = useState('');
   const [allowSmall, setAllowSmall] = useState(false);
   const [publicReason, setPublicReason] = useState('');
-  const [schedule, setSchedule] = useState(() => ({ timeZone: item.timeZone,
-    ...Object.fromEntries(Object.keys(scheduleFields).map(key => [key, localEventTime(item[key], item.timeZone)])),
-  }));
+  const [schedule, setSchedule] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const sending = useRef(false);
-  const needsReason = action && !['delete', 'postpone'].includes(action);
+  const overview = useRef(null);
+  const [advanced, setAdvanced] = useState(false);
+  const [section, setSection] = useState('');
+  const [exerciseOpen, setExerciseOpen] = useState(false);
+  const [sessionsOpen, setSessionsOpen] = useState(false);
+  const needsReason = !item.automaticFlow && action && action !== 'postpone';
   const editingDates = action === 'postpone';
   const draft = item.status === 'draft';
+  const scheduleInputs = item.automaticFlow ? { startsAt: scheduleFields.startsAt } : scheduleFields;
+  const visibleSection = advanced && section;
+  const hasResults = evaluationStages.includes(item.status);
+  const canTrack = item.status === 'approved' || liveWritingStages.includes(item.status) || (item.automaticFlow && item.status === 'reviewing');
+  const status = item.automaticFlow && item.status === 'approved' ? 'Planlandı' : catalog.eventStatusLabels[item.status];
+
+  function begin(next) {
+    setAction(next);
+    setReason('');
+    setPublicReason('');
+    setAllowSmall(false);
+    setError(null);
+    if (next === 'postpone') setSchedule({ timeZone: item.timeZone,
+      ...Object.fromEntries(Object.keys(scheduleFields).map(key => [key, localEventTime(item[key], item.timeZone)])),
+    });
+  }
 
   async function confirm(event) {
     event.preventDefault();
@@ -85,91 +142,115 @@ function EventDetail({ item, catalog, edit, editDates, save, remove, reload, fol
         return;
       }
       if (!confirmWorkshopDates(item, schedule, {
-        effect: 'Etkinlik ertelenecek. Yeni tarih için etkinliğin yeniden kesinleştirilmesi ve katılım onaylarının yenilenmesi gerekecek.',
+        labels: scheduleInputs,
+        effect: item.automaticFlow ? 'Yeni saat katılımcılara bildirilecek. Başvurular geçerli kalacak.' :
+          'Etkinlik ertelenecek. Yeni tarih için etkinliğin yeniden kesinleştirilmesi ve katılım onaylarının yenilenmesi gerekecek.',
       })) return;
     }
     sending.current = true;
     setBusy(true);
     setError(null);
     try {
-      if (action === 'delete') await remove();
-      else await save({ action, reason, ...(editingDates && { ...schedule, publicReason }), ...(action === 'approve' && { allowSmall }) });
+      await save({ action, reason, ...(editingDates && { ...schedule, publicReason }), ...(action === 'approve' && { allowSmall }) });
+      setAction(null);
     } catch (error) { setError(error); }
     finally { sending.current = false; setBusy(false); }
   }
 
   return <div className="adm-live-detail">
-    <section className="adm-live-card">
+    <section className="adm-live-card adm-live-overview" ref={overview}>
       <header className="adm-live-heading">
-        <div><p className="adm-live-meta">{item.organizationKind && `${workshopOrganizations[item.organizationKind].label} · `}{catalog.eventTypes[item.type]}</p>
-          <h2>{item.organizationKind ? workshopTitle(item) : item.name}{item.beta && ' · Beta'}</h2></div>
-        <span className="adm-live-state">{catalog.eventStatusLabels[item.status]}</span>
+        <h2>{item.organizationKind ? workshopTitle(item) : item.name}{item.beta && ' · Beta'}</h2>
+        <span className="adm-live-state">{status}</span>
       </header>
-      <p>{item.shortDescription}</p>
-      {item.betaProgress && <p className="adm-live-meta">{meetupBetaSummary(item.betaProgress)}</p>}
       {!item.announcedAt && item.betaProgress?.remaining === 0 && item.betaProgress.completed < item.betaProgress.target &&
         <p className="adm-live-meta">{meetupBetaPending}</p>}
-      {item.description && <p className="adm-live-description">{item.description}</p>}
-      <dl className="adm-live-grid adm-live-grid--four">
-        {Object.entries(scheduleFields).map(([key, label]) => <div key={key}><dt>{label}</dt><dd>{eventDate(item[key], item.timeZone)}</dd></div>)}
-        <div><dt>Saat dilimi</dt><dd>{item.timeZone}</dd></div>
+      <dl className="adm-live-facts">
+        <div><dt>Başlangıç</dt><dd><time dateTime={item.startsAt}>{eventDate(item.startsAt, item.timeZone)}</time></dd></div>
+        {item.stats && <div><dt>{item.automaticFlow ? 'Katılım' : 'Başvuru'}</dt>
+          <dd>{item.automaticFlow ? `${item.stats.committed} / ${item.stats.capacity} yer dolu` : `${item.stats.activeApplications} başvuru`}
+            {item.stats.waitlisted > 0 && ` · ${item.stats.waitlisted} yedek`}</dd></div>}
+        {!draft && item.preview?.registration.open && <div><dt>Son başvuru</dt><dd>{eventDate(item.registrationClosesAt, item.timeZone)}</dd></div>}
       </dl>
       <div className="adm-btn-row">
         {draft && item.canEdit && <button className="adm-btn" disabled={busy} onClick={editDates}>Tarihleri düzenle</button>}
-        {item.canEdit && <button className="adm-btn" disabled={busy} onClick={edit}>Etkinliği düzenle</button>}
-        {item.actions.filter(next => Object.hasOwn(actionLabels, next) &&
-          (next !== 'cancel' || !liveWritingStages.includes(item.status))).map(next => <button key={next} className={`adm-btn ${next === 'approve' ? 'adm-btn--approve' : ''}`}
-          disabled={busy} onClick={() => { setAction(next); setReason(''); setPublicReason(''); setAllowSmall(false); setError(null); }}>
-          {next === 'postpone' && !draft ? 'Tarihleri düzenle' : actionLabels[next]}
-        </button>)}
-        {item.canDelete && <button className="adm-btn adm-btn--reject" disabled={busy} onClick={() => { setAction('delete'); setError(null); }}>Taslağı sil</button>}
+        {!draft && item.actions.includes('postpone') && <button className="adm-btn" disabled={busy} onClick={() => begin('postpone')}>Tarihi değiştir</button>}
+        {item.actions.filter(next => next === 'announce' || next === 'approve').map(next => <button key={next} className="adm-btn adm-btn--approve"
+          disabled={busy} onClick={() => begin(next)}>{next === 'approve' ? 'Etkinliği onayla' : 'Duyur'}</button>)}
+        <button type="button" className="adm-btn" aria-expanded={advanced} onClick={() => setAdvanced(value => !value)}>
+          {advanced ? 'Yönetim seçeneklerini gizle' : 'Yönetim seçenekleri'}
+        </button>
       </div>
       {action && <form className="adm-live-confirm" onSubmit={confirm}>
-        {action === 'delete' && <p>Bu taslak listeden kaldırılacak ve geri alınamayacak.</p>}
         {action === 'approve' && <>
           <p>Etkinlik planlanan etkinlikler listesine alınacak.</p>
           {item.stats?.belowRecommendedMinimum && <label className="adm-live-check"><input type="checkbox" checked={allowSmall} disabled={busy} onChange={event => setAllowSmall(event.target.checked)} /> Önerilen katılım sayısının altında da onayla</label>}
         </>}
         {editingDates && <>
           <h3>Tarihleri düzenle</h3>
-          <p className="adm-live-meta">Yeni başlangıç ve son başvuru saatleri gelecekte olmalı. Başvurular açıldıysa mevcut açılış saatini koruyabilirsin.</p>
+          <p className="adm-live-meta">{item.automaticFlow ? 'Başvurular yeni başlangıçtan 1 dakika önce kapanır.' : 'Yeni başlangıç ve son başvuru saatleri gelecekte olmalı. Başvurular açıldıysa mevcut açılış saatini koruyabilirsin.'}</p>
           <div className="adm-live-grid adm-live-grid--four">
-            {Object.entries(scheduleFields).map(([key, label]) => <label key={key}>{label}
+            {Object.entries(scheduleInputs).map(([key, label]) => <label key={key}>{label}
               <input type="datetime-local" value={schedule[key]} disabled={busy} required onChange={event => setSchedule(current => ({ ...current, [key]: event.target.value }))} />
             </label>)}
             <label>Saat dilimi<input maxLength={80} value={schedule.timeZone} disabled={busy} required onChange={event => setSchedule(current => ({ ...current, timeZone: event.target.value }))} /></label>
-            <label className="adm-live-wide">Katılımcılara açıklama (isteğe bağlı)<textarea maxLength={240} value={publicReason}
-              disabled={busy} onChange={event => setPublicReason(event.target.value)}/></label>
+            <details className="adm-live-wide"><summary>Katılımcılara not ekle</summary>
+              <label>Not<textarea maxLength={240} value={publicReason} disabled={busy} onChange={event => setPublicReason(event.target.value)}/></label>
+            </details>
           </div>
         </>}
-        {action !== 'delete' && <label>İşlem gerekçesi{editingDates && ' (isteğe bağlı)'}<textarea value={reason} rows={2} required={needsReason} maxLength={500} disabled={busy} onChange={event => setReason(event.target.value)} /></label>}
-        {error && <p className="adm-live-error" role="alert">{error.message} {error.status === 409 && <button type="button" className="adm-btn" onClick={reload}>Güncel ayrıntıları aç</button>}</p>}
+        {needsReason && <label>İşlem gerekçesi<textarea value={reason} rows={2} required maxLength={500} disabled={busy} onChange={event => setReason(event.target.value)} /></label>}
+        {error && <p className="adm-live-error" role="alert">{error.message} {error.status === 409 && <button type="button" className="adm-btn" onClick={reload}>Etkinliği yenile</button>}</p>}
         <div className="adm-btn-row">
           <button type="button" className="adm-btn" onClick={() => setAction(null)} disabled={busy}>Vazgeç</button>
-          <button type="submit" className={`adm-btn ${action === 'delete' || action === 'cancel' ? 'adm-btn--reject' : 'adm-btn--approve'}`}
+          <button type="submit" className={`adm-btn ${action === 'cancel' ? 'adm-btn--reject' : 'adm-btn--approve'}`}
             disabled={busy || (needsReason && !reason.trim()) || (action === 'approve' && item.stats?.belowRecommendedMinimum && !allowSmall)}>
-            {busy ? 'İşleniyor…' : editingDates ? 'Tarihleri kaydet' : action === 'delete' ? 'Silmeyi onayla' : `${actionLabels[action]} işlemini onayla`}
+            {busy ? 'İşleniyor…' : editingDates ? 'Tarihleri kaydet' : `${actionLabels[action]} işlemini onayla`}
           </button>
         </div>
       </form>}
     </section>
-      <AdminLiveWritingMonitor id={item._id} statusLabels={catalog.eventStatusLabels} changed={reload}
-        onPoolReady={evaluationStages.includes(item.status) ? undefined : reload} />
+    {advanced && <label className="adm-live-section-picker">Yönetim bölümü<select aria-label="Yönetim bölümü" value={section} onChange={event => setSection(event.target.value)}>
+      <option value="">Bölüm seç</option>
+      {Object.entries(workshopAdminSections).filter(([key]) => key !== 'results' || hasResults || item.organizationKind)
+        .map(([key, title]) => <option key={key} value={key}>{title}</option>)}
+    </select></label>}
+    {(visibleSection === 'session' || (!visibleSection && canTrack)) && <AdminLiveWritingMonitor id={item._id} statusLabels={catalog.eventStatusLabels}
+      changed={reload} automatic={item.automaticFlow} showOptions={visibleSection === 'session'} eventStatus={item.status}
+      openOptions={() => { setAdvanced(true); setSection('session'); }} />}
+    {visibleSection === 'participation' && <>
+    <dl className="adm-live-card adm-live-facts">
+      <div><dt>Başvuru açılışı</dt><dd>{eventDate(item.registrationOpensAt, item.timeZone)}</dd></div>
+      <div><dt>Son başvuru</dt><dd>{eventDate(item.registrationClosesAt, item.timeZone)}</dd></div>
+    </dl>
     <ParticipationOverview item={item} catalog={catalog} />
-    <ParticipationControls item={item} maxCapacity={catalog.initialTotalCapacity} followUp={followUp} refresh={reload} submit={manage} />
+    <ParticipationControls key={item.revision} item={item} maxCapacity={catalog.initialTotalCapacity} followUp={followUp} refresh={reload} submit={manage} />
     <ParticipantList path={`${path}/${item._id}`} timeZone={item.timeZone} />
+    </>}
+    {visibleSection === 'session' && <>
+    {item.actions.includes('cancel') && !liveWritingStages.includes(item.status) && <button className="adm-btn adm-btn--reject" disabled={busy}
+      onClick={() => { begin('cancel'); overview.current?.scrollIntoView({ block: 'start' }); }}>Etkinliği iptal et</button>}
     {item.organizationKind && (item.parentEvent ?
       <button className="adm-btn" onClick={() => openSession(item.parentEvent)}>Ana etkinliği aç</button> :
-      <AdminLiveWritingSessions item={item} openSession={openSession} statusLabels={catalog.eventStatusLabels}/>)}
-    <section className="adm-live-card"><h2>Sabitlenmiş egzersiz</h2>
-      {item.exercise ? <><LiveWritingExercisePreview exercise={item.exercise} catalog={catalog} />
-        <p className="adm-live-meta">Kaydedildi · {eventDate(item.exercise.capturedAt, item.timeZone)}</p></> :
-        <p>Egzersiz açıklanmadan önce seçilebilir.</p>}
-      {item.exerciseRevealedAt && <p>Açıklandı · {eventDate(item.exerciseRevealedAt, item.timeZone)}</p>}
+      <details className="adm-live-card" open={sessionsOpen} onToggle={event => setSessionsOpen(event.currentTarget.open)}>
+        <summary>Oturumları yönet</summary>
+        {sessionsOpen && <AdminLiveWritingSessions item={item} openSession={openSession} statusLabels={catalog.eventStatusLabels}/>}
+      </details>)}
+    {item.organizationKind && item.announcedAt && item.reviewEnabled && <WorkshopIncident item={item} reload={reload}/>}
+    </>}
+    {visibleSection === 'appearance' && <>
+    <section className="adm-live-card"><header className="adm-live-heading"><h2>Egzersiz</h2>
+      {item.canEdit && <button className="adm-btn" disabled={busy} onClick={edit}>Etkinliği düzenle</button>}
+    </header>
+      {item.exercise ? <><p>{item.exercise.title}</p><details open={exerciseOpen} onToggle={event => setExerciseOpen(event.currentTarget.open)}><summary>Egzersizi oku</summary>
+        {exerciseOpen && <LiveWritingExercisePreview exercise={item.exercise} catalog={catalog} />}
+      </details></> : <p>{item.automaticFlow ? 'Sistem katalogdan bir egzersiz seçecek.' : 'Egzersiz açıklanmadan önce seçilebilir.'}</p>}
     </section>
-    {item.organizationKind && <AdminLiveWritingResultPolicy item={item} reload={reload}/>}
-    {item.organizationKind && <AdminLiveWritingResultTheme key={item._id} item={item} reload={reload}/>}
-    <section className="adm-live-card"><h2>Etkinlik ayarları</h2>
+    {item.organizationKind && <AdminLiveWritingResultTheme item={item} reload={reload}/>}
+    <details className="adm-live-card"><summary>Etkinlik ayarlarını gör</summary>
+      {item.shortDescription && <p>{item.shortDescription}</p>}
+      {item.description && <p className="adm-live-description">{item.description}</p>}
+      {item.betaProgress && <p className="adm-live-meta">{meetupBetaSummary(item.betaProgress)}</p>}
       <dl className="adm-live-grid adm-live-grid--four">
         {Object.entries(item.settings).map(([key, value]) => <div key={key}>
           <dt>{catalog.numberSettings[key]?.label || catalog.booleanSettings[key]}</dt>
@@ -177,16 +258,20 @@ function EventDetail({ item, catalog, edit, editDates, save, remove, reload, fol
         </div>)}
       </dl>
       <ScoringFields scoring={item.scoring} />
-      <p className="adm-live-meta">Değerlendirmeler anonim yapılır. Sonuçlar yönetici onayıyla yayımlanır.</p>
-    </section>
-    {evaluationStages.includes(item.status) && <AdminLiveWritingEvaluation item={item} reload={reload} statusLabels={catalog.eventStatusLabels} />}
-    {item.organizationKind && item.announcedAt && item.reviewEnabled && <WorkshopIncident key={item._id} item={item} reload={reload}/>}
+      <p className="adm-live-meta">{item.automaticFlow ? 'Kişisel sonuçlar değerlendirme bittiğinde açılır.' : 'Değerlendirmeler anonim yapılır. Sonuçlar yönetici onayıyla yayımlanır.'}</p>
+    </details>
+    </>}
+    {visibleSection === 'results' && <>
+      {item.organizationKind && <AdminLiveWritingResultPolicy item={item} reload={reload}/>}
+      {hasResults && <AdminLiveWritingEvaluation item={item} reload={reload} statusLabels={catalog.eventStatusLabels} />}
+    </>}
+    {visibleSection === 'records' && <>
     {item.reviewEnabled && <>
       <AdminLiveWritingArchive key={item._id} id={item._id} />
       <AdminLiveWritingModerators key={`staff-${item._id}`} id={item._id} />
       {!item.canDelete && <LiveWritingCases key={`cases-${item._id}`} id={item._id} admin changed={reload} />}
     </>}
-    <section className="adm-live-card"><h2>Yönetici işlem geçmişi</h2>
+    <details className="adm-live-card"><summary>İşlem geçmişi</summary>
       <ol className="adm-live-history">{[...item.history].reverse().map((entry, index) => <li key={index}>
         <div><strong>{evaluationActions[entry.action.replace(/^reviews_/, '')] || liveActionLabels[entry.action] || actionLabels[entry.action] || workflowLabels[entry.action] || catalog.eventStatusLabels[entry.to] || entry.action}</strong> · {eventDate(entry.at, item.timeZone)}</div>
         {entry.by && <p className="adm-live-meta">Yönetici kimliği {entry.by}</p>}
@@ -196,7 +281,9 @@ function EventDetail({ item, catalog, edit, editDates, save, remove, reload, fol
           <LiveWritingExercisePreview exercise={entry.previousExercise} catalog={catalog} />
         </details>}
       </li>)}</ol>
-    </section>
+    </details>
+    </>}
+    {visibleSection === 'deletion' && <WorkshopRemoval item={item} removed={removed}/>}
   </div>;
 }
 
@@ -206,7 +293,8 @@ export default function AdminLiveWritingEvents() {
   const [catalog, setCatalog] = useState(null);
   const [catalogError, setCatalogError] = useState(null);
   const [catalogAttempt, setCatalogAttempt] = useState(0);
-  const [bucket, setBucket] = useState('drafts');
+  const [bucket, setBucket] = useState('planned');
+  const [showBeta, setShowBeta] = useState(false);
   const [organization, setOrganization] = useState('');
   const [page, setPage] = useState(1);
   const [list, setList] = useState(null);
@@ -261,6 +349,9 @@ export default function AdminLiveWritingEvents() {
     return () => { active = false; };
   }, [open, requestedEvent]);
 
+  const itemId = item?._id;
+  const reload = useCallback(() => itemId && open(itemId), [itemId, open]);
+
   async function display(saved) {
     setItem((await adminGet(`${path}/${saved._id}`)).item);
     setBucket(Object.keys(catalog.eventBuckets).find(key => catalog.eventBuckets[key].statuses.includes(saved.status)) || 'drafts');
@@ -279,28 +370,27 @@ export default function AdminLiveWritingEvents() {
     {openError && <p className="adm-live-error" role="alert">{openError.message}</p>}
     {view === 'list' && <>
       <header className="adm-live-heading">
-        <h2>{catalog.eventBuckets[bucket].label}</h2>
+        <h2>Etkinlikler</h2>
         <button className="adm-btn adm-btn--approve" disabled={opening} onClick={() => { setOpenError(null); setView('create'); }}><Plus size={16} aria-hidden="true" /> Etkinlik oluştur</button>
       </header>
-      <AdminLiveWritingBeta />
-      <nav className="adm-live-tabs" aria-label="Etkinlik durumuna göre listeler">
-        {Object.entries(catalog.eventBuckets).map(([key, group]) => <button className="adm-btn" key={key} aria-pressed={bucket === key}
-          disabled={opening} onClick={() => changeList(key, 1)}>{group.label}</button>)}
-      </nav>
-      <label>Organizasyon türü <select value={organization} onChange={event => {
-        setList(null); setListError(null); setPage(1); setOrganization(event.target.value);
-      }}>
-        <option value="">Tümü</option>{Object.entries(workshopOrganizations).map(([key, value]) => <option key={key} value={key}>{value.name}</option>)}
-      </select></label>
+      <div className="adm-live-list-filters">
+        <label>Durum<select value={bucket} disabled={opening} onChange={event => changeList(event.target.value, 1)}>
+          {Object.entries(catalog.eventBuckets).map(([key, group]) => <option key={key} value={key}>{group.label}</option>)}
+        </select></label>
+        <label>Tür<select value={organization} disabled={opening} onChange={event => {
+          setList(null); setListError(null); setPage(1); setOrganization(event.target.value);
+        }}>
+          <option value="">Tümü</option>{Object.entries(workshopOrganizations).map(([key, value]) => <option key={key} value={key}>{value.name}</option>)}
+        </select></label>
+      </div>
       {listError ? <p className="adm-live-error" role="alert">{listError.message} <button className="adm-btn" onClick={() => { setListError(null); setListAttempt(current => current + 1); }}>Yeniden dene</button></p> : !list ? <div className="adm-loading" role="status">Yükleniyor…</div>
         : <>
           <div className="adm-table-wrap adm-live-list">
-            {list.items.length ? <table className="adm-table"><thead><tr><th>Etkinlik</th><th>Başlangıç</th><th>Durum</th><th>İşlem</th></tr></thead>
+            {list.items.length ? <table className="adm-table"><thead><tr><th>Etkinlik</th><th>Başlangıç</th><th>Durum</th></tr></thead>
               <tbody>{list.items.map(row => <tr key={row._id}>
-                <td><strong className="adm-td-main">{row.organizationKind ? workshopTitle(row) : row.name}{row.beta && ' · Beta'}</strong><p>{row.shortDescription}</p></td>
-                <td>{eventDate(row.startsAt, row.timeZone)}<p className="adm-live-meta">{row.timeZone}</p></td>
+                <td><button type="button" className="adm-live-event-link" disabled={opening} onClick={() => open(row._id)}>{row.organizationKind ? workshopTitle(row) : row.name}{row.beta && ' · Beta'}</button></td>
+                <td>{eventDate(row.startsAt, row.timeZone)}</td>
                 <td><span className="adm-live-state">{catalog.eventStatusLabels[row.status]}</span></td>
-                <td><button className="adm-btn" disabled={opening} onClick={() => open(row._id)} aria-label={`${row.name} ayrıntılarını aç`}>Ayrıntıları aç</button></td>
               </tr>)}</tbody>
             </table> : <p className="adm-empty">Bu bölümde etkinlik bulunmuyor.</p>}
           </div>
@@ -310,19 +400,26 @@ export default function AdminLiveWritingEvents() {
             <button className="adm-btn" disabled={page >= list.pages || opening} onClick={() => changeList(bucket, page + 1)}>Sonraki</button>
           </div>}
         </>}
+      <details className="adm-live-beta-settings" open={showBeta} onToggle={event => setShowBeta(event.currentTarget.open)}>
+        <summary>Beta ayarları</summary>
+        {showBeta && <AdminLiveWritingBeta />}
+      </details>
     </>}
     {(editing || view === 'create' || view === 'follow-up') && <AdminLiveWritingEventForm catalog={catalog}
       datesOnly={view === 'edit-dates'} item={editing ? item : null} source={view === 'follow-up' ? item : null}
       close={() => view === 'create' ? changeList(bucket, page) : setView('detail')} reload={() => open(item._id)}
       save={async body => {
         const target = view === 'follow-up' ? `${path}/${item._id}/follow-ups` : path;
-        await display((editing ? await adminPut(`${path}/${item._id}`, body) : await adminPost(target, body)).item);
+        const { item: saved } = editing ? await adminPut(`${path}/${item._id}`, body) : await adminPost(target, body);
+        if (!editing && saved.automaticFlow && !saved.announcedAt) {
+          await display((await adminPatch(`${path}/${saved._id}/status`, { action: 'announce', revision: saved.revision })).item);
+        } else await display(saved);
       }} />}
-    {view === 'detail' && <EventDetail key={`${item._id}-${item.revision}`} item={item} catalog={catalog} edit={() => setView('edit')}
+    {view === 'detail' && <EventDetail key={item._id} item={item} catalog={catalog} edit={() => setView('edit')}
       editDates={() => setView('edit-dates')}
-      followUp={() => setView('follow-up')} reload={() => open(item._id)} openSession={open}
+      followUp={() => setView('follow-up')} reload={reload} openSession={open}
       save={async body => display((await adminPatch(`${path}/${item._id}/status`, { ...body, revision: item.revision })).item)}
       manage={async (action, body) => display((await adminPost(`${path}/${item._id}/${action === 'prepare_invitations' ? 'invitations' : 'participation'}`, body)).item)}
-      remove={async () => { await adminDelete(`${path}/${item._id}?revision=${item.revision}`); changeList('drafts', 1); }} />}
+      removed={() => changeList(bucket, 1)} />}
   </div>;
 }

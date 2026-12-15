@@ -7,6 +7,7 @@ export type LobbySlot = LobbyTime & { id:string; number:number; writingMinutes:n
 export type WorkshopLobby = {
   id:string; rootId:string; name:string; eventNumber:number; seriesNumber?:number; organizationKind?:OrganizationKind;
   beta:boolean; type:'scored'|'unscored'; status:string; approved:boolean; serverTime:string; revision:number; scheduleVersion:number;
+  automaticFlow?: boolean; exerciseTitle?: string;
   schedule:LobbySlot; assigned:boolean; previousSchedule:LobbyTime|null; scheduleNote:string|null; criteria:string[];
   rankingEnabled:boolean; trophyEnabled:boolean; criterionAwardsEnabled:boolean; officialPublished?:boolean;
   participation:{ status:ParticipationStatus; attendance:Attendance|null; canConfirm:boolean; canWithdraw:boolean; canDecline:boolean;
@@ -59,11 +60,11 @@ export function workshopLobbyView(sample: WorkshopLobby, time: number | null) {
       if (sample.status === 'reviewing') return { title:'Değerlendirme başladı', detail:'Kendi metninin teslim durumuna yazma ekranından ulaşabilirsin.' };
       return { title:'Ortak yazma sona erdi', detail:'Kendi metninin teslim durumuna yazma ekranından ulaşabilirsin.' };
     }
-    if (sample.room.admitted || sample.room.checkInOpen) return { title:'Bekleme odası açıldı', detail:'Katılımın kesinleşti.' };
+    if (sample.room.admitted || sample.room.checkInOpen) return { title:'Bekleme odası açıldı', detail:sample.automaticFlow ? 'Hazırsan bekleme odasına gir.' : 'Katılımın kesinleşti.' };
     if (!member.attendance && time !== null && time > Date.parse(sample.room.closesAt)) {
       return { title:'Geç katılım süresi doldu', detail:'Bu oturumun yoklama süresi sona erdi.' };
     }
-    return { title:'Katılım kesinleşti', detail:'Bekleme odası açıldığında giriş yapabilirsin.' };
+    return { title:sample.automaticFlow ? 'Yerin hazır' : 'Katılım kesinleşti', detail:'Bekleme odası açıldığında giriş yapabilirsin.' };
   }
   if (member.recentlyApplied || member.status === 'reserved') {
     return { title:'Başvuru alındı', detail:'Katılımın onay adımından sonra kesinleşir.' };

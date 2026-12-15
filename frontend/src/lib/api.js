@@ -48,6 +48,7 @@ export async function adminDownloadArchive(path, signal) {
   link.download = filename;
   document.body.append(link);
   try { link.click(); } finally { link.remove(); setTimeout(() => URL.revokeObjectURL(url), 30000); }
+  return response.headers.get('X-Workshop-Backup');
 }
 
 // 401 alındığında — token gerçekten geçersiz mi önce kontrol et

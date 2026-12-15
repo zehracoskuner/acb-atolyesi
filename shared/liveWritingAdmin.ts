@@ -5,6 +5,15 @@ export const liveScheduleFields = {
   registrationClosesAt: 'Katılım isteklerinin bitişi',
 };
 
+export const workshopAdminSections = {
+  session: 'Canlı oturum',
+  participation: 'Katılımcılar',
+  appearance: 'Egzersiz, tema ve ayarlar',
+  results: 'Sonuçlar',
+  records: 'Kayıtlar ve yetkiler',
+  deletion: 'Yedek ve silme',
+};
+
 export function localEventTime(value: string | undefined, timeZone: string) {
   if (!value) return '';
   const parts = new Intl.DateTimeFormat('en-GB', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit',

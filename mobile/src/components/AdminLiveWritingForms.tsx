@@ -4,7 +4,7 @@ import { liveWritingPath, type Announcement, type ParticipationStats } from '../
 import { Switch, Text, View } from 'react-native';
 import { filterLiveExercises, liveScheduleFields as scheduleFields, localEventTime, workshopRevealOptions } from '../../../shared/liveWritingAdmin';
 import { constructiveReviewNotice, defaultWorkshopWelcome, meetupPilotDefaults, workshopOrganizations, type ExerciseReveal, type MeetupBetaProgress, type OrganizationKind } from '../../../shared/liveWritingOrganization.js';
-import { Button, Chip, ErrorBox, Field, SearchField, SectionHeading, useUI } from '../ui';
+import { Button, Chip, ErrorBox, Field, SearchField, SectionHeading, TextAction, useUI } from '../ui';
 import { durationLabel, randomExercise, type WritingExercise } from '../writingExercises';
 import { useAdminAction, AdminEntry } from './AdminShared';
 
@@ -30,6 +30,7 @@ export type LiveRow = { _id: string; name: string; shortDescription: string; typ
   organizationKind?: OrganizationKind; seriesNumber?: number; sessionNumber?: number; parentEvent?: string; beta?: boolean };
 export type LiveAction = 'announce' | 'approve' | 'postpone' | 'cancel';
 export type LiveEvent = LiveRow & Schedule & {
+  automaticFlow?: boolean;
   description: string; welcomeMessage?: string; settings: Record<string, number | boolean>; exercise?: LiveExercise | null; scoring?: Scoring;
   technicalDraft?:{ message:string; feed:boolean }; technicalNotice?:{ message:string; feed:boolean; at:string }; technicalEnd?:{ at:string; reason:string };
   contestPolicy?:boolean; contestSettings?:ContestSettings; contestWithoutTrophy?:boolean;
@@ -49,6 +50,37 @@ const scheduleKeys = Object.keys(scheduleFields) as ScheduleKey[];
 
 function localDate(value: string | undefined, timeZone: string) {
   return localEventTime(value, timeZone).replace('T', ' ');
+}
+
+export function validWorkshopDate(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(value)) return false;
+  const iso = value.replace(' ', 'T');
+  const date = new Date(`${iso}:00.000Z`);
+  return Number.isFinite(+date) && date.toISOString().startsWith(iso);
+}
+
+export function WorkshopDateFields({ label, value, onChange, editable }: {
+  label: string; value: string; onChange: (value: string) => void; editable: boolean;
+}) {
+  const { styles } = useUI();
+  const [date = '', time = ''] = value.split(' ');
+  return <View style={{ gap: 6 }}>
+    <Text style={styles.muted}>{label}</Text>
+    <View style={styles.row}>
+      <View style={{ flex: 2, minWidth: 115 }}><Field label="Tarih" accessibilityLabel={`${label} tarihi`} value={date} placeholder="YYYY-AA-GG"
+        keyboardType="number-pad" editable={editable} onChangeText={text => {
+          const digits = text.replace(/\D/g, '').slice(0, 8);
+          const formatted = [digits.slice(0, 4), digits.slice(4, 6), digits.slice(6)].filter(Boolean).join('-');
+          onChange(`${formatted} ${time}`);
+        }}/></View>
+      <View style={{ flex: 1, minWidth: 75 }}><Field label="Saat" accessibilityLabel={`${label} saati`} value={time} placeholder="SS:DD"
+        keyboardType="number-pad" editable={editable} onChangeText={text => {
+          const digits = text.replace(/\D/g, '').slice(0, 4);
+          const formatted = [digits.slice(0, 2), digits.slice(2)].filter(Boolean).join(':');
+          onChange(`${date} ${formatted}`);
+        }}/></View>
+    </View>
+  </View>;
 }
 
 export function ExercisePreview({ exercise, catalog }: { exercise: LiveExercise; catalog: LiveCatalog }) {
@@ -148,12 +180,17 @@ export function EventForm({ item, source, catalog, close, save, reload }: {
   item?: LiveEvent; source?: LiveEvent; catalog: LiveCatalog; close: () => void; save: (body: unknown) => Promise<void>; reload: () => void;
 }) {
   const { styles, colors } = useUI();
+  const automaticFlow = item ? item.automaticFlow === true : !source;
+  const [advanced, setAdvanced] = useState(false);
+  const [editTimeZone, setEditTimeZone] = useState(false);
   const action = useAdminAction();
   const [requestId] = useState(randomUUID);
   const [form, setForm] = useState(() => ({ ...initial(catalog, item ?? source),
     ...(source && { startsAt: '', registrationOpensAt: '', registrationClosesAt: '' }) }));
   const [exercise, setExercise] = useState((item ?? source)?.exercise);
+  const [randomizeExercise, setRandomizeExercise] = useState(false);
   const [kind, setKind] = useState<OrganizationKind | undefined>((item ?? source) ? (item ?? source)?.organizationKind : 'meetup');
+  const showSettings = (!kind && !item) || advanced;
   const tournament = kind === 'contest' && catalog.tournament && (!(item ?? source) || (item ?? source)?.contestPolicy);
   const [contestSettings,setContestSettings] = useState<Record<string,string>>(() => Object.fromEntries(Object.entries((item ?? source)?.contestSettings ??
     Object.fromEntries(Object.entries(catalog.tournament?.limits ?? {}).map(([key,field]) => [key,field.default]))).map(([key,value]) => [key,String(value)])));
@@ -171,11 +208,27 @@ export function EventForm({ item, source, catalog, close, save, reload }: {
   const policyLocked = !!(kind && (item?.announcedAt || item?.parentEvent));
   const exerciseLocked = !!item?.exerciseRevealedAt;
   const canEditSchedule = !item || item.status === 'draft';
+  const canSaveSchedule = !canEditSchedule || (form.timeZone.trim() &&
+    scheduleKeys.every(key => (automaticFlow && key !== 'startsAt') || validWorkshopDate(form[key])));
   const numberFields = Object.entries(catalog.numberSettings).filter(([key, option]) => (scored || !option.scoredOnly) &&
     !(kind === 'meetup' && ['targetReviews','minRankingReviews'].includes(key)) && !(tournament && ['targetReviews','minRankingReviews','groupCapacity'].includes(key)));
 
+  async function submit() {
+    if (!exercise && !kind) throw new Error('Etkinlik için bir egzersiz seçin.');
+    const schedule = Object.fromEntries(scheduleKeys.map(key => [key, form[key].trim().replace(' ', 'T')]));
+    const numbers = Object.fromEntries(numberFields.map(([key]) => [key, form.settings[key] === '' ? null : Number(form.settings[key])]));
+    await save({ ...form, ...schedule, ...(automaticFlow && { automaticFlow: true, ...(randomizeExercise && { randomizeExercise: true }) }), exerciseId: exercise?.id,
+      ...(tournament && { contestSettings:Object.fromEntries(Object.entries(contestSettings).map(([key,value]) => [key,Number(value)])) }),
+      ...(kind && { organizationKind: kind,
+        ...(kind === 'contest' && { ...prizes, trophyEnabled: prizes.rankingEnabled && prizes.trophyEnabled }),
+        ...(custom && { customExercise: custom }),
+        exerciseReveal: reveal === 'scheduled' ? { mode: reveal, at: revealAt } :
+          ['start','manual'].includes(reveal) ? { mode: reveal } : { mode: 'offset', minutes: Number(reveal) } }),
+      settings: { ...form.settings, ...numbers }, ...(item ? { revision: item.revision } : { requestId }) });
+  }
+
   if (picker) return <Picker catalog={catalog} close={() => setPicker(false)} choose={next => {
-    setCustom(null); setExercise(next.id === item?.exercise?.id ? item.exercise : next); setPicker(false);
+    setCustom(null); setRandomizeExercise(false); setExercise(next.id === item?.exercise?.id ? item.exercise : next); setPicker(false);
   }}/>;
 
   return <>
@@ -191,7 +244,7 @@ export function EventForm({ item, source, catalog, close, save, reload }: {
         setKind(next);
       }}/>}
     {kind && (item || source) && <Text style={styles.muted}>{workshopOrganizations[kind].label}</Text>}
-    {kind === 'contest' || policyLocked ? <Text style={styles.text}>{catalog.eventTypes[form.type]}</Text> :
+    {showSettings && <>{kind === 'contest' || policyLocked ? <Text style={styles.text}>{catalog.eventTypes[form.type]}</Text> :
       <Choices label="Puanlama" items={catalog.eventTypes} value={form.type} change={field('type')}/>}
     {kind === 'meetup' && <Text style={styles.muted}>Sıralama ve yarışma ödülleri kapalıdır.</Text>}
     {kind === 'contest' && !tournament && <View style={styles.row}>{([
@@ -205,26 +258,30 @@ export function EventForm({ item, source, catalog, close, save, reload }: {
     {kind === 'meetup' && <Field label="Bekleme odası karşılama mesajı" value={form.welcomeMessage}
       onChangeText={field('welcomeMessage')} maxLength={2500} multiline editable={!action.busy}/>}
     <Choices label="Duyurudaki genel kategori" items={{ '': 'Paylaşma', ...catalog.categories }} value={form.publicCategory} change={field('publicCategory')}/>
-    <Choices label="Duyurudaki zorluk" items={{ '': 'Paylaşma', ...catalog.levels }} value={form.publicLevel} change={field('publicLevel')}/>
-    <SectionHeading title="Etkinlik takvimi" detail="Tarih ve saat biçimi YYYY-AA-GG SS:DD"/>
-    {scheduleKeys.map(key => <Field key={key} label={scheduleFields[key]} value={form[key]} onChangeText={field(key)}
-      placeholder="YYYY-AA-GG SS:DD" maxLength={16} autoCorrect={false} editable={!action.busy && canEditSchedule}/>)}
-    <Field label="Saat dilimi (IANA)" value={form.timeZone} onChangeText={field('timeZone')} autoCorrect={false} autoCapitalize="none" editable={!action.busy && canEditSchedule}/>
-    {!canEditSchedule && <Text style={styles.muted}>Yeni bir tarih belirlemek için ayrıntılardaki Ertele işlemini kullanın.</Text>}
-    <SectionHeading title="Etkinlik egzersizi"/>
+    <Choices label="Duyurudaki zorluk" items={{ '': 'Paylaşma', ...catalog.levels }} value={form.publicLevel} change={field('publicLevel')}/></>}
+    {canEditSchedule && <>
+      {scheduleKeys.filter(key => !automaticFlow || key === 'startsAt').map(key => <WorkshopDateFields key={key}
+        label={key === 'startsAt' ? 'Başlangıç' : scheduleFields[key]} value={form[key]} onChange={field(key)} editable={!action.busy}/>)}
+      <TextAction title={`Saat dilimi · ${form.timeZone || catalog.defaultTimeZone}`} icon="globe-outline" onPress={() => setEditTimeZone(!editTimeZone)}/>
+      {editTimeZone && <Field label="Saat dilimi" value={form.timeZone} onChangeText={field('timeZone')} autoCorrect={false} autoCapitalize="none" editable={!action.busy}/>}
+    </>}
+    {(kind || item) && <TextAction title={advanced ? 'Ek ayarları gizle' : 'Ek ayarlar'} onPress={() => setAdvanced(!advanced)}/>}
+    {showSettings && <><SectionHeading title="Etkinlik egzersizi"/>
     {exercise && !custom && <ExercisePreview exercise={exercise} catalog={catalog}/>}
     <Button secondary title={exercise ? 'Egzersizi değiştir' : 'Katalogdan egzersiz seç'} disabled={action.busy || exerciseLocked} onPress={() => setPicker(true)}/>
     {kind && <>
       <View style={styles.row}>
-        <Button secondary title="Özel egzersiz yaz" disabled={exerciseLocked} onPress={() => { setExercise(null); setCustom({ title: '', prompt: '' }); }}/>
-        <Button secondary title="Sonra seç" disabled={exerciseLocked} onPress={() => { setExercise(null); setCustom(null); }}/>
+        <Button secondary title="Özel egzersiz yaz" disabled={exerciseLocked} onPress={() => { setExercise(null); setRandomizeExercise(false); setCustom({ title: '', prompt: '' }); }}/>
+        <Button secondary title={automaticFlow ? 'Sistem seçsin' : 'Sonra seç'} disabled={exerciseLocked}
+          onPress={() => { setExercise(null); setCustom(null); setRandomizeExercise(automaticFlow); }}/>
       </View>
+      {automaticFlow && !exercise && !custom && <Text style={styles.muted}>Sistem katalogdan bir egzersiz seçecek.</Text>}
       {custom && (Object.entries({ title:'Başlık', prompt:'Yazma yönlendirmesi', constraints:'Yazım kuralları', hint:'İpucu' }) as
         [keyof typeof custom, string][]).map(([key,label]) => <Field key={key} label={label} value={custom[key] ?? ''} multiline
           editable={!exerciseLocked} onChangeText={value => setCustom(current => current && { ...current, [key]: value })}/>)}
       {exerciseLocked ? <Text style={styles.muted}>Açıklanan egzersiz kilitli.</Text> :
-        <Choices label="Egzersizin açıklanma zamanı" items={workshopRevealOptions} value={reveal} change={setReveal}/>}
-      {reveal === 'scheduled' && <Field label="Açıklama zamanı (saat dilimi ofsetiyle)" value={revealAt}
+        !automaticFlow && <Choices label="Egzersizin açıklanma zamanı" items={workshopRevealOptions} value={reveal} change={setReveal}/>}
+      {!automaticFlow && reveal === 'scheduled' && <Field label="Açıklama zamanı (saat dilimi ofsetiyle)" value={revealAt}
         placeholder="2027-01-20T19:55:00+03:00" editable={!exerciseLocked} onChangeText={setRevealAt}/>}
       <Text style={styles.muted}>Erken açıklanan egzersiz sonraki oturumlar için de öğrenilebilir. Gerekirse oturumlara ayrı egzersiz seçin.</Text>
     </>}
@@ -239,30 +296,23 @@ export function EventForm({ item, source, catalog, close, save, reload }: {
       <Text style={styles.text}>{label}</Text>
       <Switch accessibilityLabel={label} value={form.settings[key] === true} disabled={action.busy} onValueChange={value => setting(key, value)}/>
     </View>)}
-    <Text style={styles.muted}>Değerlendirmeler anonim yapılır. Sonuçlar yönetici onayıyla yayımlanır.</Text>
+    <Text style={styles.muted}>{automaticFlow ? 'Kişisel sonuçlar değerlendirme bittiğinde açılır.' : 'Değerlendirmeler anonim yapılır. Sonuçlar yönetici onayıyla yayımlanır.'}</Text>
     {tournament && Object.entries({ communityDays:'Topluluk turu (gün)', minimum:'Asgari farklı değerlendirici', ideal:'İdeal farklı değerlendirici hedefi' }).map(([key,label]) =>
       <Field key={key} label={label} value={contestSettings[key] ?? ''} editable={!policyLocked && !action.busy} keyboardType="number-pad"
         onChangeText={value => setContestSettings(current => ({ ...current,[key]:value }))}/>)}
     {kind && <Text style={styles.muted}>İki geri bildirim alanı toplam en fazla {Math.min(500, Number(form.settings.feedbackLimit))} karakter. Yapıcı değerlendirme onayı sürüm {constructiveReviewNotice.version}.</Text>}
-    {scored && <ScoringPreview scoring={item?.scoring || catalog.scoring}/>}
-    {item && <Field label={canEditSchedule ? 'Değişiklik gerekçesi (isteğe bağlı)' : 'Değişiklik gerekçesi'} value={form.reason} maxLength={500} multiline onChangeText={field('reason')} editable={!action.busy}/>}
+    {scored && <ScoringPreview scoring={item?.scoring || catalog.scoring}/>}</>}
+    {item && !automaticFlow && <Field label={canEditSchedule ? 'Değişiklik gerekçesi (isteğe bağlı)' : 'Değişiklik gerekçesi'} value={form.reason} maxLength={500} multiline onChangeText={field('reason')} editable={!action.busy}/>}
     <ErrorBox error={action.error}/>
-    {!!action.error && item && <Button secondary title="Güncel ayrıntıları aç" onPress={reload}/>}
+    {!!action.error && item && <Button secondary title="Etkinliği yenile" onPress={reload}/>}
     <View style={styles.row}>
       <Button secondary title="Vazgeç" disabled={action.busy} onPress={close}/>
-      <Button title={item ? 'Değişiklikleri kaydet' : 'Taslağı kaydet'} busy={action.busy} onPress={() => void action.run(async () => {
-        if (!exercise && !kind) throw new Error('Etkinlik için bir egzersiz seçin.');
-        const schedule = Object.fromEntries(scheduleKeys.map(key => [key, form[key].trim().replace(' ', 'T')]));
-        const numbers = Object.fromEntries(numberFields.map(([key]) => [key, form.settings[key] === '' ? null : Number(form.settings[key])]));
-        await save({ ...form, ...schedule, exerciseId: exercise?.id,
-          ...(tournament && { contestSettings:Object.fromEntries(Object.entries(contestSettings).map(([key,value]) => [key,Number(value)])) }),
-          ...(kind && { organizationKind: kind,
-            ...(kind === 'contest' && { ...prizes, trophyEnabled: prizes.rankingEnabled && prizes.trophyEnabled }),
-            ...(custom && { customExercise: custom }),
-            exerciseReveal: reveal === 'scheduled' ? { mode: reveal, at: revealAt } :
-              ['start','manual'].includes(reveal) ? { mode: reveal } : { mode: 'offset', minutes: Number(reveal) } }),
-          settings: { ...form.settings, ...numbers }, ...(item ? { revision: item.revision } : { requestId }) });
-      })}/>
+      <Button title={item ? 'Değişiklikleri kaydet' : automaticFlow ? 'Planla ve duyur' : 'Taslağı kaydet'} busy={action.busy} disabled={!canSaveSchedule} onPress={() => {
+        const changedDate = item && canEditSchedule && (item.timeZone !== form.timeZone ||
+          scheduleKeys.some(key => (!automaticFlow || key === 'startsAt') && localDate(item[key], item.timeZone) !== form[key].trim()));
+        if (changedDate) action.confirm('Tarihleri değiştirmek istediğine emin misin?', `Başlangıç · ${form.startsAt} · ${form.timeZone}`, submit);
+        else void action.run(submit);
+      }}/>
     </View>
   </>;
 }

@@ -190,6 +190,67 @@ export async function evaluatePilotClosure(id, now) {
 
 const expireOpenReviews = (event, session) => Review.updateMany({ event:event._id, status:{ $in:activeReviewStatuses } }, { $set:{ status:'expired' } }, { session });
 
+export async function finishAutomaticReviews(id, now) {
+  return mutateEvent(id, async (event, session, at) => {
+    if (!event.automaticFlow || event.status !== 'reviewing' || event.reviewHoldAt || event.resultsPublication ||
+        !event.nextLiveActionAt || event.nextLiveActionAt > at) return;
+    if (event.pilotReview && !event.reviewAsyncAt && event.reviewLiveEndsAt > at) {
+      await LiveWritingEvent.updateOne({ _id: event._id }, { $set: { nextLiveActionAt: event.reviewLiveEndsAt } }, { session });
+      return;
+    }
+    const fields = {};
+    if (event.contestPolicy && !event.contestCommunityAt) {
+      const entries = await classifyContest(event, session);
+      if (entries.some(row => row.admitted) && entries.every(row => row.category !== 'E')) {
+        await expireOpenReviews(event, session);
+        await classifyContest(event, session, true);
+        const deadline = new Date(+at + contestSetting(event, 'communityDays') * contestDay);
+        await LiveWritingEvent.updateOne({ _id: event._id }, {
+          $set: { contestCommunityAt: at, reviewEndsAt: deadline, nextLiveActionAt: deadline },
+          $inc: { revision: 1 }, $push: { history: { action: 'reviews_contest_open_community', at } },
+        }, { session });
+        return;
+      }
+    } else if (event.pilotReview && !event.reviewAsyncAt && event.reviewEndsAt > at &&
+        !pilotReviewCoverage(await reviewResultRows(event, session)).sufficient) {
+      await LiveWritingEvent.updateOne({ _id: event._id }, {
+        $set: { reviewAsyncAt: at, nextLiveActionAt: event.reviewEndsAt },
+        $inc: { revision: 1 }, $push: { history: { action: 'reviews_finish_async', at } },
+      }, { session });
+      return;
+    }
+    await expireOpenReviews(event, session);
+    const finished = { ...event, status: 'completed' };
+    let computed;
+    if (event.contestPolicy) {
+      computed = await tournamentResults(finished, session);
+      if (!event.contestCommunityAt || !computed.standing.sufficient || !computed.rows.some(row => row.rank === 1)) {
+        finished.contestWithoutTrophy = true;
+        fields.contestWithoutTrophy = true;
+        computed = await tournamentResults(finished, session);
+      }
+    }
+    const version = await freezeResults(finished, undefined, at, undefined, session, computed);
+    if (canAward(finished) && !finished.contestWithoutTrophy) {
+      const results = await Result.find({ event: event._id, version }).session(session).lean();
+      const texts = await LiveWritingText.find({ event: event._id, ...pooledTexts }).select('user').session(session).lean();
+      const source = await Version.findOne({ event: event._id, version }).select('minReviews').session(session).lean();
+      await syncAchievementRecords(finished, version, source?.minReviews, at, results, texts, session);
+      Object.assign(fields, { awardApproval: { version, at }, awardsVersion: version });
+    }
+    await Version.updateOne({ event: event._id, version }, { $set: { publishedAt: at,
+      publicationKey: `live-writing:${event._id}:results-published:${version}` } }, { session });
+    await writeLiveWritingResultNotices(event, version, at, session);
+    await markSeriesCompleted(event, session, at);
+    await LiveWritingEvent.updateOne({ _id: event._id }, {
+      $set: { ...fields, status: 'completed', reviewClosedAt: at, reviewsFinalizedAt: at, reviewResultVersion: version,
+        resultsPublication: { version, publishedAt: at, automatic: true } },
+      $unset: { nextLiveActionAt: 1 }, $inc: { revision: 1 },
+      $push: { history: { action: 'reviews_finish_publish', at, from: 'reviewing', to: 'completed' } },
+    }, { session });
+  }, { now, scope: publicEvents });
+}
+
 export function reviewAdminActions(event, at) {
   const actions = [];
   if (event.contestPolicy && !contestTournamentEnabled()) return actions;
@@ -273,9 +334,9 @@ export async function advanceLiveWritingReviews(id, by, body, now, authorize) {
   if (!knownActions.includes(action) || !Number.isSafeInteger(revision) || revision < 0) {
     throw fail(400, 'Geçerli bir değerlendirme işlemi ve kayıt sürümü gerekli.');
   }
-  const reason = ['open', 'finalize', 'publish'].includes(action) && !body.reason ? undefined : reasonInput(body.reason);
   await refreshLiveEvent(id, now);
   return mutateEvent(id, async (event, session, at) => {
+    const reason = (event.automaticFlow || ['open', 'finalize', 'publish'].includes(action)) && !body.reason ? undefined : reasonInput(body.reason);
     if (authorize) await authorize(event, session);
     if (action === 'complete' && event.status === 'completed') return { status: event.status, revision: event.revision };
     const previous = event.history.find(entry => entry.action === `reviews_${action}` && entry.sourceRevision === revision);

@@ -105,6 +105,7 @@ function Workshop({ id, account, visiting, applying, highlighted }: {id:string;a
       <SectionHeading title={writing ? 'Yazma başladı' : entered ? 'Bekleme odası' : detail.title}
         detail={`${sample.assigned ? `Oturum ${sample.schedule.number} · ` : 'Etkinlik saati · '}${workshopTime(sample.schedule.startsAt,sample.schedule.timeZone)}`}/>
       <Text style={styles.muted}>{sample.schedule.writingMinutes} dk yazma · {sample.schedule.reviewMinutes} dk okuma ve değerlendirme</Text>
+      {!!sample.exerciseTitle && !sample.exercise && <Text style={styles.text}>Yazı egzersizi · {sample.exerciseTitle}</Text>}
       {!!(sample.technicalNotice || sample.technicalEnd) && <Text accessibilityLiveRegion="polite" style={styles.text}>{sample.technicalNotice || sample.technicalEnd}</Text>}
       {sample.publicationAllowed && <TextAction title="Resmî metin yayım iznimi geri çek" disabled={!available} onPress={() => run(() =>
         api(`/live-writing-events/${sample.schedule.id}/leaderboard-consent`, 'PATCH', { allowed:false }))}/>}

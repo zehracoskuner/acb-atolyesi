@@ -53,12 +53,12 @@ export default function AdminLiveWritingEvaluation({ item, reload, statusLabels 
   }
   const form = command && <form className="adm-live-confirm" onSubmit={save}>
     <h3>{evaluationActions[command.action]}</h3>
-    <label>İşlem gerekçesi<textarea rows={2} required maxLength={500} value={reason} onChange={event => setReason(event.target.value)} disabled={busy} /></label>
+    {(!item.automaticFlow || command.assignment) && <label>İşlem gerekçesi<textarea rows={2} required maxLength={500} value={reason} onChange={event => setReason(event.target.value)} disabled={busy} /></label>}
     {command.action === 'extend' && <label>Eklenecek dakika<input type="number" min={1} max={180} required value={minutes}
       onChange={event => setMinutes(event.target.value)} disabled={busy} /></label>}
     {command.action === 'contest_extend' && <label>Eklenecek gün<input type="number" min={1} max={30} required value={minutes}
       onChange={event => setMinutes(event.target.value)} disabled={busy}/></label>}
-    <div className="adm-btn-row"><button type="submit" className="adm-btn adm-btn--approve" disabled={busy || !reason.trim()}>Onayla</button>
+    <div className="adm-btn-row"><button type="submit" className="adm-btn adm-btn--approve" disabled={busy || ((!item.automaticFlow || command.assignment) && !reason.trim())}>Onayla</button>
       <button type="button" className="adm-btn" disabled={busy} onClick={() => setCommand(null)}>Vazgeç</button></div>
   </form>;
   return <section className="adm-live-card" aria-label="Anonim değerlendirme">
