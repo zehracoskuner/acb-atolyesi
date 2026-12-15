@@ -20,8 +20,8 @@ export function workshopApplicationLabel(item:MemberAnnouncement) {
   const member = item.participation;
   if (!member || member.status === 'withdrawn') return null;
   if (item.assignedSession?.status === 'cancelled' || (!item.assignedSession && item.status === 'cancelled')) return 'Oturum iptal edildi';
-  if (item.automaticFlow && member.status === 'confirmed') return 'Katılıyorsun';
-  if (member.status === 'reserved') return member.canConfirm ? 'Katılım onayı bekleniyor' : 'Başvuru alındı';
+  if (member.status === 'confirmed') return 'Katılıyorsun';
+  if (member.status === 'reserved' || member.status === 'offered') return 'Başvuru alındı';
   if (member.status === 'waitlisted' && !item.approved) return 'Oturum planlaması bekleniyor';
   return participationLabels[member.status];
 }
@@ -31,7 +31,7 @@ export function canApplyToWorkshop(item:MemberAnnouncement) {
 }
 
 export function workshopFeedAction(item:MemberAnnouncement) {
-  if (item.action) return participationActions[item.action];
+  if (item.action === 'join' || item.action === 'join_waitlist') return item.automaticFlow && item.action === 'join' ? 'Katıl' : participationActions[item.action];
   const member = item.participation;
   if (!member || member.status === 'withdrawn') return 'Etkinlik ayrıntıları';
   if (member.status === 'confirmed') {

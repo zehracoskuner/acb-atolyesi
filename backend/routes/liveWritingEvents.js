@@ -92,17 +92,13 @@ router.get('/:id/leaderboard/text/:ref', requireLiveWritingResultExtras, liveWri
 router.get('/:id/highlight', liveWritingHandler(async (req,res) => res.json(await readPilotHighlight(req.params.id))));
 router.get('/pinned', optionalAuth, liveWritingHandler(async (req, res) => {
   const now = new Date();
-  const [{ items }, recentParticipationId, reviews, resultNotice, featured, incident, contests, contestResult] = await Promise.all([
+  const [{ items }, recentParticipationId, reviews, resultNotice, featured, contests, contestResult] = await Promise.all([
     listAnnouncements(req.user?.id, now), recentCancelledWorkshop(req.user?.id, now), listOwnLiveReviewLinks(req.user?.id, now),
-    Event.findOne({ ...publicEvents, pilotReview: true, organizationKind: 'meetup', deletedAt: null, status: 'completed',
+    req.user ? Event.findOne({ ...publicEvents, pilotReview: true, organizationKind: 'meetup', deletedAt: null, status: 'completed',
       pilotResultNoticeAt: { $type:'date' }, $expr: { $eq: ['$resultsPublication.version', '$reviewResultVersion'] } })
-      .sort({ pilotResultNoticeAt: -1 }).select('name eventNumber sessionNumber').lean(),
+      .sort({ pilotResultNoticeAt: -1 }).select('name eventNumber sessionNumber').lean() : null,
     Event.findOne({ ...publicEvents, status: { $ne: 'draft' }, pilotReview:true, organizationKind:'meetup', deletedAt:null, 'pilotHighlight.at':{$type:'date'} })
       .sort({ 'pilotHighlight.at':-1 }).select('_id').lean(),
-    Event.findOne({ ...publicEvents, status: { $ne: 'draft' }, deletedAt:null, 'technicalNotice.feed':true,
-      ...(!contestTournamentEnabled() && { contestPolicy:{ $ne:true } }),
-      ...(!liveWritingContestEnabled() && { organizationKind:{$ne:'contest'} }) })
-      .sort({ 'technicalNotice.at':-1 }).select('name eventNumber technicalNotice.message').lean(),
     activeContestNotices(now),
     contestTournamentEnabled() ? Event.findOne({ ...publicEvents, contestPolicy:true, deletedAt:null, status:{ $in:['results_published','completed'] },
       'leaderboardPublication.publishedAt':{$type:'date'}, $expr:{ $eq:['$leaderboardPublication.version','$reviewResultVersion'] } })
@@ -116,9 +112,9 @@ router.get('/pinned', optionalAuth, liveWritingHandler(async (req, res) => {
     if (error.status !== 404) throw error;
     return null;
   }) : null;
-  res.json({ item, recentParticipationId, reviews, highlight, incident, contests, contestResult,
+  res.json({ item, recentParticipationId, reviews, highlight, incident: null, contests, contestResult,
     ...(includeAnnouncements && { announcements:item ? [item, ...items.filter(row => row.id !== item.id)] : [] }),
-    resultNotice: resultNotice && { ...resultNotice, canOpen } });
+    resultNotice: canOpen ? { ...resultNotice, canOpen } : null });
 }));
 router.use('/:id/submission', (req, res, next) => {
   // Capture the time after the body has been parsed, before authentication and

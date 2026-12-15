@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useLocalSearchParams } from 'expo-router';
-import { Switch, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { liveEventDate as eventDate, liveScheduleFields as scheduleFields, localEventTime, meetupBetaPending, meetupBetaSummary, workshopAdminSections } from '../../../shared/liveWritingAdmin';
 import { api } from '../api';
 import { Button, Chip, ErrorBox, Field, MenuRow, SectionHeading, TextAction, useUI } from '../ui';
@@ -29,13 +29,12 @@ function WorkshopIncident({ item, reload }: { item:LiveEvent; reload:()=>void })
   const { styles } = useUI();
   const action = useAdminAction();
   const [message,setMessage] = useState(item.technicalDraft?.message ?? '');
-  const [feed,setFeed] = useState(!!item.technicalDraft?.feed);
   const [reason,setReason] = useState('');
   const [preview,setPreview] = useState(false);
   const [notice,setNotice] = useState('');
   const send = (name:string) => void action.run(async () => {
     setNotice('');
-    await api(`${path}/${item._id}/incident`, 'PATCH', { action:name, revision:item.revision, reason, message, feed });
+    await api(`${path}/${item._id}/incident`, 'PATCH', { action:name, revision:item.revision, reason, message });
     setNotice(name === 'end' ? 'Oturum sonlandırıldı. Mevcut sunucu kopyaları kaydedildi.' : name === 'publish' ? 'Açıklama yayımlandı.' : 'Taslak kaydedildi.');
     setPreview(false); reload();
   });
@@ -43,14 +42,12 @@ function WorkshopIncident({ item, reload }: { item:LiveEvent; reload:()=>void })
     {!!item.technicalEnd && <Text style={styles.text}>{item.technicalEnd.reason}</Text>}
     <Field label="Açıklama ve özür mesajı" multiline maxLength={1800} value={message} editable={!action.busy}
       onChangeText={value => { setMessage(value); setPreview(false); }}/>
-    <View style={styles.row}><Text style={styles.text}>Akış’ta da yayımla</Text><Switch accessibilityLabel="Akış’ta da yayımla" value={feed}
-      disabled={action.busy} onValueChange={value => { setFeed(value); setPreview(false); }}/></View>
     <View style={styles.row}>
       <Button secondary title="Taslağı kaydet" disabled={action.busy || !message.trim()} onPress={() => send('save')}/>
       <Button secondary title="Önizle" disabled={action.busy || !message.trim()} onPress={() => setPreview(true)}/>
     </View>
     {preview && <View style={styles.card}><SectionHeading title="Açıklama önizlemesi"/>
-      <Text style={styles.text}>{message}</Text><Text style={styles.muted}>Etkinlik odası ve katılımcı kutusu{feed && ' · Akış'}</Text>
+      <Text style={styles.text}>{message}</Text><Text style={styles.muted}>Etkinlik odası ve katılımcıların bildirim kutusu</Text>
       <Button title="Açıklamayı yayımla" disabled={action.busy} onPress={() => send('publish')}/>
     </View>}
     {workshopCanEndForTechnical(item.status) && <><Field label="Sonlandırma gerekçesi" multiline maxLength={500} value={reason} editable={!action.busy} onChangeText={setReason}/>
@@ -63,7 +60,8 @@ function WorkshopIncident({ item, reload }: { item:LiveEvent; reload:()=>void })
 
 const actions = participationAdminActions;
 const historyLabels: Record<string, string> = { created: 'Taslak oluşturuldu', edited: 'Etkinlik düzenlendi',
-  deleted: 'Taslak silindi', result_theme: 'Sonuç teması güncellendi' };
+  deleted: 'Taslak silindi', result_theme: 'Sonuç teması güncellendi', lobby_announcement: 'Bekleme odasına duyuru gönderildi',
+  automatic_flow: 'Otomatik katılıma geçildi' };
 const scheduleKeys = Object.keys(scheduleFields) as (keyof typeof scheduleFields)[];
 type ManagementSection = keyof typeof workshopAdminSections;
 const sectionIcons = {
@@ -266,12 +264,12 @@ export function AdminLiveWritingEvents() {
   const [item, setItem] = useState<LiveEvent>();
   const [linkError, setLinkError] = useState<unknown>(null);
   const catalog = useResource<LiveCatalog>(`${path}/catalog`);
-  const list = useResource<{ items: LiveRow[]; pages: number }>(view === 'list' ?
+  const data = catalog.data;
+  const list = useResource<{ items: LiveRow[]; pages: number }>(data && data.adminAccessEnabled !== false && view === 'list' ?
     `${path}?bucket=${bucket}&page=${page}${organization && `&organization=${organization}`}` : null);
   const action = useAdminAction();
-  const data = catalog.data;
   useEffect(() => {
-    if (!event || !/^[a-f\d]{24}$/i.test(event)) return;
+    if (!data || data.adminAccessEnabled === false || !event || !/^[a-f\d]{24}$/i.test(event)) return;
     let active = true;
     setLinkError(null);
     api<{ item:LiveEvent }>(`${path}/${event}`).then(({ item:linkedEvent }) => {
@@ -280,8 +278,9 @@ export function AdminLiveWritingEvents() {
       setView('detail');
     }).catch(error => { if (active) setLinkError(error); });
     return () => { active = false; };
-  }, [event]);
+  }, [data, event]);
   if (!data) return <AdminLoadState {...catalog}/>;
+  if (data.adminAccessEnabled === false) return <Text accessibilityLiveRegion="polite" style={styles.muted}>Canlı Yazı Atölyesi yönetimi bu sunucuda kapalı.</Text>;
 
   function show(saved: LiveEvent) {
     setItem(saved);
@@ -302,7 +301,7 @@ export function AdminLiveWritingEvents() {
       <SectionHeading title={data.eventBuckets[bucket]?.label || 'Etkinlikler'} action={showFilters ? 'Filtreleri gizle' : 'Filtreler'}
         onPress={() => setShowFilters(!showFilters)}/>
       {showFilters && <>
-      <View style={styles.row}>{Object.entries(data.eventBuckets).map(([key, group]) => <Chip key={key}
+      <View style={styles.row}>{Object.entries(data.eventBuckets).filter(([key]) => key !== 'closed' || !data.eventBuckets.cancelled).map(([key, group]) => <Chip key={key}
         title={group.label} selected={key === bucket} onPress={() => { setBucket(key); setPage(1); }}/>)}</View>
       <View style={styles.row}>{Object.entries({ '': {name:'Tümü'}, ...workshopOrganizations }).map(([key,group]) => <Chip key={key}
         title={group.name} selected={key === organization} onPress={() => { setOrganization(key); setPage(1); }}/>)}</View>

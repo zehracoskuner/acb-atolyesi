@@ -8,6 +8,7 @@ import { mutateEvent, readParticipationSnapshot, validRequestId } from './liveWr
 import { availableLiveActions, liveConflict, liveEnabled, liveError, liveSetting, liveStartMode, refreshLiveEvent } from './liveWritingTimeline.js';
 import { applySubmission, checkedInWriter, stageLiveSubmission, submissionPaused, submissionWindow } from './liveWritingSubmission.js';
 import { publicExercise } from './liveWritingCatalog.js';
+import { workshopLobbyPresenceSince } from './liveWritingSchedule.js';
 import Note from '../models/Note.js';
 import { saveWorkshopTechnicalNote } from './liveWritingWorks.js';
 
@@ -36,7 +37,7 @@ function timeline(event, at) {
   const { name, status, startsAt, revision, timeZone, writingStartedAt, writingEndsAt, pausedAt, submissionEndsAt, finalizedAt,
     extendedMinutes = 0, pausedMilliseconds = 0 } = event;
   return { id: String(event._id), name, status, startsAt, revision, timeZone, writingStartedAt, writingEndsAt, submissionEndsAt, pausedAt,
-    technicalNotice:event.technicalNotice?.message, technicalEnd:event.technicalEnd?.reason,
+    technicalNotice:event.technicalNotice?.message, ...(event.technicalEnd && { technicalEnd:'Oturum teknik bir aksaklık nedeniyle sonlandırıldı.' }),
     finalizedAt, extendedMinutes, pausedMilliseconds, serverTime: at.toISOString(),
     writingMinutes: liveSetting(event, 'writingMinutes'), reviewMinutes: liveSetting(event, 'reviewMinutes'), maxWords: liveSetting(event, 'maxWords') };
 }
@@ -218,6 +219,9 @@ export async function adminLiveRoom(id, now) {
           { $or:[!!event.postponedFromStartsAt,{ $ne:[{ $ifNull:['$previousSession',null] },null] }] }] }),
         confirmed:count(confirmed), attendance:count(confirmedWithDate('$attendance.at')),
         roomEntered:count(confirmedWithDate('$roomEnteredAt')), enteredWriting:count(confirmedWithDate('$enteredWritingAt')),
+        inWaitingRoom:count({ $and:[confirmed, { $in:[event.status, ['approved','gathering']] },
+          { $eq:[{ $type:'$roomEnteredAt' },'date'] }, { $eq:[{ $ifNull:['$enteredWritingAt',null] },null] },
+          { $gte:['$lastSeenAt', workshopLobbyPresenceSince(at)] }] }),
         recentlyConnected:count({ $and:[confirmed,{ $gte:['$lastSeenAt',new Date(+at-recentMilliseconds)] }] }),
       } },
       { $project:{ _id:0 } },
@@ -228,10 +232,13 @@ export async function adminLiveRoom(id, now) {
     const submissions = texts.filter(row => row.submission && !row.withdrawnAt && event.status !== 'cancelled');
     return { ...timeline(event, at), enabled: liveEnabled(), mode: liveStartMode(event), rankingDisabled: event.rankingDisabled ?? false,
       exerciseRevealed:!!publicExercise(event), lastDraftAt: lastDraftAt ? new Date(lastDraftAt) : null,
+      ...(event.organizationKind && event.announcedAt && ['approved','gathering'].includes(event.status) && {
+        canAnnounceToLobby:true, lobbyAnnouncement:event.lobbyAnnouncement,
+      }),
       actions: [...availableLiveActions(event, at), ...(!event.finalizedAt && liveStages.includes(event.status) ? ['cancel'] : [])],
       stats: {
         applications:0, assigned:0, awaitingReconfirmation:0, roomEntered:0, confirmed:0, attendance:0, enteredWriting:0,
-        recentlyConnected:0, ...participation,
+        recentlyConnected:0, inWaitingRoom:0, ...participation,
         writingEligible: ['gathering','writing','writing_paused'].includes(event.status)
           ? participation?.attendance ?? 0 : 0,
         early: texts.filter(row => row.submission?.kind === 'early').length,

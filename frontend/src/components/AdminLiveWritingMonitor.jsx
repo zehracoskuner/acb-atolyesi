@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { adminGet, adminPatch } from '../lib/api';
+import { adminGet, adminPatch, adminPost } from '../lib/api';
 import { formatLiveRemaining, isCurrentLiveSample, liveActionLabels, liveAdminPath, liveRemaining, liveServerClock, liveStatLabels, liveWritingStages, pollLiveWriting } from '../../../shared/liveWriting.js';
 import { liveEventDate } from '../../../shared/liveWritingAdmin';
 
@@ -13,6 +13,11 @@ export default function AdminLiveWritingMonitor({ id, statusLabels, changed, eve
   const [minutes, setMinutes] = useState('5');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  const [announcement, setAnnouncement] = useState('');
+  const [sendingAnnouncement, setSendingAnnouncement] = useState(false);
+  const [announcementError, setAnnouncementError] = useState(null);
+  const [sentTo, setSentTo] = useState(null);
+  const announcementId = useRef(null);
   const refresh = useRef(null);
   const previous = useRef(null);
   const lastStatus = useRef(eventStatus);
@@ -49,6 +54,21 @@ export default function AdminLiveWritingMonitor({ id, statusLabels, changed, eve
   }, [sample]);
 
   const room = sample?.value;
+  async function announce(event) {
+    event.preventDefault();
+    if (sendingAnnouncement || !announcement.trim()) return;
+    announcementId.current ??= crypto.randomUUID();
+    setSendingAnnouncement(true);
+    setAnnouncementError(null);
+    try {
+      const { count } = await adminPost(`${liveAdminPath}/${id}/lobby-announcement`, { message:announcement, requestId:announcementId.current });
+      setSentTo(count);
+      setAnnouncement('');
+      announcementId.current = null;
+      void refresh.current?.();
+    } catch (failure) { setAnnouncementError(failure); }
+    finally { setSendingAnnouncement(false); }
+  }
   async function apply(event) {
     event.preventDefault();
     if (saving.current || !room.actions.includes(action)) return;
@@ -72,15 +92,15 @@ export default function AdminLiveWritingMonitor({ id, statusLabels, changed, eve
     if (!room?.enabled) return null;
     const manualStart = room.mode === 'manual' && room.actions.includes('start');
     const live = liveWritingStages.includes(room.status);
-    if (!live && !manualStart) return null;
+    if (!live && !manualStart && !room.canAnnounceToLobby) return null;
     return <div className="adm-live-brief" aria-label="Canlı oturum">
-      <span>{room.stats.roomEntered} kişi odaya girdi</span>
+      <span>{room.canAnnounceToLobby ? `${room.stats.inWaitingRoom ?? 0} kişi bekleme odasında` : `${room.stats.roomEntered} kişi odaya girdi`}</span>
       {remaining != null && <span>Kalan süre {formatLiveRemaining(remaining)}</span>}
       <button type="button" className={`adm-btn${manualStart ? ' adm-btn--approve' : ''}`} onClick={() => {
         if (manualStart) { setAction('start'); setReason(''); setError(null); }
         openOptions();
       }}>
-        {manualStart ? 'Etkinliği başlat' : 'Canlı oturum'}
+        {manualStart ? 'Etkinliği başlat' : room.canAnnounceToLobby ? 'Bekleme odası' : 'Canlı oturum'}
       </button>
     </div>;
   }
@@ -93,6 +113,15 @@ export default function AdminLiveWritingMonitor({ id, statusLabels, changed, eve
     {networkError && <p className="adm-live-error" role="alert">{networkError.message}</p>}
     {!room && !networkError && <div role="status">Canlı durum yükleniyor…</div>}
     {room && <>
+      {room.canAnnounceToLobby && <form className="adm-live-confirm" onSubmit={announce}>
+        <strong>{room.stats.inWaitingRoom ?? 0} kişi bekleme odasında</strong>
+        {room.lobbyAnnouncement && <p>Son duyuru · {room.lobbyAnnouncement.message}</p>}
+        <label>Bekleme odasına duyuru<textarea rows={2} maxLength={600} value={announcement} disabled={sendingAnnouncement}
+          onChange={event => { setAnnouncement(event.target.value); setSentTo(null); announcementId.current = null; }}/></label>
+        <button type="submit" className="adm-btn" disabled={sendingAnnouncement || !announcement.trim()}>Duyuruyu gönder</button>
+        {announcementError && <p className="adm-live-error" role="alert">{announcementError.message}</p>}
+        {sentTo !== null && <p role="status">{sentTo ? `Duyuru odaya eklendi. ${sentTo} kişiye bildirim gitti.` : 'Duyuru odaya eklendi.'}</p>}
+      </form>}
       {!room.enabled && <p className="adm-live-meta">Bu ortamda canlı yazı erişimi kapalı.</p>}
       {room.finalizedAt && <p className="adm-live-state">Teslim havuzu kesinleşti</p>}
       {room.rankingDisabled && <p className="adm-live-state">Puanlamasız etkinlik</p>}

@@ -62,8 +62,8 @@ it('keeps queued, offered, expired and postponed states distinct and validates o
   });
   expect(workshopLobbyView(withMember('waitlisted',{ approved:false }),+at).title).toBe('Oturum planlaması bekleniyor');
   expect(workshopLobbyView(withMember('waitlisted'),+at).title).toBe('Yedek listeye alındın');
-  expect(workshopLobbyView(withMember('offered'),+at).title).toBe('Yeni oturum teklifi');
-  expect(workshopLobbyView(withMember('expired'),+at).title).toBe('Katılım teklifi sona erdi');
+  expect(workshopLobbyView(withMember('offered'),+at).title).toBe('Başvurun alındı');
+  expect(workshopLobbyView(withMember('expired'),+at).title).toBe('Bu oturumda yerin yok');
   expect(workshopLobbyView(withMember('reserved',{status:'postponed'}),+at).title).toBe('Etkinlik ertelendi');
   expect(workshopNoticeEvent({ type:'live_writing_session', liveWritingEventId:'not-an-id' })).toBeUndefined();
   expect(workshopNoticeEvent({ type:'live_writing_session', liveWritingEventId:'000000000000000000000001' })).toBe('000000000000000000000001');
@@ -83,7 +83,7 @@ it('uses the authorized feed action and the times of the assigned session', () =
     withdrawnAt:null, confirmedAt:at.toISOString(), attendanceStatus:'on_time', waitlistPosition:null, joinCount:1,
     visibility:{text:'anonymous', feedback:'anonymous'}, leaderboardConsent:{ allowed:false, noticeVersion:2, changedAt:null } };
   expect(workshopFeedAction(announced)).toBe('Katılmak istiyorum');
-  expect(workshopFeedAction({ ...announced, action:'confirm', participation:{ ...member, status:'reserved' } })).toBe('Katılımı onayla');
+  expect(workshopFeedAction({ ...announced, action:'confirm', participation:{ ...member, status:'reserved' } })).toBe('Katılım durumum');
   expect(workshopFeedAction({ ...announced, action:null, participation:member, status:'approved', room:{ ...announced.room, open:true } })).toBe('Bekleme odasını aç');
   const assignedSession = { ...item.schedule, status:'writing', reviewMinutes:25, scheduleVersion:2 };
   expect(workshopFeedAction({ ...announced, action:null, participation:member, assignedSession })).toBe('Yazma oturumunu aç');

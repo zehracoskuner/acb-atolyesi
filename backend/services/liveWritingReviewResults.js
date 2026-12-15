@@ -5,7 +5,8 @@ import { activeReviewStatuses, LiveWritingResult as Result, LiveWritingResultVer
 import { fail, mutateEvent, publicEvents, readParticipationSnapshot, validRequestId } from './liveWritingParticipation.js';
 import { adoptLegacyReviewPool, createReviewAssignments, freezeReviewPool, pooledTexts } from './liveWritingReviewPool.js';
 import { canReview, lateFeedbackText, recordedReviews, regularFeedback, scoreRules } from './liveWritingReviews.js';
-import { liveEnabled, liveSetting, minute, refreshLiveEvent } from './liveWritingTimeline.js';
+import { liveEnabled, liveSetting, minute, refreshLiveEvent, workshopWritersOpened } from './liveWritingTimeline.js';
+import { workshopListDeadline } from './liveWritingSchedule.js';
 import { ensureEventNumber } from './liveWritingNumbers.js';
 import { awardKinds, syncAchievementRecords } from './liveWritingAchievementRecords.js';
 import { writeLiveWritingResultNotices } from './liveWritingResultNotices.js';
@@ -196,6 +197,10 @@ export async function finishAutomaticReviews(id, now) {
         !event.nextLiveActionAt || event.nextLiveActionAt > at) return;
     if (event.pilotReview && !event.reviewAsyncAt && event.reviewLiveEndsAt > at) {
       await LiveWritingEvent.updateOne({ _id: event._id }, { $set: { nextLiveActionAt: event.reviewLiveEndsAt } }, { session });
+      return;
+    }
+    if (!event.emptySessionCheckedAt && !await workshopWritersOpened(event, session)) {
+      await LiveWritingEvent.updateOne({ _id:event._id }, { $set:{ nextLiveActionAt:workshopListDeadline(event) } }, { session, timestamps:false });
       return;
     }
     const fields = {};

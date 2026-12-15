@@ -43,7 +43,7 @@ export const resultNoticeEvent = (notice: { type: string; liveWritingEventId?: s
 const hasPersonalResult = (kind?: string) => kind === 'meetup' || kind === 'contest';
 export const workshopHasResultLink = (event: { organizationKind?: string; status: string }) =>
   hasPersonalResult(event.organizationKind) && ['reviewing', 'review_paused', 'results_review', 'review_complete',
-    'results_published', 'completed', 'cancelled'].includes(event.status);
+    'results_published', 'completed'].includes(event.status);
 
 export function personalResultApi(request: Request, id: string) {
   const path = liveWritingEventPath(id);

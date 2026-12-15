@@ -16,11 +16,15 @@ export const eventBuckets = {
   drafts: { label: 'Taslak etkinlikler', statuses: ['draft'] },
   planned: { label: 'Planlanan etkinlikler', statuses: ['announced', 'registration_open', 'approval_pending', 'approved'] },
   active: { label: 'Aktif etkinlikler', statuses: ['gathering', 'writing', 'writing_paused', 'submission', 'reviewing', 'review_paused', 'review_complete', 'results_review', 'results_published'] },
-  completed: { label: 'Tamamlanan etkinlikler', statuses: ['completed'] },
+  completed: { label: 'Biten etkinlikler', statuses: ['completed'] },
+  postponed: { label: 'Ertelenen etkinlikler', statuses: ['postponed'] },
+  cancelled: { label: 'İptal edilenler', statuses: ['cancelled'] },
   closed: { label: 'Ertelenen ve iptal edilenler', statuses: ['postponed', 'cancelled'] },
 };
 
 export const liveWritingPath = '/live-writing-events';
+const closedWorkshops = new Set(['cancelled', 'review_complete', 'results_review', 'results_published', 'completed']);
+export const workshopHasClosed = status => closedWorkshops.has(status);
 
 export const participationLabels = {
   reserved: 'Kontenjanda', waitlisted: 'Yedek listede', offered: 'Yer teklif edildi',

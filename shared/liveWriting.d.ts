@@ -6,13 +6,14 @@ export const liveWritingStages: string[];
 export const liveCompletedStages: string[];
 export type LiveActionName = 'gather' | 'start' | 'pause' | 'resume' | 'extend' | 'unrank' | 'start_mode' | 'cancel' | 'reveal';
 export const liveActionLabels: Record<LiveActionName | 'announce' | 'approve' | 'postpone', string>;
-export const liveStatLabels: Record<'applications' | 'assigned' | 'awaitingReconfirmation' | 'roomEntered' | 'writingEligible' |
+export const liveStatLabels: Record<'applications' | 'assigned' | 'awaitingReconfirmation' | 'roomEntered' | 'inWaitingRoom' | 'writingEligible' |
   'confirmed' | 'attendance' | 'enteredWriting' | 'recentlyConnected' | 'early' | 'drafts' | 'timelyDrafts' | 'eligible' | 'invalid' | 'late' | 'recovery', string>;
 export type LiveTimeline = { id: string; name: string; status: string; startsAt: string; timeZone: string; serverTime: string; revision: number;
   writingMinutes: number; reviewMinutes: number; maxWords: number; writingStartedAt?: string; writingEndsAt?: string; submissionEndsAt?: string;
   pausedAt?: string | null; finalizedAt?: string; extendedMinutes: number; pausedMilliseconds: number; technicalNotice?:string; technicalEnd?:string };
 export type LiveAdminRoom = LiveTimeline & { enabled: boolean; mode: 'automatic' | 'manual'; rankingDisabled: boolean;
   exerciseRevealed?: boolean; lastDraftAt?: string | null;
+  canAnnounceToLobby?: boolean; lobbyAnnouncement?: {message:string;at:string};
   actions: LiveActionName[]; stats: Record<keyof typeof liveStatLabels, number> };
 export type LiveRoom = LiveTimeline & { organizationKind?: 'meetup' | 'contest'; seriesNumber?: number; eventNumber?: number;
   sessionNumber?: number; beta?: boolean; reviewAccess?: boolean; writer?: { writerId: string | null; revision: number }; exercise: null | { title: string; prompt: string; constraints: string; gain: string; category: string;

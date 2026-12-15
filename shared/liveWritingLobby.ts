@@ -1,5 +1,5 @@
 import { formatLiveRemaining, liveServerClock, pollLiveWriting } from './liveWriting.js';
-import { liveWritingEventPath, type Attendance, type ParticipationStatus, type RevealedExercise } from './liveWritingEvents.js';
+import { liveWritingEventPath, workshopHasClosed, type Attendance, type ParticipationStatus, type RevealedExercise } from './liveWritingEvents.js';
 import type { OrganizationKind } from './liveWritingOrganization.js';
 
 export type LobbyTime = { startsAt:string; timeZone:string; number?:number };
@@ -20,7 +20,8 @@ export type WorkshopLobby = {
   workshopRules?:string;
   publicationAllowed?:boolean;
   contestCommunityAllowed?:boolean;
-  technicalNotice?:string;
+  technicalNotice?:string; reviewAccess?:boolean; hasPersonalResult?:boolean;
+  lobbyAnnouncement?:{message:string;at:string};
   technicalEnd?:string;
 };
 type Connection = 'checking'|'ready'|'offline'|'reconnecting'|'unavailable'|'denied';
@@ -43,16 +44,12 @@ export function lobbyCountdown(time:number|null, deadline?:string|null) {
 export function workshopLobbyView(sample: WorkshopLobby, time: number | null) {
   const member = sample.participation;
   if (sample.status === 'cancelled') return { title:'Oturum iptal edildi', detail:'Bu oturum için beklemene gerek yok.' };
-  if (sample.status === 'postponed') return { title:'Etkinlik ertelendi', detail:'Yeni takvim geçerli. Katılım açıldığında yeniden onay vermen gerekebilir.' };
+  if (workshopHasClosed(sample.status)) return { title:'Oturum sona erdi',
+    detail:sample.hasPersonalResult ? 'Kişisel sonucun hazır.' : 'Oturumla ilgili gelişmeleri bildirimlerinden takip edebilirsin.' };
+  if (sample.status === 'postponed') return { title:'Etkinlik ertelendi', detail:'Yeni saat belli olduğunda duyuru alacaksın.' };
   if (member.status === 'withdrawn') return { title:'Katılım geri çekildi', detail:'Bu oturumda aktif katılımın bulunmuyor.' };
-  if (member.status === 'expired') return member.declined
-    ? { title:'Yeni saat reddedildi', detail:'Uygun bir oturum varsa yeni saat talep edebilirsin.' }
-    : { title:'Katılım teklifi sona erdi', detail:'Onay süresi doldu. Uygun bir oturum varsa yeni saat talep edebilirsin.' };
-  if (member.status === 'offered') return { title:'Yeni oturum teklifi', detail:'Katılımını kesinleştirmek için teklifi süresi içinde kabul et.' };
-  if (member.status === 'reserved' && member.canConfirm) return {
-    title:'Katılım onayı bekleniyor', detail:sample.previousSchedule ? 'Yeni saati kabul ederek katılımını yeniden onayla.' : 'Oturum için ayrılan yeri onayla.',
-  };
-  if (member.status === 'reserved' && sample.previousSchedule) return { title:'Yeni saatin belli', detail:'Saat sana uyuyorsa katılımını daha sonra buradan onaylayabilirsin.' };
+  if (member.status === 'expired') return { title:'Bu oturumda yerin yok', detail:'Uygun bir oturum varsa yeni saat talep edebilirsin.' };
+  if (member.status === 'offered' || member.status === 'reserved') return { title:'Başvurun alındı', detail:'Oturum bilgilerini burada görebilirsin.' };
   if (member.status === 'confirmed') {
     if (sample.room.writingAccess) {
       if (sample.status === 'writing') return { title:'Ortak yazma sürüyor', detail:'Yazma ekranından kalan süreyi ve taslağını görebilirsin.' };
@@ -66,9 +63,7 @@ export function workshopLobbyView(sample: WorkshopLobby, time: number | null) {
     }
     return { title:sample.automaticFlow ? 'Yerin hazır' : 'Katılım kesinleşti', detail:'Bekleme odası açıldığında giriş yapabilirsin.' };
   }
-  if (member.recentlyApplied || member.status === 'reserved') {
-    return { title:'Başvuru alındı', detail:'Katılımın onay adımından sonra kesinleşir.' };
-  }
+  if (member.recentlyApplied) return { title:'Başvuru alındı', detail:'Yer açılırsa sana haber vereceğiz.' };
   if (sample.approved) return { title:'Yedek listeye alındın', detail:'Oturum açılırsa katılım teklifi alabilirsin.' };
   return { title:'Oturum planlaması bekleniyor', detail:'Atama yapıldığında oturum saatin burada görünecek.' };
 }

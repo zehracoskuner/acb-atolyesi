@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { AppState, Switch, Text, View } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import { router, useFocusEffect } from 'expo-router';
-import { liveWritingParticipationApi, participationActions, type MemberAnnouncement,
+import { liveWritingParticipationApi, workshopHasClosed, type MemberAnnouncement,
   type ParticipationCommand, type ParticipationRequest } from '../../../shared/liveWritingEvents.js';
 import { liveWritingLeaderboardNotice, liveWritingPrivacyNotice, type LiveWritingVisibility } from '../../../shared/liveWritingPrivacy.js';
 import { constructiveReviewNotice, contestCommunityNotice, workshopBetaNotice, workshopPublicationNotice } from '../../../shared/liveWritingOrganization.js';
@@ -52,7 +52,7 @@ function WorkshopCard() {
   }, []));
   const resultNotice = supplement?.resultNotice;
   return <>
-    {announcements.map(item => <WorkshopSummary key={item.id} item={item}/>)}
+    {announcements.filter(item => !workshopHasClosed(item.status)).map(item => <WorkshopSummary key={item.id} item={item}/>)}
     {supplement?.contests?.map(contest => <View style={styles.card} key={contest.id}>
       <Text style={styles.label}>{contest.name} #{contest.number} · Oturum {contest.sessionNumber}</Text>
       <Text style={styles.text}>Topluluk değerlendirmesi başladı · {communityTimeRemaining(contest.endsAt)}</Text>
@@ -72,14 +72,12 @@ function WorkshopCard() {
       <TextAction title={`${supplement.highlight.name} #${supplement.highlight.eventNumber} · Öne çıkan metin`} onPress={() => setHighlightOpen(!highlightOpen)}/>
       {highlightOpen && <><Text style={styles.muted}>{supplement.highlight.username ?? 'Anonim yazar'}</Text><Text style={styles.text}>{supplement.highlight.text}</Text></>}
     </View>}
-    {supplement?.incident && <View style={styles.card}><Text style={styles.label}>{supplement.incident.name} #{supplement.incident.eventNumber} · Teknik açıklama</Text>
-      <Text style={styles.text}>{supplement.incident.technicalNotice.message}</Text></View>}
-    {resultNotice && <View style={styles.card}>
+    {resultNotice?.canOpen && <View style={styles.card}>
       <Text style={styles.text}>{resultNotice.name} #{resultNotice.eventNumber} · Oturum {resultNotice.sessionNumber ?? 1} tamamlandı.</Text>
       {resultNotice.canOpen && <TextAction title="Kişisel sonucunu aç" onPress={() => router.push(personalResultMobilePath(resultNotice._id))}/>}
     </View>}
     {recent && !announcements.some(item => item.id === recent || item.assignedSession?.id === recent) &&
-      <TextAction title="İptal edilen oturumun ayrıntıları" onPress={() => router.push(workshopMobilePath(recent))}/>}
+      <TextAction title="Oturumun iptal edildi" onPress={() => router.push(workshopMobilePath(recent))}/>}
   </>;
 }
 
@@ -127,7 +125,7 @@ function WorkshopApplicationCard({ item,onUpdate }: {item:MemberAnnouncement;onU
   const slot = item.assignedSession;
   const exercise = slot ? slot.exercise : item.exercise;
   const join = canApplyToWorkshop(item);
-  const notice = item.requiresPublicationConsent ? workshopPublicationNotice : liveWritingLeaderboardNotice;
+  const notice = item.requiresPublicationConsent || item.automaticFlow ? workshopPublicationNotice : liveWritingLeaderboardNotice;
   const alternatives = (item.sessions ?? []).filter(row => row.id !== slot?.id && ['approved','gathering'].includes(row.status));
   const run = (task: () => Promise<unknown>) => void action.run(async () => {
     await task();
@@ -138,8 +136,8 @@ function WorkshopApplicationCard({ item,onUpdate }: {item:MemberAnnouncement;onU
     const request: ParticipationRequest = { requestId: randomUUID(), scheduleVersion: applying ? item.scheduleVersion : slot?.scheduleVersion ?? item.scheduleVersion,
       ...(kind === 'confirm' && person?.offer && { offerVersion: person.offer.version }),
       ...(applying && { visibility, leaderboardConsent: consent,
-        ...(item.requiresPublicationConsent && { publicationNoticeVersion: notice.version }),
-        ...(constructive && { constructiveNoticeVersion: constructiveReviewNotice.version }),
+        ...((item.requiresPublicationConsent || (item.automaticFlow && consent)) && { publicationNoticeVersion: notice.version }),
+        ...((constructive || item.automaticFlow) && { constructiveNoticeVersion: constructiveReviewNotice.version }),
         ...(community && item.contestCommunityNoticeVersion && { contestCommunityVersion:contestCommunityNotice.version }) }) };
     run(() => endpoint.command(applying ? item.id : slot?.id ?? item.id, kind, request));
   };
@@ -158,8 +156,8 @@ function WorkshopApplicationCard({ item,onUpdate }: {item:MemberAnnouncement;onU
     {participationLabel && <Text style={styles.text}>{participationLabel}{slot && person?.status !== 'waitlisted' && ` · Oturum ${slot.number}`}</Text>}
     <View style={styles.row}>
       {person && <Button secondary title="Katılım durumum" onPress={() => router.push(workshopMobilePath(item.id))}/>}
-      {!join && item.action && <Button title={participationActions[item.action]} busy={action.busy} onPress={() => command('confirm')}/>}
-      {person?.canWithdraw && <Button secondary title="Başvuruyu geri çek" disabled={action.busy} onPress={() => command('withdraw')}/>}
+      {!workshopHasClosed(item.assignedSession?.status ?? item.status) && person?.canWithdraw &&
+        <Button secondary title="Başvuruyu geri çek" disabled={action.busy} onPress={() => command('withdraw')}/>}
       {!join && person?.leaderboardConsent.allowed && <Button secondary title="Yayım iznini geri çek" disabled={action.busy}
         onPress={() => run(() => endpoint.consent(slot?.id ?? item.id, false, item.publicationNoticeVersion))}/>}
     </View>
@@ -182,12 +180,13 @@ function WorkshopApplicationCard({ item,onUpdate }: {item:MemberAnnouncement;onU
           onPress={() => setVisibility(current => ({ ...current, [field]: value }))}/>)}</View>
       </View>)}
       <Agreement label={notice.label} value={consent} change={setConsent}/>
-      <Text style={styles.muted}>{notice.detail} {liveWritingPrivacyNotice}</Text>
-      {!!item.constructiveNoticeVersion && <Agreement label={constructiveReviewNotice.label} value={constructive} change={setConstructive}/>}
+      <Text style={styles.muted}>{item.automaticFlow ? 'Paylaşım isteğe bağlıdır. İznini daha sonra geri alabilirsin.' : notice.detail} {liveWritingPrivacyNotice}</Text>
+      {!!item.constructiveNoticeVersion && !item.automaticFlow && <Agreement label={constructiveReviewNotice.label} value={constructive} change={setConstructive}/>}
       {!!item.contestCommunityNoticeVersion && <><Agreement label={contestCommunityNotice.label} value={community} change={setCommunity}/>
         <Text style={styles.muted}>{contestCommunityNotice.detail}</Text></>}
-      <Button title="Başvuruyu gönder" busy={action.busy} disabled={(item.requiresPublicationConsent && !consent) ||
-        (!!item.constructiveNoticeVersion && !constructive)} onPress={() => command('join')}/>
+      {item.automaticFlow && <Text style={styles.muted}>Katılarak diğer yazarlara saygılı ve yapıcı geri bildirim vermeyi kabul edersin.</Text>}
+      <Button title={item.automaticFlow ? 'Katıl' : 'Başvuruyu gönder'} busy={action.busy} disabled={(item.requiresPublicationConsent && !consent) ||
+        (!!item.constructiveNoticeVersion && !item.automaticFlow && !constructive)} onPress={() => command('join')}/>
     </View>}
     <ErrorBox error={action.error}/>
   </View>;

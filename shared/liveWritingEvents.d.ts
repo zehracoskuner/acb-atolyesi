@@ -2,6 +2,7 @@ import type { LiveWritingLeaderboardConsent, LiveWritingVisibility } from './liv
 import type { OrganizationKind } from './liveWritingOrganization.js';
 
 export const liveWritingPath: '/live-writing-events';
+export function workshopHasClosed(status: string): boolean;
 export const eventTypes: Readonly<Record<'scored' | 'unscored', string>>;
 export const eventStatusLabels: Readonly<Record<string, string>>;
 export const eventBuckets: Readonly<Record<string, { label: string; statuses: string[] }>>;

@@ -1,3 +1,5 @@
+import { numberSettings } from '../config/liveWritingEvents.js';
+
 function invalid(message) {
   throw Object.assign(new Error(message), { status: 400 });
 }
@@ -72,6 +74,24 @@ export function requireFutureSchedule(schedule, now, previous) {
 
 const minute = 60_000;
 export const gatheringOpensAt = event => new Date(+event.startsAt - (event.settings.gatheringMinutes ?? 5) * minute);
+export const workshopLobbyPresenceSince = at => new Date(+at - 40_000);
+
+const liveDurationDefaults = ['writingMinutes', 'submissionGraceMinutes', 'reviewMinutes']
+  .map(key => [key, numberSettings[key].default]);
+const workshopCleanupDelay = 4 * 60 * minute;
+
+export function workshopListDeadline(event) {
+  const plannedEnd = +event.startsAt + liveDurationDefaults
+    .reduce((total, [key, fallback]) => total + (event.settings?.[key] ?? fallback) * minute, 0);
+  return new Date(Math.max(plannedEnd, +event.submissionEndsAt || 0, +event.reviewLiveEndsAt || 0) + workshopCleanupDelay);
+}
+
+export function workshopListDeadlineReached(at) {
+  const minutes = liveDurationDefaults.map(([key, fallback]) => ({ $ifNull: [`$settings.${key}`, fallback] }));
+  const plannedEnd = { $add: ['$startsAt', { $multiply: [{ $add: minutes }, minute] }] };
+  const lastLiveEnd = { $max: [plannedEnd, '$submissionEndsAt', '$reviewLiveEndsAt'] };
+  return { $expr: { $lte: [{ $add: [lastLiveEnd, workshopCleanupDelay] }, at] } };
+}
 export const gatheringClosesAt = event => new Date(+event.startsAt + (event.settings.lateJoinMinutes ?? 2) * minute);
 
 export function confirmationSchedule(event, input, now) {

@@ -176,7 +176,8 @@ it('runs 15 writers across two processes, reopens async reviews, and only publis
   expect((await ok(primary, `${eventPath}/pinned`, who)).reviews).toEqual([]);
   expect((await ok(primary, `${eventPath}/pinned`, guest)).resultNotice).toBeNull();
   await control(id, 'reviews', 'announce_results');
-  expect((await ok(primary, `${eventPath}/pinned`, guest)).resultNotice).toMatchObject({ _id: id });
+  expect((await ok(primary, `${eventPath}/pinned`, guest)).resultNotice).toBeNull();
+  expect((await ok(primary, `${eventPath}/pinned`, who)).resultNotice).toMatchObject({ _id:id, canOpen:true });
   expect(await ok(primary, `${adminPath}/${id}/reviews?view=groups`, admin)).toMatchObject({ pilotStats: {
     applied: 15, attended: 15, validTexts: 15, assigned: 15, finished: 15, returned: 1,
   } });

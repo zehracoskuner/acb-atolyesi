@@ -5,9 +5,9 @@ import {
   LiveWritingCommand as Command, LiveWritingInvitation as Invitation, LiveWritingParticipant as Participant,
 } from '../models/LiveWritingParticipation.js';
 import { lockActiveAccount } from './accountWrites.js';
-import { balancedLiveWritingGroups, eventBuckets } from '../../shared/liveWritingEvents.js';
+import { balancedLiveWritingGroups, eventBuckets, workshopHasClosed } from '../../shared/liveWritingEvents.js';
 import { constructiveReviewNotice, contestCommunityNotice } from '../../shared/liveWritingOrganization.js';
-import { gatheringClosesAt, gatheringOpensAt } from './liveWritingSchedule.js';
+import { gatheringClosesAt, gatheringOpensAt, workshopListDeadline } from './liveWritingSchedule.js';
 import { parseVisibility, readVisibility, sameVisibilityInput } from './liveWritingVisibility.js';
 import LiveWritingText from '../models/LiveWritingText.js';
 import { LiveWritingSubmissionGate, LiveWritingSubmissionReceipt } from '../models/LiveWritingSubmissionReceipt.js';
@@ -18,7 +18,7 @@ import { LiveWritingSequence, prepareEventNumbers } from './liveWritingNumbers.j
 import { prepareHistoricalAchievements } from './liveWritingAchievementRecords.js';
 import { leaderboardConsent, publicationNoticeVersion, readLeaderboardConsent } from './liveWritingVisibility.js';
 import { publicExercise } from './liveWritingCatalog.js';
-import { refreshLiveEvent } from './liveWritingTimeline.js';
+import { refreshLiveEvent, workshopAdoptsLegacyFlow } from './liveWritingTimeline.js';
 import { writeWorkshopNotice } from './liveWritingSessionNotices.js';
 import { activeOrganizationScope, isolatedLiveWritingTest, liveWritingEventsEnabled, liveWritingResultExtrasEnabled } from '../config/liveWritingEvents.js';
 import { matchesReleaseIndex } from './databaseRelease.js';
@@ -145,6 +145,9 @@ function registrationOpen(event, now) {
 function placementActive(event, now) {
   return ['announced', 'registration_open', 'approval_pending', ...roomStates].includes(event.status) && now < event.startsAt;
 }
+
+const canWithdrawFrom = (event, row, at) => placementActive(event, at) ||
+  (event.status === 'postponed' && at < event.startsAt) || pendingAssignedChange(event, row, at);
 
 function confirmedEvent(event) {
   return Boolean(event.approvedAt && roomStates.includes(event.status));
@@ -299,15 +302,12 @@ export async function ownParticipation(event, row, session, now, includeQueue = 
     ...(includeQueue && { waitlistPosition }), joinCount,
     canDecline: canDeclineSession(event, row, now),
     offer: status === 'offered' ? { expiresAt: offerExpiresAt, version: offerVersion } : null,
-    canWithdraw: status !== 'withdrawn' && (placementActive(event, now) ||
-      (event.status === 'postponed' && now < event.startsAt) || canLeaveCancelledSession(event, row) || pendingAssignedChange(event,row,now)),
+    canWithdraw: status !== 'withdrawn' && canWithdrawFrom(event, row, now),
     canConfirm: !event.automaticFlow && ((status === 'reserved' && canConfirm(event, now)) ||
       (status === 'offered' && confirmedEvent(event) && now < offerExpiresAt && now < event.startsAt)),
     confirmationDeadline: !event.automaticFlow && status === 'reserved' && confirmedEvent(event) ? event.confirmation?.closesAt ?? null : null,
   };
 }
-const canLeaveCancelledSession = (event, row) => !!event.organizationKind && event.status === 'cancelled' &&
-  !event.writingStartedAt && !row?.attendance?.at;
 
 export function announcement(event, stats, now, admin = false) {
   const { _id, name, shortDescription, description, startsAt, timeZone, status, type, publicCategory, publicLevel } = event;
@@ -349,6 +349,7 @@ export async function memberAnnouncement(event, user, session, now) {
   const series = event.parentEvent ?? event._id;
   const filter = { ...eventRows(event), user };
   const row = user ? await Participant.findOne(event.organizationKind && !event.parentEvent ? { seriesEvent: series, user } : filter).session(session).lean() : null;
+  if (workshopHasClosed(event.status) && (!row || row.status === 'withdrawn')) throw missing();
   const assigned = row && String(row.event) !== String(event._id)
     ? await LiveWritingEvent.findById(row.event).select('-scoring -history').session(session).lean() : event;
   const participation = await ownParticipation(assigned ?? event, row, session, now);
@@ -358,7 +359,7 @@ export async function memberAnnouncement(event, user, session, now) {
   const priority = event.priorityUntil > now;
   const invited = !!user && !!event.followUpFrom && !!await Invitation.exists(filter).session(session);
   const item = announcement(event, { activeApplications }, now);
-  if ((event.parentEvent || event.sessionSequence > 1) && !(row?.status === 'confirmed' && String(row.event) === String(event._id))) {
+  if (workshopHasClosed(event.status) || ((event.parentEvent || event.sessionSequence > 1) && !(row?.status === 'confirmed' && String(row.event) === String(event._id)))) {
     item.exercise = null;
   }
   const canJoin = !event.parentEvent && item.registration.open && (!priority || invited) && (!participation || participation.status === 'withdrawn');
@@ -371,7 +372,8 @@ export async function memberAnnouncement(event, user, session, now) {
   const slot = value => ({ id: String(value._id), number: value.sessionNumber ?? 1, startsAt: value.startsAt,
     timeZone: value.timeZone, status: value.status, writingMinutes: value.settings.writingMinutes, reviewMinutes: value.settings.reviewMinutes });
   return { ...item, ...(row && assigned && { assignedSession: { ...slot(assigned), scheduleVersion: scheduleVersion(assigned),
-    exercise: row.status === 'confirmed' || (!assigned.parentEvent && !(assigned.sessionSequence > 1)) ? publicExercise(assigned) : null } }),
+    exercise: !workshopHasClosed(assigned.status) && (row.status === 'confirmed' || (!assigned.parentEvent && !(assigned.sessionSequence > 1)))
+      ? publicExercise(assigned) : null } }),
     sessions: [slot(event), ...sessions.map(slot)], participation, action, priorityInvitation: invited };
 }
 
@@ -389,8 +391,11 @@ export async function listAnnouncements(user, now = new Date(), page = 1) {
   for (const row of rows.slice(0, limit)) {
     try {
       await refreshLiveEvent(String(row._id), now);
-      items.push(await readParticipationSnapshot(String(row._id), (event, session, at) => memberAnnouncement(event, user, session, at),
-        { scope: publicEvents, project: '-scoring -history', now }));
+      const item = await readParticipationSnapshot(String(row._id), (event, session, at) =>
+        workshopHasClosed(event.status) || (event.organizationKind && at >= workshopListDeadline(event))
+          ? null : memberAnnouncement(event, user, session, at),
+      { scope: publicEvents, project: '-scoring -history', now });
+      if (item) items.push(item);
     } catch (error) {
       if (error.status !== 404) throw error;
     }
@@ -425,9 +430,8 @@ async function join(event, filter, row, session, now, visibility, consent, commu
 }
 
 async function applyCommand(event, action, body, filter, row, session, now, visibility, consent) {
-  const cancelledWithdrawal = action === 'withdraw' && canLeaveCancelledSession(event, row);
   const assignedDraftChange = ['withdraw','decline-session'].includes(action) && pendingAssignedChange(event,row,now);
-  if (['cancelled', 'draft'].includes(event.status) && !cancelledWithdrawal && !assignedDraftChange) throw fail(409, 'Etkinlik katılıma kapalı.');
+  if (workshopHasClosed(event.status) || (event.status === 'draft' && !assignedDraftChange)) throw fail(409, 'Etkinlik katılıma kapalı.');
   if (action === 'join') return join(event, filter, row, session, now, visibility, consent, body.contestCommunityVersion);
   if (action === 'decline-session') {
     if (row?.declinedSessionAt && row.status === 'expired') return false;
@@ -438,7 +442,7 @@ async function applyCommand(event, action, body, filter, row, session, now, visi
   }
   if (action === 'withdraw') {
     if (!row || row.status === 'withdrawn') return false;
-    if (!cancelledWithdrawal && !assignedDraftChange && !placementActive(event, now) && !(event.status === 'postponed' && now < event.startsAt)) {
+    if (!canWithdrawFrom(event, row, now)) {
       throw fail(409, 'Etkinlik başladıktan sonra katılım isteği geri çekilemez.');
     }
     await Participant.updateOne(filter, { $set: { status: 'withdrawn', statusChangedAt: now, withdrawnAt: now },
@@ -479,6 +483,7 @@ export async function participantCommand(id, user, action, body, now) {
     throw fail(400, 'Yapıcı değerlendirme onayı geçersiz.');
   }
   const requestId = body.requestId.toLowerCase();
+  if (workshopAdoptsLegacyFlow()) await refreshLiveEvent(id, now);
   return mutateEvent(id, async (event, session, at) => {
     if (body.contestCommunityVersion !== undefined && (action !== 'join' || !event.contestPolicy || body.contestCommunityVersion !== contestCommunityNotice.version)) {
       throw fail(400, 'Topluluk değerlendirmesi izni geçersiz.');

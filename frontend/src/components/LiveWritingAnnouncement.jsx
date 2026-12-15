@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, CalendarDays } from 'lucide-react';
 import { apiGet, apiPatch, apiPost } from '../lib/api';
 import { useSession } from '../lib/session';
-import { liveWritingParticipationApi, participationActions } from '../../../shared/liveWritingEvents.js';
+import { liveWritingParticipationApi, workshopHasClosed } from '../../../shared/liveWritingEvents.js';
 import { liveWritingLeaderboardNotice, liveWritingPrivacyNotice } from '../../../shared/liveWritingPrivacy.js';
 import { constructiveReviewNotice, contestCommunityNotice, workshopBetaNotice, workshopPublicationNotice } from '../../../shared/liveWritingOrganization.js';
 import { communityTimeRemaining } from '../../../shared/liveWritingEvaluationClient.ts';
@@ -57,7 +57,6 @@ function WorkshopAnnouncement({ account }) {
   const [reviews, setReviews] = useState([]);
   const [resultNotice, setResultNotice] = useState(null);
   const [highlight, setHighlight] = useState(null);
-  const [incident, setIncident] = useState(null);
   const [contests,setContests] = useState([]);
   const [contestResult,setContestResult] = useState(null);
   useEffect(() => {
@@ -66,7 +65,7 @@ function WorkshopAnnouncement({ account }) {
     const refresh = async () => {
       const request = ++latest;
       try {
-        const { item, announcements, recentParticipationId, reviews, resultNotice, highlight, incident, contests, contestResult } = await endpoint.pinned(true);
+        const { item, announcements, recentParticipationId, reviews, resultNotice, highlight, contests, contestResult } = await endpoint.pinned(true);
         let cards = announcements ?? (item ? [item] : []);
         if (!announcements && account) {
           // Older backends return just the featured item from /pinned.
@@ -75,12 +74,12 @@ function WorkshopAnnouncement({ account }) {
         }
         if (!active || request !== latest) return;
         setAnnouncements(cards); setRecent(recentParticipationId); setReviews(reviews ?? []);
-        setResultNotice(resultNotice); setHighlight(highlight); setIncident(incident);
+        setResultNotice(resultNotice); setHighlight(highlight);
         setContests(contests ?? []); setContestResult(contestResult);
       } catch {
         if (!active || request !== latest) return;
         setAnnouncements([]); setRecent(null); setReviews([]); setResultNotice(null);
-        setHighlight(null); setIncident(null); setContests([]); setContestResult(null);
+        setHighlight(null); setContests([]); setContestResult(null);
       }
     };
     refresh();
@@ -106,16 +105,14 @@ function WorkshopAnnouncement({ account }) {
     {highlight && <details className="live-feed-event"><summary>{highlight.name} #{highlight.eventNumber} · Öne çıkan metin</summary>
       <p>{highlight.username ?? 'Anonim yazar'}</p><p style={{ whiteSpace:'pre-wrap' }}>{highlight.text}</p>
     </details>}
-    {incident && <section className="live-feed-event"><h3>{incident.name} #{incident.eventNumber} · Teknik açıklama</h3>
-      <p style={{ whiteSpace:'pre-wrap' }}>{incident.technicalNotice.message}</p></section>}
-    {resultNotice && <p className="live-feed-event">{resultNotice.name} #{resultNotice.eventNumber} · Oturum {resultNotice.sessionNumber ?? 1} tamamlandı.
+    {resultNotice?.canOpen && <p className="live-feed-event">{resultNotice.name} #{resultNotice.eventNumber} · Oturum {resultNotice.sessionNumber ?? 1} tamamlandı.
       {resultNotice.canOpen && <> <Link to={personalResultWebPath(resultNotice._id)}>Kişisel sonucunu aç</Link></>}</p>}
   </>;
   return <>
-    {announcements.map(item => <WorkshopSummary key={item.id} item={item}/>)}
+    {announcements.filter(item => !workshopHasClosed(item.status)).map(item => <WorkshopSummary key={item.id} item={item}/>)}
     {links}
     {recent && !announcements.some(item => item.id === recent || item.assignedSession?.id === recent) &&
-      <Link to={workshopWebPath(recent)}>İptal edilen oturumun ayrıntıları</Link>}
+      <Link to={workshopWebPath(recent)}>Oturumun iptal edildi</Link>}
   </>;
 }
 
@@ -171,6 +168,7 @@ function WorkshopAnnouncementCard({ item, onUpdate }) {
   const person = item.participation;
   const participationLabel = workshopApplicationLabel(item);
   const slot = item.assignedSession;
+  const closed = workshopHasClosed(slot?.status ?? item.status);
   const exercise = slot ? slot.exercise : item.exercise;
   const join = canApplyToWorkshop(item);
   const notice = item.requiresPublicationConsent || item.automaticFlow ? workshopPublicationNotice : liveWritingLeaderboardNotice;
@@ -206,8 +204,7 @@ function WorkshopAnnouncementCard({ item, onUpdate }) {
     {participationLabel && <p className="live-feed-status">{participationLabel}{slot && person.status !== 'waitlisted' && ` · Oturum ${slot.number}`}</p>}
     <div className="live-feed-actions">
       {person && <Link to={workshopWebPath(item.id)}>Katılım durumum</Link>}
-      {!join && item.action && <button type="button" disabled={busy} onClick={() => command('confirm')}>{participationActions[item.action]}</button>}
-      {!join && person?.canWithdraw && <button type="button" disabled={busy} onClick={() => command('withdraw')}>Başvuruyu geri çek</button>}
+      {!closed && !join && person?.canWithdraw && <button type="button" disabled={busy} onClick={() => command('withdraw')}>Başvuruyu geri çek</button>}
       {!join && person?.leaderboardConsent?.allowed && <button type="button" disabled={busy} onClick={() => void run(() =>
         endpoint.consent(slot?.id ?? item.id,false,item.publicationNoticeVersion))}>Yayım iznini geri çek</button>}
     </div>

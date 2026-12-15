@@ -16,7 +16,7 @@ export const liveActionLabels = {
 
 export const liveStatLabels = {
   applications: 'Oturumdaki başvurular', assigned: 'Oturuma atanan', awaitingReconfirmation: 'Yeniden onay bekleyen',
-  roomEntered: 'Bekleme odasına giriş', writingEligible: 'Yazmaya geçmeye uygun',
+  roomEntered: 'Bekleme odasına giriş', inWaitingRoom: 'Şu an bekleme odasında', writingEligible: 'Yazmaya geçmeye uygun',
   confirmed: 'Kesin katılım', attendance: 'Yoklama', enteredWriting: 'Yazmaya giriş',
   recentlyConnected: 'Son 30 sn içinde görülen', early: 'Erken teslim',
   drafts: 'Sunucuda taslağı olan', timelyDrafts: 'Zamanında geçerli taslak', eligible: 'Geçerli nihai teslim',

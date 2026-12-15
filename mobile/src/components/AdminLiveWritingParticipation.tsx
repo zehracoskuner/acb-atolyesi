@@ -43,8 +43,8 @@ export function MobileParticipationOverview({ item, catalog }: { item: LiveEvent
       <Text style={styles.text}>{preview.approved ? 'Etkinlik kesinleşti' : 'Yönetici onayı bekleniyor'} · {preview.registration.open ? 'Başvuru açık' : 'Başvuru kapalı'}</Text>
       <Text style={styles.text}>Son başvuru · {date(preview.registration.closesAt)}</Text>
       {preview.registration.priorityUntil && <Text style={styles.text}>Öncelikli davet süresi · {date(preview.registration.priorityUntil)}</Text>}
-      <Text style={styles.text}>Kesin katılım doğrulaması · {date(preview.confirmation.opensAt)} – {date(preview.confirmation.closesAt)}</Text>
-      <Text style={styles.text}>Yer teklifi süresi · {preview.confirmation.offerMinutes ?? '—'} dk</Text>
+      {!item.automaticFlow && <><Text style={styles.text}>Kesin katılım doğrulaması · {date(preview.confirmation.opensAt)} – {date(preview.confirmation.closesAt)}</Text>
+        <Text style={styles.text}>Yer teklifi süresi · {preview.confirmation.offerMinutes ?? '—'} dk</Text></>}
       <Button secondary disabled title={participationActions[preview.registration.full ? 'join_waitlist' : 'join']} onPress={() => {}}/>
     </View>
   </>;
@@ -100,7 +100,7 @@ export function MobileParticipationControls({ item, refresh, followUp, saved }: 
         offerMinutes: 'Yer teklifi (dk)', priorityMinutes: 'Öncelikli davet (dk)',
       } : {};
   const controls: ParticipationAdminAction[] = [
-    ...(item.canManageParticipation ? liveParticipationSettings : []),
+    ...(item.canManageParticipation ? liveParticipationSettings.filter(action => !item.automaticFlow || action !== 'confirmation') : []),
     ...(item.followUpFrom && item.status === 'draft' ? ['prepare_invitations' as const] : []),
   ];
   return <View style={styles.card}>
@@ -122,10 +122,10 @@ export function MobileParticipationControls({ item, refresh, followUp, saved }: 
           placeholder={numeric ? undefined : 'YYYY-AA-GG SS:DD'} editable={!work.busy}
           onChangeText={value => setForm(current => ({ ...current, [field]: value }))}/>;
       })}
-      <Field label="İşlem gerekçesi" value={reason} onChangeText={setReason} maxLength={500} multiline editable={!work.busy}/>
+      {(!item.automaticFlow || action === 'prepare_invitations') && <Field label="İşlem gerekçesi" value={reason} onChangeText={setReason} maxLength={500} multiline editable={!work.busy}/>}
       <View style={styles.row}>
         <Button secondary title="Vazgeç" disabled={work.busy} onPress={() => setAction(undefined)}/>
-        <Button title="İşlemi onayla" disabled={!reason.trim()} busy={work.busy} onPress={() => void work.run(async () => {
+        <Button title="İşlemi onayla" disabled={(!item.automaticFlow || action === 'prepare_invitations') && !reason.trim()} busy={work.busy} onPress={() => void work.run(async () => {
           const endpoint = action === 'prepare_invitations' ? 'invitations' : 'participation';
           await api(`${mobileLiveEventsPath}/${item._id}/${endpoint}`, 'POST', liveParticipationBody(action, item.revision, reason, form));
           await saved(item._id);

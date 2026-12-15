@@ -5,7 +5,7 @@ import {
 } from '../services/liveWritingEvents.js';
 import {
   booleanSettings, contestCapacity, contestLimits, contestTournamentEnabled, defaultTimeZone, eventBuckets, eventStatusLabels, eventTypes, initialTotalCapacity,
-  liveWritingEventsEnabled, numberSettings, recommendedAttendance, requireLiveWritingAdministration, requireLiveWritingEventsEnabled, requireLiveWritingResultExtras, scoringV1,
+  liveWritingAdministrationEnabled, liveWritingEventsEnabled, numberSettings, recommendedAttendance, requireLiveWritingAdministration, requireLiveWritingEventsEnabled, requireLiveWritingResultExtras, scoringV1,
 } from '../config/liveWritingEvents.js';
 import { readCatalog } from '../services/liveWritingCatalog.js';
 import { liveWritingHandler as handle, pageNumber } from './liveWritingEvents.js';
@@ -24,7 +24,7 @@ import { deleteBackedUpWorkshop, downloadDeletionBackup } from '../services/live
 import { changeEventModerator, readEventModerators, readLiveWritingModeration, updateLiveWritingCase } from '../services/liveWritingEventModeration.js';
 import { createWorkshopSession, readWorkshopSessions, transferWorkshopSession } from '../services/liveWritingSessions.js';
 import { manageWorkshopIncident } from '../services/liveWritingWorks.js';
-import { sendWorkshopSessionNotice } from '../services/liveWritingSessionNotices.js';
+import { announceToWorkshopLobby, sendWorkshopSessionNotice } from '../services/liveWritingSessionNotices.js';
 import { extendMeetupBetaTarget, readMeetupBetaPolicy } from '../services/liveWritingMeetupBeta.js';
 import { resultThemeInventory } from '../../shared/liveWritingResultThemes.js';
 import { requireManagedWorkshopStorage } from '../services/liveWritingParticipation.js';
@@ -36,7 +36,7 @@ router.use((_req, res, next) => {
   next();
 });
 router.get('/catalog', handle(async (_req, res) => {
-  res.json({ ...readCatalog(), memberAccessEnabled:liveWritingEventsEnabled(), defaultTimeZone, eventBuckets, eventStatusLabels, eventTypes, numberSettings, booleanSettings,
+  res.json({ ...readCatalog(), adminAccessEnabled:liveWritingAdministrationEnabled(), memberAccessEnabled:liveWritingEventsEnabled(), defaultTimeZone, eventBuckets, eventStatusLabels, eventTypes, numberSettings, booleanSettings,
     recommendedAttendance, initialTotalCapacity, scoring: scoringV1,
     ...(contestTournamentEnabled() && { tournament:{ capacity:contestCapacity, limits:contestLimits } }) });
 }));
@@ -62,6 +62,8 @@ router.post('/:id/sessions/transfer', requireLiveWritingEventsEnabled, handle(as
   res.json(await transferWorkshopSession(req.params.id,req.user.id,req.body))));
 router.post('/:id/session-notices', requireLiveWritingEventsEnabled, handle(async (req,res) =>
   res.json(await sendWorkshopSessionNotice(req.params.id,req.user.id,req.body))));
+router.post('/:id/lobby-announcement', requireLiveWritingEventsEnabled, handle(async (req, res) =>
+  res.json(await announceToWorkshopLobby(req.params.id, req.user.id, req.body))));
 router.get('/:id/archive/download', requireLiveWritingEventsEnabled, handle(downloadLiveWritingArchive));
 router.get('/:id/deletion-backup', handle(downloadDeletionBackup));
 router.post('/:id/purge', handle(async (req, res) => {

@@ -41,7 +41,8 @@ export const publishedResultsScope = {
 export function resultsArePublished(event) {
   return (!event.contestPolicy || contestTournamentEnabled()) && ['results_published', 'completed'].includes(event.status) && !!event.reviewsFinalizedAt &&
     !!event.resultsPublication?.publishedAt && (!!event.resultsPublication?.publishedBy ||
-      (event.organizationKind === 'meetup' && event.pilotReview === true && event.resultsPublication.automatic === true));
+      (event.resultsPublication.automatic === true && (event.automaticFlow === true ||
+        (event.organizationKind === 'meetup' && event.pilotReview === true))));
 }
 
 export function currentOfficialPublication(event) {

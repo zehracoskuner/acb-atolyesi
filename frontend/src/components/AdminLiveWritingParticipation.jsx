@@ -38,8 +38,8 @@ export function ParticipationOverview({ item, catalog }) {
         {preview.registration.priorityUntil && <p>Öncelikli davet süresi · {date(preview.registration.priorityUntil, timeZone)}</p>}
         <button type="button" className="adm-btn" disabled>{participationActions[preview.registration.full ? 'join_waitlist' : 'join']}</button>
       </article>
-      <p>Kesin katılım doğrulaması · {date(preview.confirmation.opensAt, timeZone)} – {date(preview.confirmation.closesAt, timeZone)}</p>
-      <p>Yedek teklifinin süresi · {preview.confirmation.offerMinutes ?? '—'} dk</p>
+      {!item.automaticFlow && <><p>Kesin katılım doğrulaması · {date(preview.confirmation.opensAt, timeZone)} – {date(preview.confirmation.closesAt, timeZone)}</p>
+        <p>Yedek teklifinin süresi · {preview.confirmation.offerMinutes ?? '—'} dk</p></>}
     </section>
   </>;
 }
@@ -127,7 +127,7 @@ export function ParticipationControls({ item, maxCapacity, followUp, submit, ref
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const controls = [
-    ...(item.canManageParticipation ? liveParticipationSettings : []),
+    ...(item.canManageParticipation ? liveParticipationSettings.filter(action => !item.automaticFlow || action !== 'confirmation') : []),
     ...(item.followUpFrom && item.status === 'draft' ? ['prepare_invitations'] : []),
   ];
   return <section className="adm-live-card">
@@ -159,11 +159,12 @@ export function ParticipationControls({ item, maxCapacity, followUp, submit, ref
       <h3>{participationAdminActions[action]}</h3>
       <fieldset className="adm-live-form-body" disabled={busy}>
         <AdminParticipationActionFields action={action} item={item} fields={fields} setFields={setFields} maxCapacity={maxCapacity} />
-        <label>İşlem gerekçesi<textarea value={reason} maxLength={500} required rows={2} onChange={event => setReason(event.target.value)} /></label>
+        {(!item.automaticFlow || action === 'prepare_invitations') && <label>İşlem gerekçesi<textarea value={reason} maxLength={500}
+          required rows={2} onChange={event => setReason(event.target.value)} /></label>}
       </fieldset>
       <div className="adm-btn-row">
         <button type="button" className="adm-btn" disabled={busy} onClick={() => setAction('')}>Vazgeç</button>
-        <button type="submit" className="adm-btn adm-btn--approve" disabled={busy || !reason.trim()}>İşlemi onayla</button>
+        <button type="submit" className="adm-btn adm-btn--approve" disabled={busy || ((!item.automaticFlow || action === 'prepare_invitations') && !reason.trim())}>İşlemi onayla</button>
       </div>
     </form>}
     {error && <p className="adm-live-error" role="alert">{error.message}</p>}

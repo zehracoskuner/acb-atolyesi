@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
+import { randomUUID } from 'expo-crypto';
 import { AppState, Text, View } from 'react-native';
 import { formatLiveRemaining, isCurrentLiveSample, liveActionLabels, liveRemaining, liveServerClock, liveStatLabels, liveWritingStages, pollLiveWriting,
   type LiveActionName, type LiveAdminRoom } from '../../../shared/liveWriting.js';
@@ -26,6 +27,10 @@ export default function AdminLiveWritingMonitor({ id, statusLabels, changed, eve
   const [minutes, setMinutes] = useState('5');
   const [showStats, setShowStats] = useState(false);
   const save = useAdminAction();
+  const announce = useAdminAction();
+  const [announcement, setAnnouncement] = useState('');
+  const [sentTo, setSentTo] = useState<number>();
+  const announcementId = useRef<string>(undefined);
   const refresh = useRef<() => Promise<void>>(undefined);
   const previous = useRef<LiveAdminRoom>(undefined);
   const lastStatus = useRef(eventStatus);
@@ -80,10 +85,11 @@ export default function AdminLiveWritingMonitor({ id, statusLabels, changed, eve
   if (!showOptions) {
     if (!showSummary || !room?.enabled) return null;
     const manualStart = room.mode === 'manual' && room.actions.includes('start');
-    if (!liveWritingStages.includes(room.status) && !manualStart) return null;
+    if (!liveWritingStages.includes(room.status) && !manualStart && !room.canAnnounceToLobby) return null;
     return <View style={styles.row}>
-      <Text style={styles.muted}>{room.stats.roomEntered} kişi odaya girdi{remaining != null && ` · Kalan süre ${formatLiveRemaining(remaining)}`}</Text>
-      <Button secondary title={manualStart ? 'Etkinliği başlat' : 'Canlı oturum'} onPress={() => {
+      <Text style={styles.muted}>{room.canAnnounceToLobby ? `${room.stats.inWaitingRoom ?? 0} kişi bekleme odasında` : `${room.stats.roomEntered} kişi odaya girdi`}
+        {remaining != null && ` · Kalan süre ${formatLiveRemaining(remaining)}`}</Text>
+      <Button secondary title={manualStart ? 'Etkinliği başlat' : room.canAnnounceToLobby ? 'Bekleme odası' : 'Canlı oturum'} onPress={() => {
         if (manualStart) { setAction('start'); setReason(''); }
         openOptions();
       }}/>
@@ -96,6 +102,22 @@ export default function AdminLiveWritingMonitor({ id, statusLabels, changed, eve
     {!!networkError && <AdminRefresh onPress={() => void refresh.current?.()}/>}
     <ErrorBox error={networkError}/>
     {room && <>
+      {room.canAnnounceToLobby && <View style={styles.card}>
+        <Text style={styles.text}>{room.stats.inWaitingRoom ?? 0} kişi bekleme odasında</Text>
+        {room.lobbyAnnouncement && <Text style={styles.muted}>Son duyuru · {room.lobbyAnnouncement.message}</Text>}
+        <Field label="Bekleme odasına duyuru" value={announcement} maxLength={600} multiline editable={!announce.busy}
+          onChangeText={text => { setAnnouncement(text); setSentTo(undefined); announcementId.current = undefined; }}/>
+        <Button title="Duyuruyu gönder" busy={announce.busy} disabled={!announcement.trim()} onPress={() => void announce.run(async () => {
+          announcementId.current ??= randomUUID();
+          const { count } = await api<{count:number}>(`${mobileLiveEventsPath}/${id}/lobby-announcement`, 'POST', {
+            message:announcement, requestId:announcementId.current,
+          });
+          setAnnouncement(''); setSentTo(count); announcementId.current = undefined;
+          void refresh.current?.();
+        })}/>
+        {sentTo !== undefined && <Text accessibilityLiveRegion="polite" style={styles.muted}>{sentTo ? `Duyuru odaya eklendi. ${sentTo} kişiye bildirim gitti.` : 'Duyuru odaya eklendi.'}</Text>}
+        <ErrorBox error={announce.error}/>
+      </View>}
       {!room.enabled && <Text style={styles.muted}>Bu ortamda canlı yazı erişimi kapalı.</Text>}
       <Text style={styles.muted}>{room.stats.roomEntered} kişi odaya girdi{remaining != null && ` · Kalan süre ${formatLiveRemaining(remaining)}`}</Text>
       {!action && <View style={styles.row}>{room.actions.map(key => <Button key={key} secondary disabled={save.busy || Boolean(networkError)}

@@ -1,15 +1,17 @@
 import LiveWritingEvent from '../models/LiveWritingEvent.js';
 import LiveWritingText from '../models/LiveWritingText.js';
 import { activeOrganizationScope, contestTournamentEnabled, liveWritingContestEnabled, liveWritingEventsEnabled, numberSettings } from '../config/liveWritingEvents.js';
-import { gatheringOpensAt } from './liveWritingSchedule.js';
+import { gatheringOpensAt, workshopListDeadline, workshopListDeadlineReached } from './liveWritingSchedule.js';
 import mongoose from 'mongoose';
 import { adoptLegacyReviewPool, freezeReviewPool } from './liveWritingReviewPool.js';
 import { activeReviewStatuses, LiveWritingReview as Review } from '../models/LiveWritingReview.js';
-import { lockEvent, queueLiveEventWrite } from './liveWritingParticipation.js';
+import { LiveWritingParticipant as Participant } from '../models/LiveWritingParticipation.js';
+import { lockEvent, mutateEvent, queueLiveEventWrite, reconcileSeats } from './liveWritingParticipation.js';
 import { settleLiveSubmissions } from './liveWritingSubmission.js';
 import { effectiveExerciseReveal, randomWorkshopExercise } from './liveWritingCatalog.js';
 import { processPilotStartNotices, processWorkshopAnnouncements, writeWorkshopPhaseNotice } from './liveWritingSessionNotices.js';
 import { evaluatePilotClosure, finishAutomaticReviews, openPilotReview } from './liveWritingReviewResults.js';
+import { lockMeetupBetaChange } from './liveWritingMeetupBeta.js';
 
 export const liveError = (status, message) => Object.assign(new Error(message), { status });
 export const liveConflict = () => liveError(409, 'Etkinlik veya taslak değişti. Güncel bilgileri alıp yeniden deneyin.');
@@ -34,6 +36,52 @@ const canReveal = event => event.announcedAt && event.exercise && !event.exercis
   ['announced','registration_open','approved','gathering'].includes(event.status);
 const startReady = event => (!event.organizationKind || event.exercise) &&
   (event.exerciseReveal?.mode !== 'manual' || event.exerciseRevealedAt);
+const awaitingWriting = ['announced', 'registration_open', 'approval_pending', 'approved', 'gathering', 'postponed'];
+const unopenedSession = event => event.automaticFlow && event.writingStartedAt && !event.emptySessionCheckedAt && event.status !== 'cancelled';
+export const workshopAdoptsLegacyFlow = () => process.env.NODE_ENV === 'production' || Boolean(process.env.RAILWAY_ENVIRONMENT_ID) ||
+  process.env.LIVE_WRITING_ADOPT_LEGACY === 'true';
+const canAdoptLegacy = (event, at) => workshopAdoptsLegacyFlow() && event.organizationKind && !event.automaticFlow &&
+  event.announcedAt && !event.writingStartedAt && event.startsAt > at && awaitingWriting.includes(event.status);
+
+async function adoptLegacyWorkshop(id, now) {
+  await mutateEvent(id, async (event, session, at) => {
+    if (!canAdoptLegacy(event, at)) return;
+    const fields = {
+      automaticFlow:true, approvedAt:event.approvedAt ?? at,
+      status:event.status === 'gathering' ? 'gathering' : 'approved', reconcileAt:null,
+      ...((!event.exerciseRevealedAt && liveStartMode(event) !== 'manual') && { exerciseReveal:{ mode:'start' } }),
+      ...(event.registrationClosesAt > at && { registrationClosesAt:new Date(+event.startsAt - minute) }),
+    };
+    const current = { ...event, ...fields };
+    await Participant.updateMany({ event:event._id, status:{ $in:['reserved','offered'] } }, {
+      $set:{ status:'confirmed', confirmedAt:at, statusChangedAt:at }, $unset:{ offerExpiresAt:1 },
+    }, { session });
+    await reconcileSeats(current, session, at);
+    await LiveWritingEvent.updateOne(eventFilter(event), {
+      $set:{ ...fields, nextLiveActionAt:nextLiveAction(current) ?? null }, $inc:{ revision:1 },
+      $push:{ history:{ action:'automatic_flow', at, from:event.status, to:fields.status } },
+    }, { session });
+  }, { now });
+  return loadLiveEvent(id);
+}
+
+export async function workshopWritersOpened(event, session) {
+  return !!(await Participant.exists({ event:event._id, enteredWritingAt:{ $type:'date' } }).session(session) ||
+    await LiveWritingText.exists({ event:event._id }).session(session));
+}
+
+async function verifyWorkshopOpened(id, now) {
+  await mutateEvent(id, async (event, session, at) => {
+    if (!unopenedSession(event) || at < workshopListDeadline(event)) return;
+    if (await workshopWritersOpened(event, session)) {
+      await LiveWritingEvent.updateOne(eventFilter(event), { $set:{ emptySessionCheckedAt:at } }, { session, timestamps:false });
+      return;
+    }
+    await applyChange(event, { fields:{ status:'cancelled', emptySessionCheckedAt:at, registrationClosedAt:at, reconcileAt:null,
+      pilotResultNoticeAt:null }, action:'cancelled', at, reason:'Yazı ekranını açan katılımcı olmadı.' }, session);
+  }, { now });
+  return loadLiveEvent(id);
+}
 
 export function nextLiveAction(event) {
   const reveal = canReveal(event) && effectiveExerciseReveal(event);
@@ -58,6 +106,10 @@ function writingChange(event, at) {
 }
 
 export function automaticLiveChange(event, now) {
+  if (event.organizationKind && event.announcedAt && !event.writingStartedAt && awaitingWriting.includes(event.status) && now >= workshopListDeadline(event)) {
+    return { fields: { status:'cancelled', registrationClosedAt:now, reconcileAt:null }, action:'cancelled', at:now,
+      reason:'Yazma oturumu açılmadan kapanış süresi doldu.' };
+  }
   if (event.organizationKind && !event.exercise && hasApproval(event) && !event.writingStartedAt &&
       ['approved', 'gathering'].includes(event.status) && now >= gatheringOpensAt(event)) {
     return { fields: { exercise: randomWorkshopExercise(now), exerciseReveal: { mode: 'start' } }, action: 'edited', at: now };
@@ -124,8 +176,9 @@ export function manualLiveChange(event, body, by, now) {
 }
 
 export async function applyChange(event, { fields, ...entry }, session) {
-  const notify = event.organizationKind && event.announcedAt && ['gather','start','reveal'].includes(entry.action);
+  const notify = event.organizationKind && event.announcedAt && ['gather','start','reveal','cancelled'].includes(entry.action);
   if (notify && !session) return mongoose.connection.transaction(transaction => applyChange(event, { fields, ...entry }, transaction));
+  if (entry.action === 'cancelled' && session) await lockMeetupBetaChange(event, session);
   if (event.pilotReview && entry.action === 'start') {
     const root = event.parentEvent ?? event._id;
     await lockEvent(String(root), session);
@@ -166,6 +219,8 @@ export async function applyManualLiveChange(id, body, by, now = new Date()) {
 export async function refreshLiveEvent(id, now = new Date()) {
   let event = await loadLiveEvent(id);
   if (!liveEnabled() || (event.organizationKind === 'contest' && !liveWritingContestEnabled()) || (event.contestPolicy && !contestTournamentEnabled())) return event;
+  if (canAdoptLegacy(event, now)) event = await adoptLegacyWorkshop(id, now);
+  if (unopenedSession(event) && now >= workshopListDeadline(event)) event = await verifyWorkshopOpened(id, now);
   for (let attempt = 0; attempt < 7; attempt++) {
     const change = automaticLiveChange(event, now);
     if (change) {
@@ -234,6 +289,13 @@ export async function runLiveWritingTick(now = new Date()) {
   await processWorkshopAnnouncements(now).catch(() => console.error('Atölye duyuru bildirimi işlenemedi.'));
   const due = await LiveWritingEvent.find({ ...activeOrganizationScope(), deletedAt: null, $or: [
     { nextLiveActionAt: { $lte: now } },
+    { automaticFlow:true, writingStartedAt:{ $type:'date' }, emptySessionCheckedAt:null, status:{ $ne:'cancelled' },
+      startsAt:{ $lte:new Date(+now - 4 * 60 * minute) }, ...workshopListDeadlineReached(now) },
+    ...(workshopAdoptsLegacyFlow() ? [{ organizationKind:{ $in:['meetup','contest'] }, automaticFlow:{ $ne:true },
+      announcedAt:{ $type:'date' }, writingStartedAt:null, status:{ $in:awaitingWriting },
+      startsAt:{ $gt:now, $lte:new Date(+now + 60 * minute) } }] : []),
+    { organizationKind: { $in: ['meetup', 'contest'] }, announcedAt: { $type:'date' }, writingStartedAt: null,
+      status: { $in: awaitingWriting }, ...workshopListDeadlineReached(now) },
     { status: 'gathering', organizationKind: { $in: ['meetup', 'contest'] }, exercise: null },
     { pilotReview: { $ne: true }, status: 'reviewing', nextLiveActionAt: null, reviewEndsAt: { $lte: now } },
     { status: 'approved', nextLiveActionAt: null, startsAt: { $lte: new Date(+now + 60 * minute) } },

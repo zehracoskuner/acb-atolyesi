@@ -11,6 +11,7 @@ import { officialWebPath } from '../../../shared/liveWritingPublication.ts';
 import { WorkshopApplicationDetails } from '../components/LiveWritingAnnouncement';
 import { EXPLORE_PATH } from '../lib/routes.js';
 import { createWorkshopLobby, lobbyConnectionText, lobbyCountdown, workshopLobbyPath, workshopLobbyView } from '../../../shared/liveWritingLobby.ts';
+import { workshopHasClosed } from '../../../shared/liveWritingEvents.js';
 import '../styles/LiveWritingAnnouncement.css';
 import '../styles/LiveWritingLobby.css';
 
@@ -58,11 +59,11 @@ function Workshop({ id }) {
   const room = sample?.room;
   const canAct = connection === 'ready' && !pending;
   const entered = visiting && visited && room?.admitted;
-  const writing = visiting && visited && connection === 'ready' && (room?.writingReady || room?.writingAccess);
+  const closed = sample && workshopHasClosed(sample.status);
+  const writing = visiting && visited && connection === 'ready' && (room?.writingReady || (sample?.status === 'writing_paused' && room?.writingAccess));
   const view = sample && workshopLobbyView(sample,time);
   const option = sample?.options.find(row => row.id === target);
   const countdown = lobbyCountdown(time,sample?.schedule.startsAt);
-  const confirmation = lobbyCountdown(time,member?.offer?.expiresAt ?? member?.confirmationDeadline);
   async function run(work) {
     if (!canAct) return;
     setPending(true); setError('');
@@ -113,6 +114,7 @@ function Workshop({ id }) {
             {sample.exerciseTitle && !sample.exercise && <p><strong>Yazı egzersizi</strong> · {sample.exerciseTitle}</p>}
           </div>
           {(sample.technicalNotice || sample.technicalEnd) && <p role="status" style={{ whiteSpace:'pre-wrap' }}>{sample.technicalNotice || sample.technicalEnd}</p>}
+          {sample.lobbyAnnouncement && <p className="workshop-lobby-welcome" role="status" style={{ whiteSpace:'pre-wrap' }}><strong>Oda duyurusu</strong><br/>{sample.lobbyAnnouncement.message}</p>}
           {entered ? <>
             <div className="workshop-lobby-arrival">
               <p>Atölyeye giriş yaptın. {member.attendance?.kind === 'late' && 'Geç giriş yaptın. Ortak süre herkes için aynı.'}</p>
@@ -134,17 +136,14 @@ function Workshop({ id }) {
           </> : <>
             <p className="workshop-lobby-next">{view.detail}</p>
             {sample.scheduleNote && <p>{sample.scheduleNote}</p>}
-            {confirmation && member.canConfirm && <p>Onay için kalan süre · {confirmation}</p>}
-            {member.status === 'confirmed' && !room.checkInOpen && !room.admitted && time < Date.parse(room.opensAt) &&
+            {!closed && member.status === 'confirmed' && !room.checkInOpen && !room.admitted && time < Date.parse(room.opensAt) &&
               <p>Oda açılışı · {workshopTime(room.opensAt,sample.schedule.timeZone)}</p>}
             <div className="workshop-actions">
-              {member.canConfirm ? <button type="button" className="workshop-primary" disabled={!canAct} onClick={() => run(() => command('confirm'))}>
-                {member.offer || sample.previousSchedule ? 'Yeni oturumu kabul et' : 'Katılımımı onayla'}
-              </button> : room.writingAccess ? <Link to={`/yazi-atolyesi/${sample.schedule.id}/yaz`}>Yazma ekranına dön</Link> : (room.checkInOpen || room.admitted) &&
+              {sample.reviewAccess ? <Link to={`/yazi-atolyesi/${sample.schedule.id}/degerlendir`}>Değerlendirmeye geç</Link> :
+                !closed && room.writingAccess && ['writing','writing_paused','submission'].includes(sample.status) ? <Link to={`/yazi-atolyesi/${sample.schedule.id}/yaz`}>Yazma ekranına dön</Link> : !closed && (room.checkInOpen || room.admitted) &&
                 <button type="button" className="workshop-primary" disabled={!canAct} onClick={enter}>{room.writingReady ? 'Yazmaya geç' : 'Bekleme odasına gir'}</button>}
-              {member.canDecline && <button type="button" disabled={!canAct} onClick={() => run(() => command('decline-session'))}>Bu saati kabul etmiyorum</button>}
-              {member.canWithdraw && <button type="button" disabled={!canAct} onClick={() => run(() => command('withdraw'))}>Katılımımı iptal et</button>}
-              {workshopHasResultLink(sample) && <Link to={personalResultWebPath(sample.schedule.id)}>Kişisel sonucum</Link>}
+              {!closed && member.canWithdraw && <button type="button" disabled={!canAct} onClick={() => run(() => command('withdraw'))}>Katılımımı geri çek</button>}
+              {(sample.hasPersonalResult ?? workshopHasResultLink(sample)) && <Link to={personalResultWebPath(sample.schedule.id)}>Kişisel sonucum</Link>}
               {sample.technicalEnd && member.attendance && <>
                 <Link to={`/yazi-atolyesi/${sample.schedule.id}/yaz`}>Cihazdaki taslağı kurtar</Link>
                 <Link to={`/yazi-atolyesi/${sample.schedule.id}/arsiv`}>Atölye Çalışmalarımı aç</Link>

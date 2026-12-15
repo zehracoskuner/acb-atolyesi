@@ -7,9 +7,10 @@ const unavailable = res => res.status(404).json({ message: 'İstenen kaynak bulu
 
 export const liveWritingEventsEnabled = () => (isolatedLiveWritingTest() || productionWorkshop()) &&
   process.env.LIVE_WRITING_EVENTS_ENABLED === 'true';
+export const liveWritingAdministrationEnabled = () => isolatedLiveWritingTest() || liveWritingEventsEnabled();
 export function requireLiveWritingAdministration(_req, res, next) {
   res.set('Cache-Control', 'private, no-store');
-  return isolatedLiveWritingTest() || liveWritingEventsEnabled() ? next() : unavailable(res);
+  return liveWritingAdministrationEnabled() ? next() : unavailable(res);
 }
 export function requireLiveWritingEventsEnabled(req, res, next) {
   res.set('Cache-Control', 'private, no-store');

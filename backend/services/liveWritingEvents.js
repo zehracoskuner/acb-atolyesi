@@ -12,14 +12,14 @@ import { completedMeetups, organizationInfo, parseOrganization } from './liveWri
 import { classifyMeetupAnnouncement, lockMeetupBetaChange, readMeetupBetaProgress } from './liveWritingMeetupBeta.js';
 import { constructiveReviewNotice, defaultWorkshopWelcome, meetupPilotDefaults, workshopOrganizations } from '../../shared/liveWritingOrganization.js';
 import { requireSeparatePilotSlot } from './liveWritingSessions.js';
-import { automaticEventSchedule, confirmationSchedule, parseEventSchedule, requireFutureSchedule } from './liveWritingSchedule.js';
+import { automaticEventSchedule, confirmationSchedule, parseEventSchedule, requireFutureSchedule, workshopListDeadlineReached } from './liveWritingSchedule.js';
 import {
   announcement, attendanceStatus, committedSeats, eventFilter, eventSelect, fail, lockEvent, missing, mutateEvent, participationStats,
   prepareLiveWritingIndexes, readParticipationSnapshot, reconcileSeats, resetParticipants, scheduleVersion, validRequestId,
 } from './liveWritingParticipation.js';
 import { participationLabels } from '../../shared/liveWritingEvents.js';
 import { exerciseCategories, exerciseLevels } from '../../shared/writingExercises.ts';
-import { liveEnabled, nextLiveAction, refreshLiveEvent } from './liveWritingTimeline.js';
+import { liveEnabled, nextLiveAction, refreshLiveEvent, workshopAdoptsLegacyFlow } from './liveWritingTimeline.js';
 import { auditLiveWritingAccess } from './liveWritingAdminAccess.js';
 import { requireArchiveScope } from './liveWritingStaffAccess.js';
 import { LiveWritingModerator } from '../models/LiveWritingAdministration.js';
@@ -165,7 +165,12 @@ export async function listEvents(bucket, page, organization) {
   if (typeof page !== 'string' || !/^\d{1,5}$/.test(page) || +page < 1) throw fail(400, 'Geçerli bir sayfa girin.');
   const limit = 25;
   if (organization !== undefined && !Object.hasOwn(workshopOrganizations, organization)) throw fail(400, 'Geçerli bir organizasyon türü seçin.');
-  const filter = { deletedAt: null, status: { $in: eventBuckets[bucket].statuses }, ...(organization && { organizationKind: organization }) };
+  const endedLiveSession = { organizationKind: { $in:['meetup','contest'] }, writingStartedAt: { $type:'date' },
+    status: { $in:eventBuckets.active.statuses }, ...workshopListDeadlineReached(new Date()) };
+  const status = { status: { $in: eventBuckets[bucket].statuses } };
+  const lifecycle = bucket === 'completed' ? { $or:[status, endedLiveSession] } :
+    bucket === 'active' ? { ...status, $nor:[endedLiveSession] } : status;
+  const filter = { deletedAt: null, ...lifecycle, ...(organization && { organizationKind: organization }) };
   const [items, total] = await Promise.all([
     LiveWritingEvent.find(filter).select('eventNumber name shortDescription type status startsAt timeZone updatedAt organizationKind seriesNumber sessionNumber parentEvent beta')
       .sort({ startsAt: 1, _id: 1 }).skip((+page - 1) * limit).limit(limit).lean(),
@@ -336,18 +341,20 @@ export async function changeEventStatus(id, body, by, now) {
     const publishApproved = target === 'announced' && event.status === 'approved' && !event.announcedAt;
     if (!publishApproved && !canTransition(event, target)) throw fail(409, 'Bu aşamada istenen durum değişikliğine izin verilmiyor.');
     const rescheduling = target === 'postponed';
-    const next = publishApproved || (event.automaticFlow && ['announced', 'postponed'].includes(target)) ? 'approved' : target;
-    const reason = text(body.reason, 'İşlem gerekçesi', 500, !event.automaticFlow && !rescheduling);
-    const fields = { status: next };
+    const automatic = event.automaticFlow || (!!event.organizationKind && workshopAdoptsLegacyFlow() && (rescheduling || target === 'announced'));
+    const next = publishApproved || (automatic && ['announced', 'postponed'].includes(target)) ? 'approved' : target;
+    const reason = text(body.reason, 'İşlem gerekçesi', 500, !automatic && !rescheduling);
+    const fields = { status: next, ...(automatic && { automaticFlow:true }) };
     let committed;
     if (!rescheduling && (next === 'announced' || next === 'approved')) {
       if (event.startsAt <= at) throw fail(409, 'Etkinlik başlangıç zamanı geçmiş.');
-      if (!event.automaticFlow) fields.confirmation = event.confirmation ?? confirmationSchedule(event, undefined, at);
+      if (!automatic) fields.confirmation = event.confirmation ?? confirmationSchedule(event, undefined, at);
     }
     if (target === 'announced') {
-      if (event.registrationClosesAt <= at) throw fail(409, 'Duyuru için gelecekte bir son başvuru zamanı belirleyin.');
+      if (automatic && !event.automaticFlow) fields.registrationClosesAt = new Date(+event.startsAt - 60_000);
+      if ((fields.registrationClosesAt ?? event.registrationClosesAt) <= at) throw fail(409, 'Duyuru için gelecekte bir son başvuru zamanı belirleyin.');
       fields.announcedAt = event.announcedAt ?? at;
-      if (event.automaticFlow) {
+      if (automatic) {
         if (!event.exercise) fields.exercise = randomWorkshopExercise(at);
         fields.approvedAt = at;
       }
@@ -360,10 +367,10 @@ export async function changeEventStatus(id, body, by, now) {
         const scope = { parentEvent: event._id, deletedAt: null, announcedAt: null };
         const announced = { announcedAt: at, ...(fields.beta !== undefined && { beta: fields.beta }),
           ...(fields.pilotReview && { pilotReview: true }) };
-        if (event.automaticFlow) {
+        if (automatic) {
           const sessions = await LiveWritingEvent.find(scope).session(session).lean();
           for (const child of sessions) {
-            const plan = { ...announced, approvedAt: at, status: 'approved' };
+            const plan = { ...announced, automaticFlow:true, approvedAt: at, status: 'approved' };
             await LiveWritingEvent.updateOne({ _id: child._id }, { $set: { ...plan, nextLiveActionAt: nextLiveAction({ ...child, ...plan }) },
               $inc: { revision: 1 } }, { session });
           }
@@ -373,7 +380,7 @@ export async function changeEventStatus(id, body, by, now) {
         fields.approvedAt = event.history.findLast(entry => entry.action === 'approve')?.at ?? at;
       }
     }
-    if (!event.automaticFlow && event.invitationsPreparedAt && (target === 'announced' ||
+    if (!automatic && event.invitationsPreparedAt && (target === 'announced' ||
       (target === 'approved' && event.status === 'postponed' && event.announcedAt))) {
       fields.priorityStartsAt = new Date(Math.max(+event.registrationOpensAt, +at));
       fields.priorityUntil = priorityDeadline(fields.priorityStartsAt, event.registrationClosesAt, fields.confirmation.priorityMinutes);
@@ -387,8 +394,8 @@ export async function changeEventStatus(id, body, by, now) {
       fields.approvedAt = at;
     }
     if (rescheduling) {
-      const schedule = event.automaticFlow ? automaticEventSchedule(body, event.timeZone, event) : parseEventSchedule(body, event.timeZone);
-      requireFutureSchedule(schedule, at, event.automaticFlow ? { timeZone: schedule.timeZone, registrationOpensAt: schedule.registrationOpensAt } :
+      const schedule = automatic ? automaticEventSchedule(body, event.timeZone, event) : parseEventSchedule(body, event.timeZone);
+      requireFutureSchedule(schedule, at, automatic ? { timeZone: schedule.timeZone, registrationOpensAt: schedule.registrationOpensAt } :
         { timeZone: event.timeZone, registrationOpensAt: event.registrationOpensAt });
       const publicReason = text(body.publicReason, 'Katılımcılara açıklama', 240, false);
       if (+schedule.startsAt === +event.startsAt || event.writingStartedAt) throw fail(409, 'Erteleme için farklı bir başlangıç zamanı seçin.');
@@ -397,12 +404,17 @@ export async function changeEventStatus(id, body, by, now) {
         if (source && +source.startsAt === +schedule.startsAt) throw fail(409, 'Yedekler için farklı başlangıç zamanı seçin.');
       }
       Object.assign(fields, schedule, { postponedFromStartsAt: event.startsAt, scheduleVersion: scheduleVersion(event) + 1,
-        publicScheduleChange: { previousTimeZone: event.timeZone, reason: publicReason },
-        ...(!event.automaticFlow && { confirmation: confirmationSchedule({ ...event, ...schedule }, body.confirmation, at) }),
-        approvedAt: event.automaticFlow ? at : null, gatheringOpenedAt: null, registrationClosedAt: null, priorityStartsAt: null, priorityUntil: null, reconcileAt: null });
-      if (!event.automaticFlow) await resetParticipants(event, session, at);
-      else await Participant.updateMany({ event: event._id, 'attendance.at': { $exists: true } },
-        { $unset: { attendance: 1, roomEnteredAt: 1, lastSeenAt: 1 } }, { session });
+        publicScheduleChange: { previousTimeZone: event.timeZone, reason: publicReason }, lobbyAnnouncement:null,
+        ...(!automatic && { confirmation: confirmationSchedule({ ...event, ...schedule }, body.confirmation, at) }),
+        approvedAt: automatic ? at : null, gatheringOpenedAt: null, registrationClosedAt: null, priorityStartsAt: null, priorityUntil: null, reconcileAt: null });
+      if (!automatic) await resetParticipants(event, session, at);
+      else {
+        await Participant.updateMany({ event: event._id, 'attendance.at': { $exists: true } },
+          { $unset: { attendance: 1, roomEnteredAt: 1, lastSeenAt: 1 } }, { session });
+        if (!event.automaticFlow) await Participant.updateMany({ event:event._id, status:{ $in:['reserved','offered'] } }, {
+          $set:{ status:'confirmed', confirmedAt:at, statusChangedAt:at }, $unset:{ offerExpiresAt:1 },
+        }, { session });
+      }
       await removePilotStartReminder(event, session);
     }
     if (next === 'cancelled') {
@@ -426,7 +438,7 @@ export async function changeEventStatus(id, body, by, now) {
       committedSeats: committed, ...(rescheduling && { previousSchedule: previousSchedule(event) }) }, session);
     await reconcileSeats(current, session, at);
     if (rescheduling || next === 'cancelled') {
-      await writeWorkshopPhaseNotice(current,rescheduling ? event.automaticFlow ? 'rescheduled' : 'recheck' : 'cancelled',at,session);
+      await writeWorkshopPhaseNotice(current,rescheduling ? automatic ? 'rescheduled' : 'recheck' : 'cancelled',at,session);
     }
     return detail(current);
   }, { now });
@@ -436,7 +448,7 @@ export async function manageParticipation(id, body, by, now) {
   return mutateEvent(id, async (event, session, at) => {
     requireRevision(event, body?.revision);
     if (event.startsAt <= at || !canEditEvent(event)) throw fail(409, 'Katılım ayarları bu aşamada değiştirilemez.');
-    const reason = text(body.reason, 'İşlem gerekçesi', 500);
+    const reason = text(body.reason, 'İşlem gerekçesi', 500, !event.automaticFlow);
     const fields = {};
     const action = body.action;
     if (action === 'close_registration') fields.registrationClosedAt = at;
@@ -448,6 +460,7 @@ export async function manageParticipation(id, body, by, now) {
         fields.priorityUntil = priorityDeadline(event.priorityStartsAt, fields.registrationClosesAt, event.confirmation.priorityMinutes);
       }
     } else if (action === 'confirmation') {
+      if (event.automaticFlow) throw fail(409, 'Bu etkinliğin katılımı otomatik yönetiliyor.');
       fields.confirmation = confirmationSchedule(event, body.confirmation, at);
       if (event.priorityStartsAt && event.priorityUntil > at) {
         fields.priorityUntil = priorityDeadline(event.priorityStartsAt, event.registrationClosesAt, fields.confirmation.priorityMinutes);

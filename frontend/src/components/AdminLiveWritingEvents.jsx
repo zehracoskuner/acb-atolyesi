@@ -24,7 +24,6 @@ import '../styles/AdminLiveWritingEvents.css';
 
 function WorkshopIncident({ item, reload }) {
   const [message, setMessage] = useState(item.technicalDraft?.message ?? '');
-  const [feed, setFeed] = useState(!!item.technicalDraft?.feed);
   const [reason, setReason] = useState('');
   const [preview, setPreview] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -32,7 +31,7 @@ function WorkshopIncident({ item, reload }) {
   async function send(action) {
     setBusy(true); setNotice('');
     try {
-      await adminPatch(`${path}/${item._id}/incident`, { action, revision:item.revision, reason, message, feed });
+      await adminPatch(`${path}/${item._id}/incident`, { action, revision:item.revision, reason, message });
       setNotice(action === 'end' ? 'Oturum sonlandırıldı. Mevcut sunucu kopyaları kaydedildi.' : action === 'publish' ? 'Açıklama yayımlandı.' : 'Taslak kaydedildi.');
       setPreview(false); await reload();
     } catch (error) { setNotice(error.message); }
@@ -42,13 +41,12 @@ function WorkshopIncident({ item, reload }) {
     {item.technicalEnd && <p>{item.technicalEnd.reason}</p>}
     <label>Açıklama ve özür mesajı<textarea rows={4} maxLength={1800} value={message} disabled={busy}
       onChange={event => { setMessage(event.target.value); setPreview(false); }}/></label>
-    <label><input type="checkbox" checked={feed} disabled={busy} onChange={event => { setFeed(event.target.checked); setPreview(false); }}/> Akış’ta da yayımla</label>
     <div className="adm-btn-row">
       <button type="button" disabled={busy || !message.trim()} onClick={() => void send('save')}>Taslağı kaydet</button>
       <button type="button" disabled={busy || !message.trim()} onClick={() => setPreview(true)}>Önizle</button>
     </div>
     {preview && <section aria-label="Açıklama önizlemesi"><p style={{ whiteSpace:'pre-wrap' }}>{message}</p>
-      <p>Etkinlik odası ve katılımcı kutusu{feed && ' · Akış'}</p>
+      <p>Etkinlik odası ve katılımcıların bildirim kutusu</p>
       <button type="button" disabled={busy} onClick={() => void send('publish')}>Açıklamayı yayımla</button>
     </section>}
     {workshopCanEndForTechnical(item.status) && <><label>Sonlandırma gerekçesi<textarea rows={2} maxLength={500} value={reason}
@@ -59,7 +57,8 @@ function WorkshopIncident({ item, reload }) {
   </details>;
 }
 
-const actionLabels = { ...participationAdminActions, created: 'Taslak oluşturuldu', edited: 'Etkinlik düzenlendi', result_theme: 'Sonuç teması güncellendi' };
+const actionLabels = { ...participationAdminActions, created: 'Taslak oluşturuldu', edited: 'Etkinlik düzenlendi', result_theme: 'Sonuç teması güncellendi',
+  lobby_announcement: 'Bekleme odasına duyuru gönderildi', automatic_flow: 'Otomatik katılıma geçildi' };
 
 function WorkshopRemoval({ item, removed }) {
   const [receipt, setReceipt] = useState(null);
@@ -313,12 +312,12 @@ export default function AdminLiveWritingEvents() {
   }, [catalogAttempt]);
 
   useEffect(() => {
-    if (view !== 'list') return;
+    if (view !== 'list' || !catalog || catalog.adminAccessEnabled === false) return;
     let active = true;
     adminGet(`${path}?bucket=${bucket}&page=${page}${organization && `&organization=${organization}`}`).then(data => { if (active) setList(data); })
       .catch(error => { if (active) setListError(error); });
     return () => { active = false; };
-  }, [view, bucket, page, organization, listAttempt]);
+  }, [view, bucket, page, organization, listAttempt, catalog]);
 
   function changeList(nextBucket, nextPage) {
     if (nextBucket === bucket && nextPage === page && view === 'list') return;
@@ -343,11 +342,11 @@ export default function AdminLiveWritingEvents() {
   }, []);
 
   useEffect(() => {
-    if (!/^[a-f\d]{24}$/i.test(requestedEvent ?? '')) return;
+    if (!catalog || catalog.adminAccessEnabled === false || !/^[a-f\d]{24}$/i.test(requestedEvent ?? '')) return;
     let active = true;
     void open(requestedEvent, () => active);
     return () => { active = false; };
-  }, [open, requestedEvent]);
+  }, [catalog, open, requestedEvent]);
 
   const itemId = item?._id;
   const reload = useCallback(() => itemId && open(itemId), [itemId, open]);
@@ -361,6 +360,7 @@ export default function AdminLiveWritingEvents() {
 
   if (catalogError) return <p className="adm-live-error" role="alert">{catalogError.message} <button className="adm-btn" onClick={() => { setCatalogError(null); setCatalogAttempt(current => current + 1); }}>Yeniden dene</button></p>;
   if (!catalog) return <div className="adm-loading" role="status">Yükleniyor…</div>;
+  if (catalog.adminAccessEnabled === false) return <p role="status">Canlı Yazı Atölyesi yönetimi bu sunucuda kapalı.</p>;
 
   const editing = view === 'edit' || view === 'edit-dates';
 
@@ -375,7 +375,8 @@ export default function AdminLiveWritingEvents() {
       </header>
       <div className="adm-live-list-filters">
         <label>Durum<select value={bucket} disabled={opening} onChange={event => changeList(event.target.value, 1)}>
-          {Object.entries(catalog.eventBuckets).map(([key, group]) => <option key={key} value={key}>{group.label}</option>)}
+          {Object.entries(catalog.eventBuckets).filter(([key]) => key !== 'closed' || !catalog.eventBuckets.cancelled)
+            .map(([key, group]) => <option key={key} value={key}>{group.label}</option>)}
         </select></label>
         <label>Tür<select value={organization} disabled={opening} onChange={event => {
           setList(null); setListError(null); setPage(1); setOrganization(event.target.value);

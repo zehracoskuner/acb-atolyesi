@@ -19,7 +19,7 @@ export type LiveCatalog = {
   numberSettings: Record<string, { label: string; min: number; max: number; default: number; scoredOnly?: boolean }>;
   booleanSettings: Record<string, string>; defaultTimeZone: string; scoring: Scoring;
   initialTotalCapacity: number; recommendedAttendance: number;
-  memberAccessEnabled?: boolean;
+  adminAccessEnabled?: boolean; memberAccessEnabled?: boolean;
   tournament?:{ capacity:number; limits:Record<keyof ContestSettings,{ min:number; max:number; default:number }> };
 };
 type ContestSettings = { communityDays:number; minimum:number; ideal:number };

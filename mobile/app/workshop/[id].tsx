@@ -9,7 +9,7 @@ import { personalResultMobilePath, workshopHasResultLink } from '../../../shared
 import { officialMobilePath } from '../../../shared/liveWritingPublication';
 import { createWorkshopLobby, lobbyConnectionText, lobbyCountdown, workshopLobbyPath, workshopLobbyView,
   type LobbySnapshot, type WorkshopLobby } from '../../../shared/liveWritingLobby';
-import type { ParticipationCommand } from '../../../shared/liveWritingEvents.js';
+import { workshopHasClosed, type ParticipationCommand } from '../../../shared/liveWritingEvents.js';
 import { activeAccountId, api, ApiError } from '../../src/api';
 import { WorkshopApplicationDetails } from '../../src/components/LiveWritingAnnouncement';
 import { useSession } from '../../src/session';
@@ -54,7 +54,8 @@ function Workshop({ id, account, visiting, applying, highlighted }: {id:string;a
   const room = sample?.room;
   const available = connection === 'ready' && !action.busy;
   const entered = visiting && visited && room?.admitted;
-  const writing = visiting && visited && connection === 'ready' && (room?.writingReady || room?.writingAccess);
+  const closed = sample && workshopHasClosed(sample.status);
+  const writing = visiting && visited && connection === 'ready' && (room?.writingReady || (sample?.status === 'writing_paused' && room?.writingAccess));
   const writingId = writing ? sample?.schedule.id : undefined;
   useEffect(() => {
     if (writingId && activeAccountId() === account) router.replace({ pathname:'/workshop-write/[id]', params:{ id:writingId } });
@@ -62,7 +63,6 @@ function Workshop({ id, account, visiting, applying, highlighted }: {id:string;a
   const detail = sample && workshopLobbyView(sample,time);
   const option = sample?.options.find(row => row.id === target);
   const countdown = lobbyCountdown(time,sample?.schedule.startsAt);
-  const confirmation = lobbyCountdown(time,member?.offer?.expiresAt ?? member?.confirmationDeadline);
   const organization = sample?.organizationKind ? workshopOrganizations[sample.organizationKind].label : 'Canlı Yazı Atölyesi';
   const run = (work:() => Promise<unknown>) => void action.run(async () => {
     if (!available || activeAccountId() !== account) return;
@@ -107,6 +107,9 @@ function Workshop({ id, account, visiting, applying, highlighted }: {id:string;a
       <Text style={styles.muted}>{sample.schedule.writingMinutes} dk yazma · {sample.schedule.reviewMinutes} dk okuma ve değerlendirme</Text>
       {!!sample.exerciseTitle && !sample.exercise && <Text style={styles.text}>Yazı egzersizi · {sample.exerciseTitle}</Text>}
       {!!(sample.technicalNotice || sample.technicalEnd) && <Text accessibilityLiveRegion="polite" style={styles.text}>{sample.technicalNotice || sample.technicalEnd}</Text>}
+      {sample.lobbyAnnouncement && <View style={styles.card}>
+        <SectionHeading title="Oda duyurusu"/><Text accessibilityLiveRegion="polite" style={styles.text}>{sample.lobbyAnnouncement.message}</Text>
+      </View>}
       {sample.publicationAllowed && <TextAction title="Resmî metin yayım iznimi geri çek" disabled={!available} onPress={() => run(() =>
         api(`/live-writing-events/${sample.schedule.id}/leaderboard-consent`, 'PATCH', { allowed:false }))}/>}
       {sample.contestCommunityAllowed && <TextAction title="Topluluk değerlendirmesi iznimi geri çek" disabled={!available} onPress={() => run(() =>
@@ -131,18 +134,16 @@ function Workshop({ id, account, visiting, applying, highlighted }: {id:string;a
         <Text style={styles.text}>{detail.detail}</Text>
         {sample.previousSchedule && <Text style={styles.muted}>Önceki saat · {workshopTime(sample.previousSchedule.startsAt,sample.previousSchedule.timeZone)}</Text>}
         {!!sample.scheduleNote && <Text style={styles.text}>{sample.scheduleNote}</Text>}
-        {confirmation && member.canConfirm && <Text style={styles.text}>Onay için kalan süre · {confirmation}</Text>}
-        {member.status === 'confirmed' && !room.checkInOpen && !room.admitted && time !== null && time < Date.parse(room.opensAt) &&
+        {!closed && member.status === 'confirmed' && !room.checkInOpen && !room.admitted && time !== null && time < Date.parse(room.opensAt) &&
           <Text style={styles.muted}>Oda açılışı · {workshopTime(room.opensAt,sample.schedule.timeZone)}</Text>}
-        {member.canConfirm ? <Button title={member.offer || sample.previousSchedule ? 'Yeni oturumu kabul et' : 'Katılımımı onayla'}
-          disabled={!available} onPress={() => run(() => command('confirm'))}/> :
-          room.writingAccess ? <Button title="Yazma ekranına dön" disabled={!available}
+        {sample.reviewAccess ? <Button title="Değerlendirmeye geç" disabled={!available}
+          onPress={() => router.push({ pathname:'/workshop-review/[id]', params:{ id:sample.schedule.id } })}/> :
+          !closed && room.writingAccess && ['writing','writing_paused','submission'].includes(sample.status) ? <Button title="Yazma ekranına dön" disabled={!available}
             onPress={() => router.push({ pathname:'/workshop-write/[id]', params:{ id:sample.schedule.id } })}/> :
-            (room.checkInOpen || room.admitted) && <Button title={room.writingReady ? 'Yazmaya geç' : 'Bekleme odasına gir'} disabled={!available} onPress={enter}/>}
+            !closed && (room.checkInOpen || room.admitted) && <Button title={room.writingReady ? 'Yazmaya geç' : 'Bekleme odasına gir'} disabled={!available} onPress={enter}/>}
         <View style={styles.row}>
-          {member.canDecline && <TextAction title="Yeni saati reddet" disabled={!available} onPress={() => run(() => command('decline-session'))}/>}
-          {member.canWithdraw && <TextAction title="Katılımımı geri çek" disabled={!available} onPress={() => run(() => command('withdraw'))}/>}
-          {workshopHasResultLink(sample) && <TextAction title="Kişisel sonucum" onPress={() => router.push(personalResultMobilePath(sample.schedule.id))}/>}
+          {!closed && member.canWithdraw && <TextAction title="Katılımımı geri çek" disabled={!available} onPress={() => run(() => command('withdraw'))}/>}
+          {(sample.hasPersonalResult ?? workshopHasResultLink(sample)) && <TextAction title="Kişisel sonucum" onPress={() => router.push(personalResultMobilePath(sample.schedule.id))}/>}
           {!!sample.technicalEnd && !!member.attendance && <>
             <TextAction title="Cihazdaki taslağı kurtar" onPress={() => router.push({ pathname:'/workshop-write/[id]', params:{ id:sample.schedule.id } })}/>
             <TextAction title="Atölye Çalışmalarımı aç" onPress={() => router.push({ pathname:'/workshop-archive/[id]', params:{ id:sample.schedule.id } })}/>

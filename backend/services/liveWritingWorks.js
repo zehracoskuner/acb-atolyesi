@@ -118,11 +118,11 @@ export async function saveWorkshopTechnicalNote(event, row, value, session) {
 }
 
 export function manageWorkshopIncident(id, by, body) {
-  const { action, revision, feed } = body ?? {};
+  const { action, revision } = body ?? {};
   const message = typeof body?.message === 'string' ? body.message.trim() : '';
   const reason = typeof body?.reason === 'string' ? body.reason.trim() : '';
   if (!['save','publish','end'].includes(action) || !Number.isSafeInteger(revision) || message.length > 1800 ||
-      (action === 'end' ? !reason || reason.length > 500 : !message || typeof feed !== 'boolean')) {
+      (action === 'end' ? !reason || reason.length > 500 : !message)) {
     throw fail(400, 'Geçerli bir açıklama, işlem ve kayıt sürümü girin.');
   }
   return mutateEvent(id, async (event, session, at) => {
@@ -145,9 +145,9 @@ export function manageWorkshopIncident(id, by, body) {
         nextLiveActionAt:null, reconcileAt:null, registrationClosedAt:at, pilotHighlight:null, pilotResultNoticeAt:null });
       await writeWorkshopPhaseNotice({ ...event, ...fields }, 'technical_end', at, session);
     } else {
-      fields.technicalDraft = { message, feed };
+      fields.technicalDraft = { message, feed:false };
       if (action === 'publish') {
-        fields.technicalNotice = { message, feed, at };
+        fields.technicalNotice = { message, feed:false, at };
         await writeWorkshopPhaseNotice({ ...event, ...fields }, 'technical_message', at, session);
       }
     }

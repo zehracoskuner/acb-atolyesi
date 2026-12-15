@@ -11,6 +11,7 @@ import { workshopTitle, workshopAnnouncementPreference } from '../../shared/live
 import { requireLiveWritingRole } from './liveWritingStaffAccess.js';
 import { currentOfficialPublication, readLeaderboardConsent } from './liveWritingVisibility.js';
 import { contestTournamentEnabled } from '../config/liveWritingEvents.js';
+import { workshopListDeadline, workshopLobbyPresenceSince } from './liveWritingSchedule.js';
 
 const audiences = {
   applicants: null, assigned: null, confirmed: ['confirmed'], reconsider: ['reserved','offered'], waitlisted: ['waitlisted'],
@@ -24,8 +25,9 @@ const texts = {
   review_target: event => `${workshopTitle(event)} · Metinler değerlendirme hedefine ulaştı. Kapanış seçeneklerini inceleyin.`,
   review_time_up: event => `${workshopTitle(event)} · 24 saatlik değerlendirme penceresi kapandı. Sonuç kararını verin.`,
   without_results: event => `${workshopTitle(event)} · Buluşma sonuç açıklanmadan tamamlandı. ${event.closedWithoutResults.reason}`,
-  technical_end: event => `${workshopTitle(event)} · Teknik aksaklık nedeniyle oturum sonlandırıldı. Kurtarma durumunu Atölye Çalışmalarım’dan kontrol edebilirsin. ${event.technicalEnd.reason}`,
+  technical_end: event => `${workshopTitle(event)} · Teknik aksaklık nedeniyle oturum sonlandırıldı. Kurtarma durumunu Atölye Çalışmalarım’dan kontrol edebilirsin.`,
   technical_message: event => `${workshopTitle(event)} · ${event.technicalNotice.message}`,
+  lobby_announcement: event => `${workshopTitle(event)} · ${event.lobbyAnnouncement.message}`,
   start_soon: event => `${workshopTitle(event)} · Oturum 10 dakika içinde başlayacak.`,
   reminder: event => `${workshopTitle(event)} · Oturum saati ${writingTime(event)}.`,
   series_reminder: event => `${workshopTitle(event)} · Güncel oturum saatini Akış’taki duyurudan görebilirsin.`,
@@ -117,6 +119,31 @@ export async function writeWorkshopPhaseNotice(event,type,at,session) {
   const users = await Participant.distinct('user',{event:event._id,status:{ $in: ['review_open','gather','start','reveal'].includes(type) ?
     ['confirmed'] : ['confirmed','reserved','offered','waitlisted'] }, ...(type === 'review_open' && {'attendance.at':{$type:'date'}})}).session(session);
   await writeWorkshopNotice(event,users,type,`${event._id}:${type}:${event.scheduleVersion ?? 1}`,at,session);
+}
+
+export function announceToWorkshopLobby(id, by, body) {
+  const message = typeof body?.message === 'string' ? body.message.trim() : '';
+  if (!validRequestId(body?.requestId) || !message || message.length > 600) throw fail(400, 'En fazla 600 karakterlik bir oda duyurusu yaz.');
+  const requestId = body.requestId.toLowerCase();
+  return mutateEvent(id, async (event, session, at) => {
+    await requireLiveWritingRole(by, 'admin', session);
+    const hash = contentHash(message);
+    const previous = event.history.find(row => row.action === 'lobby_announcement' && row.requestId === requestId);
+    if (previous) {
+      if (previous.requestHash !== hash) throw fail(409, 'Bu duyuru isteği daha önce kullanıldı.');
+      return { count:previous.count };
+    }
+    if (!event.organizationKind || !event.announcedAt || !event.approvedAt || !['approved','gathering'].includes(event.status) || at >= workshopListDeadline(event)) {
+      throw fail(409, 'Duyuru bekleme odası aşamasında gönderilebilir.');
+    }
+    const lobbyAnnouncement = { message, at };
+    const users = await Participant.distinct('user', { event:event._id, status:'confirmed', roomEnteredAt:{ $type:'date' },
+      enteredWritingAt:null, lastSeenAt:{ $gte:workshopLobbyPresenceSince(at) } }).session(session);
+    const count = await writeWorkshopNotice({ ...event, lobbyAnnouncement }, users, 'lobby_announcement', `${id}:lobby:${requestId}`, at, session);
+    await Event.updateOne({ _id:event._id }, { $set:{ lobbyAnnouncement }, $inc:{ revision:1 },
+      $push:{ history:{ action:'lobby_announcement', by, at, requestId, requestHash:hash, count } } }, { session });
+    return { count };
+  }, { user:by, project:'' });
 }
 
 export function sendWorkshopSessionNotice(id,by,body) {
