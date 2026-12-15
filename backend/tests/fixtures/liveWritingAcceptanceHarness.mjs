@@ -37,7 +37,7 @@ export async function isolatedWorkshop() {
       child.on('message', listener); child.once('exit', exit);
     });
   }
-  async function spawn({ backlog, pilot = false, contest, tournament = false } = {}) {
+  async function spawn({ backlog, pilot = false, contest, tournament = false, managed = false } = {}) {
     const child = fork(entry, [], {
       execArgv: ['--experimental-strip-types'], stdio: ['ignore','ignore','inherit','ipc'],
       env: { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => osEnvironment.has(name.toUpperCase()))),
@@ -47,6 +47,7 @@ export async function isolatedWorkshop() {
         ...(pilot && { LIVE_WRITING_MEETUP_PILOT_ENABLED: 'true' }),
         ...(typeof contest === 'boolean' && { LIVE_WRITING_CONTEST_ENABLED: String(contest) }),
         ...(tournament && { LIVE_WRITING_CONTEST_TOURNAMENT_ENABLED: 'true' }),
+        ...(managed && { LIVE_WRITING_MANAGED_FIXTURE: 'true' }),
         LIVE_WRITING_DISCOVERY_SHADOW_ENABLED: 'false', ...(backlog && { LIVE_WRITING_FIXTURE_BACKLOG: String(backlog) }) },
     });
     processes.push(child);

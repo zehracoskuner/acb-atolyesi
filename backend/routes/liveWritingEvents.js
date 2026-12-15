@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import ensureAuth, { optionalAuth } from '../middlewares/ensureAuth.js';
-import { contestTournamentEnabled, liveWritingContestEnabled, requireLiveWritingEventsEnabled, requireLiveWritingResultExtras } from '../config/liveWritingEvents.js';
+import { activeOrganizationScope, contestTournamentEnabled, isolatedLiveWritingTest, liveWritingContestEnabled, requireLiveWritingEventsEnabled, requireLiveWritingResultExtras } from '../config/liveWritingEvents.js';
 import Event from '../models/LiveWritingEvent.js';
+import { LiveWritingParticipant as Participant } from '../models/LiveWritingParticipation.js';
 import Text from '../models/LiveWritingText.js';
 import { participationCommands } from '../../shared/liveWritingEvents.js';
 import { readLiveRoom, readOwnLiveText, updateOwnLiveText } from '../services/liveWritingRoom.js';
@@ -22,7 +23,7 @@ import { copyOwnRecoveryToNote, listOwnWorkshopWorks, readOwnWorkshopWork } from
 import { readPilotHighlight } from '../services/liveWritingReviewResults.js';
 import { activeContestNotices, readContestReading, reportContestReading, requestContestReading, submitContestReading, withdrawContestReadingConsent } from '../services/liveWritingContest.js';
 import {
-  fail, listAnnouncements, memberAnnouncement, participantCommand, publicEvents, readParticipationSnapshot,
+  fail, listAnnouncements, memberAnnouncement, participantCommand, publicEvents, readParticipationSnapshot, requireManagedWorkshopStorage, validId,
 } from '../services/liveWritingParticipation.js';
 
 export function pageNumber(value = '1') {
@@ -59,9 +60,26 @@ router.patch('/:id/leaderboard-consent', (req, _res, next) => next(req.body?.all
   ensureAuth, liveRoomLimit, liveWritingHandler(async (req, res) => {
     res.json(await changeLeaderboardConsent(req.params.id, req.user.id, req.body));
   }));
-router.use(requireLiveWritingEventsEnabled);
+router.use(requireLiveWritingEventsEnabled, requireManagedWorkshopStorage);
 router.use('/:id', (req,res,next) => {
-  if (contestTournamentEnabled() || !/^[a-f\d]{24}$/i.test(req.params.id)) return next();
+  if (!validId(req.params.id)) return next();
+  if (!isolatedLiveWritingTest()) {
+    const hidden = () => res.status(404).json({ message: 'Etkinlik bulunamadı.' });
+    return Event.findOne({ _id: req.params.id, deletedAt: null, ...publicEvents, ...activeOrganizationScope() }).select('status parentEvent').lean()
+      .then(event => {
+        if (!event) return hidden();
+        if (event.status !== 'draft') return next();
+        if (!event.parentEvent) return hidden();
+        // A participant assigned to a pending session can still review or decline their assignment.
+        return optionalAuth(req, res, error => {
+          if (error) return next(error);
+          if (!req.user) return hidden();
+          return Participant.exists({ event: event._id, user: req.user.id, status: { $in: ['reserved', 'offered', 'confirmed'] } })
+            .then(assigned => assigned ? next() : hidden(), next);
+        });
+      }, next);
+  }
+  if (contestTournamentEnabled()) return next();
   Event.exists({ _id:req.params.id, contestPolicy:true }).then(test => test ? res.status(404).json({ message:'Etkinlik bulunamadı.' }) : next(),next);
 });
 router.get('/:id/showcase', liveWritingHandler(async (req, res) => {
@@ -76,17 +94,17 @@ router.get('/pinned', optionalAuth, liveWritingHandler(async (req, res) => {
   const now = new Date();
   const [{ items }, recentParticipationId, reviews, resultNotice, featured, incident, contests, contestResult] = await Promise.all([
     listAnnouncements(req.user?.id, now), recentCancelledWorkshop(req.user?.id, now), listOwnLiveReviewLinks(req.user?.id, now),
-    Event.findOne({ pilotReview: true, organizationKind: 'meetup', deletedAt: null, status: 'completed',
+    Event.findOne({ ...publicEvents, pilotReview: true, organizationKind: 'meetup', deletedAt: null, status: 'completed',
       pilotResultNoticeAt: { $type:'date' }, $expr: { $eq: ['$resultsPublication.version', '$reviewResultVersion'] } })
       .sort({ pilotResultNoticeAt: -1 }).select('name eventNumber sessionNumber').lean(),
-    Event.findOne({ pilotReview:true, organizationKind:'meetup', deletedAt:null, 'pilotHighlight.at':{$type:'date'} })
+    Event.findOne({ ...publicEvents, status: { $ne: 'draft' }, pilotReview:true, organizationKind:'meetup', deletedAt:null, 'pilotHighlight.at':{$type:'date'} })
       .sort({ 'pilotHighlight.at':-1 }).select('_id').lean(),
-    Event.findOne({ deletedAt:null, announcedAt:{$type:'date'}, 'technicalNotice.feed':true,
+    Event.findOne({ ...publicEvents, status: { $ne: 'draft' }, deletedAt:null, 'technicalNotice.feed':true,
       ...(!contestTournamentEnabled() && { contestPolicy:{ $ne:true } }),
       ...(!liveWritingContestEnabled() && { organizationKind:{$ne:'contest'} }) })
       .sort({ 'technicalNotice.at':-1 }).select('name eventNumber technicalNotice.message').lean(),
     activeContestNotices(now),
-    contestTournamentEnabled() ? Event.findOne({ contestPolicy:true, deletedAt:null, status:{ $in:['results_published','completed'] },
+    contestTournamentEnabled() ? Event.findOne({ ...publicEvents, contestPolicy:true, deletedAt:null, status:{ $in:['results_published','completed'] },
       'leaderboardPublication.publishedAt':{$type:'date'}, $expr:{ $eq:['$leaderboardPublication.version','$reviewResultVersion'] } })
       .sort({ 'leaderboardPublication.publishedAt':-1 }).select('name eventNumber seriesNumber sessionNumber contestWithoutTrophy').lean() : null,
   ]);

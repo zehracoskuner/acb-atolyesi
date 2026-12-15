@@ -6,6 +6,8 @@ import { writeLimiter } from '../middlewares/rateLimiter.js';
 import { textField } from '../services/reportWorkflow.js';
 import Event from '../models/LiveWritingEvent.js';
 import { LiveWritingParticipant as Participant } from '../models/LiveWritingParticipation.js';
+import { isolatedLiveWritingTest, requireLiveWritingEventsEnabled } from '../config/liveWritingEvents.js';
+import { requireManagedWorkshopStorage } from '../services/liveWritingParticipation.js';
 import { lockActiveAccount } from '../services/accountWrites.js';
 import { meetupBetaChoices, meetupBetaQuestions } from '../../shared/liveWritingOrganization.js';
 
@@ -18,7 +20,10 @@ const handle = fn => async (req, res) => {
   try { await fn(req, res); }
   catch (e) { res.status(e.status || 500).json({ message: e.status ? e.message : 'İşlem tamamlanamadı.' }); }
 };
-router.post('/', writeLimiter, handle(async (req, res) => {
+router.post('/', writeLimiter, (req, res, next) => {
+  if (req.body?.workshopEvent === undefined || isolatedLiveWritingTest()) return next();
+  return requireLiveWritingEventsEnabled(req, res, () => requireManagedWorkshopStorage(req, res, next));
+}, handle(async (req, res) => {
   const { kind, subject, message, workshopEvent, workshopAnswers } = req.body;
   if (!['suggestion', 'complaint'].includes(kind)) return res.status(400).json({ message: 'Öneri veya şikâyet seçin.' });
   if (workshopEvent !== undefined) {

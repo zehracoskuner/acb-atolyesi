@@ -29,6 +29,17 @@ if (!process.send || !/^mongodb:\/\/127\.0\.0\.1:\d+\/\?replicaSet=[a-z0-9_-]+$/
     process.env.NODE_ENV !== 'test') throw new Error('Requires a dedicated synthetic acceptance replica set over loopback.');
 await mongoose.connect(uri, { dbName });
 await prepareLiveWritingIndexes();
+const schemaCommands = [];
+if (process.env.LIVE_WRITING_MANAGED_FIXTURE === 'true') {
+  await Promise.all(Object.values(mongoose.models).map(model => model.init()));
+  await mongoose.disconnect();
+  process.env.RAILWAY_ENVIRONMENT_ID = 'isolated-synthetic';
+  await mongoose.connect(uri, { dbName, autoCreate: false, autoIndex: false, monitorCommands: true });
+  mongoose.connection.getClient().on('commandStarted', ({ commandName }) => {
+    if (['create', 'createIndexes', 'drop', 'dropIndexes', 'collMod'].includes(commandName)) schemaCommands.push(commandName);
+  });
+  await prepareLiveWritingIndexes();
+}
 
 const app = express();
 const hits = new Map();
@@ -69,6 +80,7 @@ process.on('message', async ({ id, command, event, at, run, enabled, user, paylo
     if (command === 'pilot-notices') await processPilotStartNotices(new Date(at));
     if (command === 'workshop-tick') await runLiveWritingTick(new Date(at));
     if (command === 'workshop-enabled') process.env.LIVE_WRITING_EVENTS_ENABLED = String(enabled === true);
+    if (command === 'schema-commands') return send({ schemaCommands });
     if (command === 'stage-submission') return send({ staged:!!await stageLiveSubmission(event,user,payload,new Date(at)) });
     if (command === 'fail-note-write') {
       const insertOne = Note.collection.insertOne;

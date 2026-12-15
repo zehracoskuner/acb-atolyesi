@@ -28,7 +28,7 @@ async function collectionRequirements() {
   return requirements.sort((a, b) => a.collection.localeCompare(b.collection));
 }
 
-function matchesIndex(actual, [key, options]) {
+export function matchesReleaseIndex(actual, [key, options]) {
   return isDeepStrictEqual(Object.entries(actual.key), Object.entries(key)) &&
     ["unique", "sparse", "hidden"].every(option => Boolean(actual[option]) === Boolean(options[option])) &&
     indexOptions.every(option => isDeepStrictEqual(actual[option], options[option]));
@@ -47,7 +47,7 @@ export async function inspectReleaseDatabase(db) {
   const audit = await Promise.all(requirements.map(async ({ collection, indexes }) => {
     const exists = existing.has(collection);
     const installed = exists ? await db.collection(collection).listIndexes({ maxTimeMS }).toArray() : [];
-    return { collection, exists, installed, missing: indexes.filter(index => !installed.some(item => matchesIndex(item, index))) };
+    return { collection, exists, installed, missing: indexes.filter(index => !installed.some(item => matchesReleaseIndex(item, index))) };
   }));
   const installedIndexes = model => audit.find(row => row.collection === model.collection.name).installed;
   const [spotlightReady, moderationHoldBackfill] = await Promise.all([

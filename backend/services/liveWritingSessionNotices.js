@@ -49,7 +49,8 @@ export async function processWorkshopAnnouncements(now) {
   const deliveries = [['pilotAnnouncementDelivery','pilot_announcement'], ['pilotHighlightDelivery','pilot_highlight']];
   if (contestTournamentEnabled()) deliveries.push(['contestResultDelivery','contest_results']);
   for (const [field, kind] of deliveries) {
-    const pending = { ...(kind === 'contest_results' ? { contestPolicy:true } : { pilotReview:true }), deletedAt:null, [`${field}.done`]:false };
+    const pending = { ...(kind === 'contest_results' ? { contestPolicy:true } : { pilotReview:true }), announcedAt:{ $type:'date' },
+      status:{ $ne:'draft' }, deletedAt:null, [`${field}.done`]:false };
     const events = await Event.find(pending).sort(`${field}.at _id`).limit(10).select('_id').lean();
     for (const { _id } of events) await mutateEvent(String(_id), async (event, session) => {
       const job = event[field];

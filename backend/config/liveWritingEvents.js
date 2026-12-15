@@ -1,26 +1,32 @@
 import { eventBuckets } from '../../shared/liveWritingEvents.js';
 export { eventBuckets, eventStatusLabels, eventTypes } from '../../shared/liveWritingEvents.js';
 
-// The release keeps workshop activity in the isolated test runners. The normal
-// server requires MONGO_URI and can be connected to the same database as production.
-const isolatedTest = () => process.env.NODE_ENV === 'test' && !process.env.MONGO_URI && !process.env.RAILWAY_ENVIRONMENT_ID;
+export const isolatedLiveWritingTest = () => process.env.NODE_ENV === 'test' && !process.env.MONGO_URI && !process.env.RAILWAY_ENVIRONMENT_ID;
+const productionWorkshop = () => process.env.NODE_ENV === 'production' || Boolean(process.env.RAILWAY_ENVIRONMENT_ID);
 const unavailable = res => res.status(404).json({ message: 'İstenen kaynak bulunamadı.' });
 
-export const liveWritingEventsEnabled = () => isolatedTest() && process.env.LIVE_WRITING_EVENTS_ENABLED === 'true';
-export function requireIsolatedLiveWritingTest(_req, res, next) {
+export const liveWritingEventsEnabled = () => (isolatedLiveWritingTest() || productionWorkshop()) &&
+  process.env.LIVE_WRITING_EVENTS_ENABLED === 'true';
+export function requireLiveWritingAdministration(_req, res, next) {
   res.set('Cache-Control', 'private, no-store');
-  return isolatedTest() ? next() : unavailable(res);
+  return isolatedLiveWritingTest() || liveWritingEventsEnabled() ? next() : unavailable(res);
 }
 export function requireLiveWritingEventsEnabled(req, res, next) {
   res.set('Cache-Control', 'private, no-store');
   return liveWritingEventsEnabled() ? next() : unavailable(res);
 }
 
-export const liveWritingResultExtrasEnabled = () => isolatedTest() && process.env.LIVE_WRITING_RESULT_EXTRAS_ENABLED === 'true';
-export const meetupPilotEnabled = () => isolatedTest() && process.env.LIVE_WRITING_MEETUP_PILOT_ENABLED === 'true';
-export const liveWritingContestEnabled = () => isolatedTest() && process.env.LIVE_WRITING_CONTEST_ENABLED !== 'false';
+export const liveWritingResultExtrasEnabled = () => isolatedLiveWritingTest()
+  ? process.env.LIVE_WRITING_RESULT_EXTRAS_ENABLED === 'true'
+  : liveWritingEventsEnabled() && process.env.LIVE_WRITING_RESULT_EXTRAS_ENABLED !== 'false';
+export const meetupPilotEnabled = () => isolatedLiveWritingTest()
+  ? process.env.LIVE_WRITING_MEETUP_PILOT_ENABLED === 'true'
+  : liveWritingEventsEnabled() && process.env.LIVE_WRITING_MEETUP_PILOT_ENABLED !== 'false';
+export const liveWritingContestEnabled = () => (isolatedLiveWritingTest() || liveWritingEventsEnabled()) &&
+  process.env.LIVE_WRITING_CONTEST_ENABLED !== 'false';
 export const contestTournamentEnabled = () => liveWritingContestEnabled() &&
-  process.env.LIVE_WRITING_CONTEST_TOURNAMENT_ENABLED === 'true';
+  (isolatedLiveWritingTest() ? process.env.LIVE_WRITING_CONTEST_TOURNAMENT_ENABLED === 'true'
+    : process.env.LIVE_WRITING_CONTEST_TOURNAMENT_ENABLED !== 'false');
 export const activeOrganizationScope = () => !liveWritingContestEnabled() ? { organizationKind: { $ne:'contest' } } :
   contestTournamentEnabled() ? {} : { contestPolicy: { $ne:true } };
 export const contestLimits = {

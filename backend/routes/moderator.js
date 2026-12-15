@@ -14,10 +14,11 @@ import { liveWritingPath } from '../../shared/liveWritingEvents.js';
 import { requireLiveWritingEventsEnabled } from '../config/liveWritingEvents.js';
 import { liveWritingHandler as live, pageNumber } from './liveWritingEvents.js';
 import { assignedLiveWritingEvents, moderateLiveWritingEvent, readLiveWritingModeration, updateLiveWritingCase } from '../services/liveWritingEventModeration.js';
+import { requireManagedWorkshopStorage } from '../services/liveWritingParticipation.js';
 
 const router = Router();
 const workshop = Router();
-router.use(liveWritingPath, requireLiveWritingEventsEnabled, (_req, res, next) => {
+router.use(liveWritingPath, requireLiveWritingEventsEnabled, requireManagedWorkshopStorage, (_req, res, next) => {
   res.set('Cache-Control', 'private, no-store'); next();
 }, workshop);
 workshop.get('/', live(async (req, res) => res.json(await assignedLiveWritingEvents(req.user.id, pageNumber(req.query.page)))));

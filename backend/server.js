@@ -32,6 +32,9 @@ import mobileRoutes from "./routes/mobile.js";
 import mobileLinkRoutes from './routes/mobileLinks.js';
 import adminRoutes from "./routes/admin.js";
 import liveWritingEvents from "./routes/liveWritingEvents.js";
+import { liveWritingEventsEnabled } from "./config/liveWritingEvents.js";
+import { prepareLiveWritingIndexes, startLiveWritingParticipationWorker } from "./services/liveWritingParticipation.js";
+import { startLiveWritingWorker } from "./services/liveWritingTimeline.js";
 import { liveWritingPath } from "../shared/liveWritingEvents.js";
 import requireRole from "./middlewares/requireRole.js";
 import userRoutes           from "./routes/user.js";
@@ -280,6 +283,10 @@ const startServer = async () => {
   try {
     await connectDB();
     await checkManagedDatabaseReady();
+    const startWorkshop = liveWritingEventsEnabled() && await prepareLiveWritingIndexes().then(() => true, error => {
+      console.error("Canlı Yazı Atölyesi hazır değil:", error.code ?? error.name);
+      return false;
+    });
     if (hasRailwayRelease) {
       // Prove that the deployed reader can retrieve evidence without loading MongoDB bytes.
       ImageAsset.findOne({ "evidence.publicId": { $exists: true } }).select("evidence").maxTimeMS(3000).lean()
@@ -291,6 +298,7 @@ const startServer = async () => {
     const server = app.listen(PORT, "0.0.0.0", () => {
       const stopSpotlight = startSpotlightWorker();
       const stopCharacterAi = startCharacterAiWorker();
+      const stopWorkshop = startWorkshop ? [startLiveWritingWorker(), startLiveWritingParticipationWorker()] : [];
       let sweep;
       const sweepTimer = setInterval(() => {
         if (!sweep) sweep = sweepCharacterImages().catch(error => console.error("Character image cleanup:", error.name))
@@ -299,7 +307,7 @@ const startServer = async () => {
       sweepTimer.unref();
       stopWorker = async () => {
         clearInterval(sweepTimer);
-        await Promise.all([stopSpotlight(), stopCharacterAi(), sweep]);
+        await Promise.all([stopSpotlight(), stopCharacterAi(), ...stopWorkshop.map(stop => stop()), sweep]);
       };
       console.log(`🚀 ACB Atölyesi ${PORT} portunda çalışıyor`);
     });

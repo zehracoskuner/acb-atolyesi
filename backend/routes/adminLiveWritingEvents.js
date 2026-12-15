@@ -5,7 +5,7 @@ import {
 } from '../services/liveWritingEvents.js';
 import {
   booleanSettings, contestCapacity, contestLimits, contestTournamentEnabled, defaultTimeZone, eventBuckets, eventStatusLabels, eventTypes, initialTotalCapacity,
-  liveWritingEventsEnabled, numberSettings, recommendedAttendance, requireIsolatedLiveWritingTest, requireLiveWritingEventsEnabled, requireLiveWritingResultExtras, scoringV1,
+  liveWritingEventsEnabled, numberSettings, recommendedAttendance, requireLiveWritingAdministration, requireLiveWritingEventsEnabled, requireLiveWritingResultExtras, scoringV1,
 } from '../config/liveWritingEvents.js';
 import { readCatalog } from '../services/liveWritingCatalog.js';
 import { liveWritingHandler as handle, pageNumber } from './liveWritingEvents.js';
@@ -26,6 +26,7 @@ import { manageWorkshopIncident } from '../services/liveWritingWorks.js';
 import { sendWorkshopSessionNotice } from '../services/liveWritingSessionNotices.js';
 import { extendMeetupBetaTarget, readMeetupBetaPolicy } from '../services/liveWritingMeetupBeta.js';
 import { resultThemeInventory } from '../../shared/liveWritingResultThemes.js';
+import { requireManagedWorkshopStorage } from '../services/liveWritingParticipation.js';
 
 const router = Router();
 router.use(requireRole('admin'));
@@ -38,7 +39,7 @@ router.get('/catalog', handle(async (_req, res) => {
     recommendedAttendance, initialTotalCapacity, scoring: scoringV1,
     ...(contestTournamentEnabled() && { tournament:{ capacity:contestCapacity, limits:contestLimits } }) });
 }));
-router.use(requireIsolatedLiveWritingTest);
+router.use(requireLiveWritingAdministration, requireManagedWorkshopStorage);
 router.get('/', handle(async (req, res) => {
   res.json(await listEvents(req.query.bucket ?? 'drafts', String(pageNumber(req.query.page)), req.query.organization));
 }));

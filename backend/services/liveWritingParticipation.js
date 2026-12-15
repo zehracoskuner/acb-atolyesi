@@ -20,7 +20,8 @@ import { leaderboardConsent, publicationNoticeVersion, readLeaderboardConsent } 
 import { publicExercise } from './liveWritingCatalog.js';
 import { refreshLiveEvent } from './liveWritingTimeline.js';
 import { writeWorkshopNotice } from './liveWritingSessionNotices.js';
-import { activeOrganizationScope, liveWritingEventsEnabled, liveWritingResultExtrasEnabled } from '../config/liveWritingEvents.js';
+import { activeOrganizationScope, isolatedLiveWritingTest, liveWritingEventsEnabled, liveWritingResultExtrasEnabled } from '../config/liveWritingEvents.js';
+import { matchesReleaseIndex } from './databaseRelease.js';
 import { prepareMeetupBetaPolicy } from './liveWritingMeetupBeta.js';
 
 const minute = 60_000;
@@ -48,10 +49,26 @@ export const validId = id => typeof id === 'string' && /^[a-f\d]{24}$/i.test(id)
 export const validRequestId = id => typeof id === 'string' && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(id);
 
 const indexPreparation = new WeakMap();
+async function verifyManagedWorkshopIndexes(connection) {
+  const sharedKeys = /^(workshopEvent$|liveWritingNoticeKey$|liveWritingSource\.)/;
+  const models = Object.values(mongoose.models).filter(model =>
+    model.modelName.startsWith('LiveWriting') || ['Feedback', 'Note', 'Notification'].includes(model.modelName));
+  await Promise.all(models.map(async model => {
+    const indexes = await connection.collection(model.collection.name).listIndexes({ maxTimeMS: 5000 }).toArray();
+    const required = model.schema.indexes().filter(([key]) =>
+      model.modelName.startsWith('LiveWriting') || Object.keys(key).some(field => sharedKeys.test(field)));
+    if (required.some(index => !indexes.some(installed => matchesReleaseIndex(installed, index))) ||
+        (model === LiveWritingResult && indexes.some(index => index.unique && Object.keys(index.key).join() === 'event,submission'))) {
+      throw new Error('Atölye indeksleri hazır değil.');
+    }
+  }));
+}
+
 export function prepareLiveWritingIndexes() {
   const connection = mongoose.connection.db;
   if (!indexPreparation.has(connection)) {
     const prepare = async () => {
+      if (!isolatedLiveWritingTest()) return verifyManagedWorkshopIndexes(connection);
       await Promise.all([
         LiveWritingEvent, Participant, Command, Invitation, LiveWritingText, LiveWritingAccess,
         LiveWritingResult, LiveWritingReview, LiveWritingResultVersion, LiveWritingReviewSignal, LiveWritingSequence, Achievement, Notification,
@@ -72,6 +89,14 @@ export function prepareLiveWritingIndexes() {
     indexPreparation.set(connection, prepare().catch(error => { indexPreparation.delete(connection); throw error; }));
   }
   return indexPreparation.get(connection);
+}
+
+export async function requireManagedWorkshopStorage(_req, res, next) {
+  if (!isolatedLiveWritingTest()) {
+    try { await prepareLiveWritingIndexes(); }
+    catch { return res.status(503).json({ message: 'Canlı Yazı Atölyesi şu anda hazır değil.' }); }
+  }
+  return next();
 }
 
 export function eventFilter(id, scope = {}) {
@@ -198,7 +223,7 @@ export function startLiveWritingParticipationWorker() {
     running = (async () => {
       const now = new Date();
       const due = await LiveWritingEvent.find({
-        ...publicEvents, deletedAt: null, reconcileAt: { $type: 'date', $lte: now },
+        ...publicEvents, ...activeOrganizationScope(), deletedAt: null, reconcileAt: { $type: 'date', $lte: now },
         $or: [{ status: { $in: approvedStages } }, { status: { $in: [...registrationStates, 'approval_pending'] }, startsAt: { $gt: now } }],
       }).sort({ reconcileAt: 1, _id: 1 }).limit(50).select('_id').lean();
       for (const { _id } of due) {
