@@ -1,14 +1,14 @@
 import MentionInput from "./MentionInput";
 import LogContent from "./LogContent";
+import LogCommentRow from "./LogCommentRow";
 import { logCommentThreads } from "./logCommentThreads";
-import LogReplyMention from "./LogReplyMention";
-import "../styles/LogReplies.css";
 import { loadLogTarget } from "../lib/loadLogTarget";
 import { useLike } from "../hooks/useLike";
 import { useMembership } from "../lib/membershipContext";
 // src/components/LogTab.jsx
 
 import { useCallback, useState, useEffect, useRef } from "react";
+import { Send } from "lucide-react";
 import { apiGet, apiPost, apiPut } from "../lib/api";
 
 const MAX_CHARS = 800;
@@ -39,8 +39,7 @@ export function CommentSection({ logId, isLoggedIn, logAuthorId, initialCount = 
   const [text,      setText]      = useState("");
   const [posting,   setPosting]   = useState(false);
   const [error,     setError]     = useState("");
-  const { user: currentUser, requireMember } = useMembership();
-  const myId = currentUser?._id || currentUser?.id;
+  const { requireMember } = useMembership();
   const [replyTo, setReplyTo] = useState(null);
   const inputRef = useRef(null);
   const postingRef = useRef(false);
@@ -95,7 +94,16 @@ export function CommentSection({ logId, isLoggedIn, logAuthorId, initialCount = 
   function handleDelete(commentId) {
     setComments(prev => prev.filter(c => c._id !== commentId));
     setReplyTo(current => current?._id === commentId ? null : current);
+  }
 
+  function handleUpdate(updated) {
+    setComments(prev => prev.map(comment => comment._id === updated._id ? updated : comment));
+    setReplyTo(current => current?._id === updated._id ? updated : current);
+  }
+
+  function handleReply(comment) {
+    setReplyTo(comment);
+    inputRef.current?.focus();
   }
 
   const count = loaded ? comments.length : initialCount;
@@ -118,37 +126,11 @@ export function CommentSection({ logId, isLoggedIn, logAuthorId, initialCount = 
             <p className="log-comment-empty">Henüz yorum yok. İlk yorumu sen yaz!</p>
           ) : (
             <div className="log-comment-list">
-              {logCommentThreads(comments).map(({ comment: c, parent, isReply }) => {
-                const isOwn       = myId && c.author?._id === myId;
-                const isLogOwner  = myId && logAuthorId === myId;
-                const canDelete   = isOwn || isLogOwner;
-                return (
-                  <div key={c._id} className={`log-comment-item${isReply ? " is-reply" : ""}`}>
-                    <div className="log-comment-avatar">
-                      {c.author?.avatarUrl
-                        ? <img src={c.author.avatarUrl} alt="" />
-                        : <span>{(c.author?.kullaniciAdi || "?")[0].toUpperCase()}</span>
-                      }
-                    </div>
-                    <div className="log-comment-body">
-                      <div className="log-comment-header">
-                        <span className="log-comment-author">{c.author?.kullaniciAdi || "Yazar"}</span>
-                        <span className="log-comment-time">{timeAgo(c.createdAt)}</span>
-
-                      </div>
-                      <LogContent content={c.content} mentions={c.mentions} endpoint={`/logs/${logId}/comments/${c._id}`} className="log-comment-text"
-                    canEdit={isOwn} canDelete={canDelete} comment={c}
-                    onUpdated={updated => { setComments(prev => prev.map(item => item._id === updated._id ? updated : item)); setReplyTo(current => current?._id === updated._id ? updated : current); }}
-                    onDeleted={() => handleDelete(c._id)}><LogReplyMention comment={c} parent={parent} /></LogContent>
-                  <button type="button" className="log-reply-button" disabled={posting} onClick={() => {
-                    if (!requireMember()) return;
-                    setReplyTo(c);
-                    inputRef.current?.focus();
-                  }}>Yanıt ver</button>
-                    </div>
-                  </div>
-                );
-              })}
+              {logCommentThreads(comments).map(({ comment, parent, isReply }) => (
+                <LogCommentRow key={comment._id} logId={logId} logAuthorId={logAuthorId}
+                  comment={comment} parent={parent} isReply={isReply} posting={posting}
+                  onReply={handleReply} onUpdated={handleUpdate} onDeleted={() => handleDelete(comment._id)} />
+              ))}
             </div>
           )}
 
@@ -170,13 +152,9 @@ export function CommentSection({ logId, isLoggedIn, logAuthorId, initialCount = 
                   maxLength={500}
                   disabled={posting || loading || !loaded}
                 />
-                <button className="log-comment-submit" type="submit" disabled={!text.trim() || posting || loading || !loaded}>
-                  {posting ? "…" : (
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                      <line x1="22" y1="2" x2="11" y2="13"/>
-                      <polygon points="22 2 15 22 11 13 2 9 22 2"/>
-                    </svg>
-                  )}
+                <button className="log-comment-submit" type="submit" disabled={!text.trim() || posting || loading || !loaded}
+                  aria-label={posting ? "Yorum gönderiliyor" : "Yorumu gönder"}>
+                  {posting ? "…" : <Send size={14} aria-hidden="true" />}
                 </button>
               </div>
             </form>

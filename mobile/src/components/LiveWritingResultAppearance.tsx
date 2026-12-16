@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type PropsWithChildren, type ReactNode } from 'react';
-import { AccessibilityInfo, AppState, Image, Platform, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { AccessibilityInfo, AppState, Image, Platform, Pressable, StyleSheet, Switch, Text, View, type ScrollView } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { defaultResultAppearance, plainResultTheme, resolveResultTheme, resultAppearance, resultCoverFrame, resultMotionAllowed,
   resultTheme, resultThemes, type ResultAppearance, type ResultTheme } from '../../../shared/liveWritingResultThemes.js';
@@ -7,17 +7,21 @@ import type { ResultEvent } from '../../../shared/liveWritingPersonalResult';
 import { activeAccountId } from '../api';
 import { liveResultAppearance } from '../liveWriting';
 import { resultThemeAssets } from '../resultThemeAssets.generated';
-import { Button, useUI } from '../ui';
-import { ResultLayout, ResultPanel } from './LiveWritingResult';
-import Disclosure from './ResultDisclosure';
+import { Button, TextAction, useUI } from '../ui';
+import { ResultLayout } from './LiveWritingResult';
+import ResultSheet from './ResultSheet';
 import ResultThemePreview from './ResultThemePreview';
 import ResultThemeMotion, { supportsResultMotion } from './ResultThemeMotion';
 
 const selectable = resultThemes.filter(({ id }) => id === plainResultTheme || resultThemeAssets[id]?.mobile?.still != null);
 
-export default function LiveWritingResultAppearance({ account, event, navigation, identity, children }:
-  PropsWithChildren<{ account: string; event: ResultEvent | null; navigation: ReactNode; identity: ReactNode }>) {
+export default function LiveWritingResultAppearance({ account, event, navigation, identity, scrollRef, children }: {
+  account: string; event: ResultEvent | null; navigation: ReactNode; identity: ReactNode; scrollRef: RefObject<ScrollView | null>;
+  children: (themeId: string) => ReactNode;
+}) {
+  const { colors } = useUI();
   const [appearance, setAppearance] = useState(defaultResultAppearance);
+  const [themeOpen, setThemeOpen] = useState(false);
   const [verified, setVerified] = useState(false);
   const [failed, setFailed] = useState<string[]>([]);
   const [loaded, setLoaded] = useState<number>();
@@ -62,12 +66,18 @@ export default function LiveWritingResultAppearance({ account, event, navigation
   const background = assets?.still != null && theme?.focal && <Backdrop key={id} still={assets.still} motionAsset={assets.motion}
     focal={theme.focal.mobile} ready={stillReady} motion={verified && appearance.motion} onLoad={() => setLoaded(assets.still)}
     onError={() => { setLoaded(undefined); setFailed(current => [...current, id]); }}/>;
-  return <ResultLayout background={background} themed={stillReady} scrim={theme?.scrim} navigation={navigation} identity={identity}>
-    {enabled && options.length > 1 && <ResultPanel><Disclosure title="Sonuç teması">
+  const themeAvailable = enabled && options.length > 1;
+  const actionStyle = { paddingHorizontal: 9, borderRadius: 6, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface };
+  const toolbar = <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+    <View style={actionStyle}>{navigation}</View>
+    {themeAvailable && <View style={actionStyle}><TextAction title="Sonuç teması" onPress={() => setThemeOpen(true)}/></View>}
+  </View>;
+  return <ResultLayout background={background} themed={stillReady} scrim={theme?.scrim} navigation={toolbar} identity={identity} scrollRef={scrollRef}>
+    {themeAvailable && themeOpen && <ResultSheet title="Sonuç teması" visible onClose={() => setThemeOpen(false)}>
       <Picker appearance={appearance} options={options} eventTheme={event.resultThemeId}
         motionAvailable={supportsResultMotion && assets?.motion != null} update={update} busy={busy} error={error}/>
-    </Disclosure></ResultPanel>}
-    {children}
+    </ResultSheet>}
+    {children(id)}
   </ResultLayout>;
 }
 

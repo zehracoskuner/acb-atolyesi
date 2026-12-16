@@ -11,6 +11,7 @@ import SayfaYukleniyor from "./components/SayfaYukleniyor";
 import { AdminGuard, ModeratorGuard } from "./components/AdminGuard";
 import Layout from "./components/Layout";
 import MembershipGate from "./components/MembershipGate";
+import WebAppearanceProvider from "./components/WebAppearanceProvider";
 
 // ── Lazy sayfalar ──────────────────────────────────────────────────────────
 const Register              = lazy(() => import("./pages/Register"));
@@ -59,6 +60,7 @@ const SozlesmeKabul          = lazy(() => import("./pages/SozlesmeKabul"));
 createRoot(document.getElementById("root")).render(
   <BrowserRouter>
     <SessionProvider>
+    <WebAppearanceProvider>
     <Suspense fallback={<SayfaYukleniyor />}>
       <Routes>
 
@@ -138,6 +140,7 @@ createRoot(document.getElementById("root")).render(
 
       </Routes>
     </Suspense>
+    </WebAppearanceProvider>
   </SessionProvider>
   </BrowserRouter>
 );

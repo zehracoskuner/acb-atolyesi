@@ -1,8 +1,8 @@
 import { useEffect, useRef } from 'react';
-import { Text, View, useWindowDimensions } from 'react-native';
+import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import type { FormScope } from '../formDraftEngine';
 import { useFormDrafts } from '../useFormDrafts';
-import { Button, ErrorBox, Field, IconButton, Page, ThemedModal, useAction, useUI } from '../ui';
+import { Button, ErrorBox, Field, fonts, IconButton, Page, ThemedModal, useAction, useUI } from '../ui';
 import { FormDraftPanel, FormRichText } from './FormDraftPanel';
 import type { EditorHandle } from './RichEditor';
 
@@ -19,7 +19,7 @@ export function useArchiveForm(scope: FormScope, reload: () => void) {
 export function ArchiveEditor({ editor, title, exerciseTransfer }: {
   editor: ReturnType<typeof useArchiveForm>; title: string; exerciseTransfer?: boolean;
 }) {
-  const { styles } = useUI();
+  const { styles, colors } = useUI();
   const { height } = useWindowDimensions();
   const rich = useRef<EditorHandle>(null);
   const action = useAction();
@@ -39,19 +39,19 @@ export function ArchiveEditor({ editor, title, exerciseTransfer }: {
     await rich.current?.flush();
     await editor.save();
   });
-
-  return <ThemedModal animationType="slide" onRequestClose={close}>
-    <Page modal safeTop keyboardVerticalOffset={0} contentStyle={{ maxWidth: 720, gap: 12 }} header={
-      <View style={{ paddingHorizontal: 20, paddingVertical: 4, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        <Text accessibilityRole="header" style={[styles.heading, { flex: 1 }]}>{title}</Text>
-        <IconButton icon="close-outline" label="Düzenlemeyi kapat" onPress={close}/>
+  return <ThemedModal animationType={personal ? 'fade' : 'slide'} onRequestClose={close}>
+    <Page modal safeTop keyboardVerticalOffset={0} contentStyle={[layout.content, personal && layout.personalContent]} header={
+      <View style={[layout.header, personal && { borderBottomWidth: 1, borderColor: colors.divider, backgroundColor: colors.navigationSurface }]}>
+        {personal && <IconButton icon="arrow-back-outline" label="Düzenlemeyi kapat" onPress={close}/>}
+        <Text accessibilityRole="header" style={[styles.heading, layout.title, personal && layout.personalTitle]}>{title}</Text>
+        {!personal && <IconButton icon="close-outline" label="Düzenlemeyi kapat" onPress={close}/>}
       </View>
     }>
       {exerciseTransfer && <Text accessibilityLiveRegion="polite" style={styles.text}>Bu not yazı egzersizinden oluşturuldu.</Text>}
       <ErrorBox error={action.error}/>
       <FormDraftPanel editor={editor}/>
       {!draft.conflict && <>
-        <Field label={world ? 'Ad' : 'Başlık'} value={draft.data[titleField]} maxLength={world ? 120 : undefined}
+        <Field label={world ? 'Ad' : 'Başlık'} value={draft.data[titleField]} maxLength={world ? 120 : undefined} keyboardAppearance={personal ? 'dark' : undefined}
           onChangeText={value => editor.update({ [titleField]: value })}/>
         {world ? <>
           <Field label="Açıklama" multiline maxLength={2000} value={draft.data.description} onChangeText={description => editor.update({ description })}/>
@@ -66,3 +66,11 @@ export function ArchiveEditor({ editor, title, exerciseTransfer }: {
     </Page>
   </ThemedModal>;
 }
+
+const layout = StyleSheet.create({
+  content: { maxWidth: 720, gap: 12 },
+  personalContent: { paddingHorizontal: 14, paddingTop: 12 },
+  header: { paddingHorizontal: 20, paddingVertical: 4, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  title: { flex: 1 },
+  personalTitle: { fontFamily: fonts.semibold, fontSize: 20, lineHeight: 26 },
+});

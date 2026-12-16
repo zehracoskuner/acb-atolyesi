@@ -1073,6 +1073,7 @@ Authorization: Bearer <token>   // opsiyonel — isFollowedByMe için gerekli
     "followers":     ["6643...", "6644..."],   // ObjectId dizisi
     "following":     ["6641..."],
     "createdAt":     "2025-01-15T...",
+    "isAdmin":       false,  // Profil tacını yalnızca yönetici hesaplarında gösterir
     "isFollowedByMe": false   // Bearer token yoksa her zaman false
   }
 }
@@ -1515,7 +1516,7 @@ Modern oluşturma isteği `organizationKind` alanını kullanır. Kontrol alanla
 
 Açıklama seçeneği `{ mode: "start" | "manual" }`, `{ mode: "offset", minutes: 5 | 10 | 15 }` veya `{ mode: "scheduled", at }` biçimindedir. Planlı açıklama ofsetli ISO zamanıdır. Manuel açıklama mevcut yönetici `PATCH /:id/live` yolunda `{ action: "reveal", revision, reason }` kullanır.
 
-Lobi `room.checkInOpen` ile mevcut yoklama penceresini, `admitted` ile uygun yoklamayı ve `writingReady` ile ortak yazma aşamasına geçişi bildirir. `writingEndsAt` ortak bitiştir. `scheduleNote` yalnızca erteleme isteğinde katılımcılar için girilen isteğe bağlı `publicReason` alanından gelir. `live_writing_session` bildirimi `liveWritingEventId` ile kişisel katılım ekranına açılır ve erişim tekrar doğrulanır. `/pinned` iptal edilmiş yakın tarihli bir katılım için isteğe bağlı `recentParticipationId` döndürebilir.
+Lobi `room.checkInOpen` ile mevcut yoklama penceresini, `admitted` ile uygun yoklamayı ve `writingReady` ile ortak yazma aşamasına geçişi bildirir. `writingEndsAt` ortak bitiştir. `scheduleNote` yalnızca erteleme isteğinde katılımcılar için girilen isteğe bağlı `publicReason` alanından gelir. `live_writing_session` bildirimi `liveWritingEventId` ile kişisel katılım ekranına açılır ve erişim tekrar doğrulanır. İptal edilen oturumlar Akış duyurularından çıkarılır. `/pinned` eski istemciler için `recentParticipationId: null` döndürür.
 
 Değerlendirme örneği modern etkinlikte `feedbackFields`, `reminder`, `feedbackLimit`, `emptyFeedbackAllowed` ve `scoresRequired` alanlarını taşır. İstek tek alanlı `feedback` veya `feedbackParts: { liked?, improve? }` alır. İki biçim aynı istekte kullanılamaz. Başka yazarın metni yalnızca mevcut yetki ve süre içinde döner. Geç geri bildirim ayrı saklanır. Puanlamasız modern etkinlikte boş tamamlanan kayıt okuma ilerlemesine dahil edilir. Geri bildirim sayısı yalnızca dolu yorumları kapsar. Kişisel arşiv ve kimlikli yönetici arşivi kaydedilen bölümleri ayrı taşıyabilir.
 

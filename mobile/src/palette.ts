@@ -1,26 +1,27 @@
 export type ThemeMode = 'system' | 'light' | 'dark';
 export type ColorScheme = Exclude<ThemeMode, 'system'>;
+export const defaultThemeMode: ThemeMode = 'light';
 
 const neutral = {
   light: {
-    background: '#F6F3EE', surface: '#FCFAF6', surfaceSecondary: '#EFEAE3',
-    surfaceRaised: '#FFFDFA', inputSurface: '#FFFDFA', modalSurface: '#FFFDFA',
-    navigationSurface: '#FAF7F2', pressedSurface: '#E7E0D7', disabledSurface: '#E8E2DA',
-    textPrimary: '#282522', textSecondary: '#514A43', textHelper: '#655C53',
-    placeholder: '#6D6258', textDisabled: '#665E55', iconPrimary: '#352F2B',
-    iconSecondary: '#655C53', border: '#CFC5B9', divider: '#DFD7CE', inputBorder: '#87786A',
+    background: '#F5EFE3', surface: '#FEF9F0', surfaceSecondary: '#EDE2D2',
+    surfaceRaised: '#FFFDF8', inputSurface: '#FFFCF5', modalSurface: '#FFF9EC',
+    navigationSurface: '#FBF4E7', pressedSurface: '#EBDECB', disabledSurface: '#ECE1D2',
+    textPrimary: '#202C39', textSecondary: '#4C443D', textHelper: '#554C42',
+    placeholder: '#62574B', textDisabled: '#62574B', iconPrimary: '#2A3846',
+    iconSecondary: '#5B5146', border: '#CDBDA7', divider: '#DFD1BC', inputBorder: '#7C6B58',
     success: '#345947', successSurface: '#E8EFE8',
     error: '#91382F', errorSurface: '#F8E9E3',
     warning: '#694C24', warningSurface: '#F4EAD5',
     info: '#36536C', infoSurface: '#E7EEF2',
   },
   dark: {
-    background: '#1B1918', surface: '#24211F', surfaceSecondary: '#2C2825',
-    surfaceRaised: '#2E2A27', inputSurface: '#211E1C', modalSurface: '#302C29',
-    navigationSurface: '#23201E', pressedSurface: '#3A342F', disabledSurface: '#332F2B',
-    textPrimary: '#F0EAE2', textSecondary: '#D4C9BC', textHelper: '#BFB2A4',
-    placeholder: '#B1A498', textDisabled: '#B6A99B', iconPrimary: '#E8DED3',
-    iconSecondary: '#BFB2A4', border: '#51483F', divider: '#403830', inputBorder: '#968475',
+    background: '#0E1824', surface: '#211C18', surfaceSecondary: '#2D251D',
+    surfaceRaised: '#29221D', inputSurface: '#14212D', modalSurface: '#2B231D',
+    navigationSurface: '#12202D', pressedSurface: '#3B3025', disabledSurface: '#322A22',
+    textPrimary: '#F5EADD', textSecondary: '#D7CABC', textHelper: '#BCAB9A',
+    placeholder: '#B6A797', textDisabled: '#B5A492', iconPrimary: '#F2E3D0',
+    iconSecondary: '#C6B6A2', border: '#55493D', divider: '#3E372F', inputBorder: '#A18C76',
     success: '#B5D5BF', successSurface: '#293931',
     error: '#F2B4A5', errorSurface: '#432D28',
     warning: '#E8C490', warningSurface: '#3F3426',
@@ -39,6 +40,7 @@ type SemanticColors = typeof neutral.light & AccentColors & { focusBorder: strin
 export type AppColors = SemanticColors & {
   paper: string; card: string; ink: string; muted: string; rust: string;
   line: string; soft: string; pale: string;
+  buttonSurface?: string;
 };
 
 export const overlayColors = { scrim: '#00000066', subtleScrim: '#00000038', shadow: '#000000' };
@@ -51,8 +53,8 @@ export const paletteOptions = {
   },
   vanilla: {
     name: 'Kehribar',
-    light: { accent: '#684A23', accentSecondary: '#765732', accentPressed: '#503613', onAccent: '#FFF9ED', selectedSurface: '#F0E6D4' },
-    dark: { accent: '#E1BD87', accentSecondary: '#C5AA81', accentPressed: '#F1D1A0', onAccent: '#2C2116', selectedSurface: '#453727' },
+    light: { accent: '#715027', accentSecondary: '#785533', accentPressed: '#503613', onAccent: '#FFF9ED', selectedSurface: '#F0DFC3' },
+    dark: { accent: '#E5BF86', accentSecondary: '#D2B48C', accentPressed: '#F1D1A0', onAccent: '#2C2116', selectedSurface: '#283B4D' },
   },
   lilac: {
     name: 'Leylak',
@@ -68,7 +70,7 @@ export const paletteOptions = {
 
 export type PaletteId = keyof typeof paletteOptions;
 export const paletteIds = Object.keys(paletteOptions) as PaletteId[];
-export const defaultPalette: PaletteId = 'classic';
+export const defaultPalette: PaletteId = 'vanilla';
 
 function createColors(id: PaletteId, scheme: ColorScheme): AppColors {
   const surface = neutral[scheme];
@@ -100,7 +102,7 @@ export function parsePalette(value: string | null): PaletteId {
 }
 
 export function parseThemeMode(value: string | null): ThemeMode {
-  return value === 'light' || value === 'dark' ? value : 'system';
+  return value === 'dark' || value === 'system' ? value : defaultThemeMode;
 }
 
 export function resolveColorScheme(mode: ThemeMode, system: ColorScheme | 'unspecified' | null | undefined): ColorScheme {

@@ -44,9 +44,10 @@ describe("Explore content and access links", () => {
     expect(html).toContain("Akış");
     expect(html).not.toContain("Takip ettiklerin");
   });
-  it("opens the character tab by URL and keeps the three discovery tabs in order", () => {
+  it("opens the character view by URL and highlights its top option", () => {
     const html = render(<ExplorePage />, "/keşfet?view=characters");
-    expect(html).toMatch(/>Keşfet<\/button>.*>Akış<\/button>.*aria-pressed="true">Karakterler Çevrimiçi <span class="explore-beta">Beta<\/span><\/button>/);
+    expect(html).toMatch(/aria-label="İçerik görünümü"><button[^>]*>Keşfet<\/button><button[^>]*>Akış<\/button><button[^>]*aria-pressed="true">Karakterler Çevrimiçi/);
+    expect(html).toContain('id="explore-list-title">Karakterler Çevrimiçi');
     expect(html).toContain("Başvurularım ve yeni başvuru");
     expect(html).toContain("Karakter Günlüğü");
     expect(html).toContain('aria-labelledby="online-directory-title"');

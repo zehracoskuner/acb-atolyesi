@@ -1,0 +1,288 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&family=Playfair+Display:ital,wght@0,700;1,400&display=swap');
+
+.auth-page {
+  --auth-scene: url('../assets/login-dawn-library.jpg');
+  --auth-backdrop: #f8efdf;
+  --auth-scene-tint: rgba(252, 245, 231, .48);
+  --auth-banner-tint: var(--auth-scene-tint);
+  --auth-card-shadow: rgba(82, 57, 37, .2);
+  --auth-ink: #192934;
+  --auth-accent: #805633;
+  --auth-muted: #6f6052;
+  --auth-border: #e1d2c0;
+  background:
+    linear-gradient(180deg, var(--auth-scene-tint), transparent 48%),
+    var(--auth-scene) left bottom / cover no-repeat,
+    var(--auth-backdrop);
+  color: var(--auth-ink);
+  font-family: 'DM Sans', system-ui, sans-serif;
+}
+
+.auth-page[data-web-theme="night-library"] {
+  --auth-scene: url('../assets/login-night-library.webp');
+  --auth-backdrop: #0b1721;
+  --auth-scene-tint: rgba(7, 16, 25, .38);
+  --auth-banner-tint: rgba(7, 16, 25, .45);
+  --auth-card-shadow: rgba(3, 10, 17, .36);
+}
+
+.auth-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(21rem, 34vw, 26rem);
+  grid-template-rows: auto 1fr;
+  gap: 1rem 2rem;
+  width: min(100%, 100rem);
+  margin-inline: auto;
+  min-height: 100vh;
+  min-height: 100svh;
+  padding: clamp(2rem, 4vw, 4.5rem) clamp(2rem, 6vw, 7rem);
+}
+
+.auth-brand,
+.auth-quote {
+  color: var(--auth-ink);
+  text-shadow: 0 1px 4px #fff7ea, 0 0 14px #fff7ea;
+}
+
+.auth-page[data-web-theme="night-library"] :is(.auth-brand, .auth-quote) {
+  color: #faf0e1;
+  text-shadow: 0 2px 16px #070f17, 0 1px 3px #070f17;
+}
+
+.auth-brand {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  grid-column: 1;
+  grid-row: 1;
+  font: 700 1.2rem 'Playfair Display', Georgia, serif;
+}
+
+.auth-brand::before {
+  content: '';
+  width: .45rem;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #d7ab75;
+  box-shadow: 0 0 12px rgba(215, 171, 117, .45);
+}
+
+.auth-quote {
+  grid-column: 1;
+  grid-row: 2;
+  align-self: start;
+  margin-block-start: clamp(2.5rem, 12vh, 8rem);
+  margin-inline-start: clamp(1rem, 8vw, 8rem);
+}
+
+.auth-page[data-web-theme="light"] .auth-quote {
+  margin-inline-start: clamp(1rem, 24vw, 24rem);
+}
+
+.auth-quote::before {
+  content: '';
+  display: block;
+  width: 2.25rem;
+  height: 1px;
+  margin-bottom: 1.1rem;
+  background: #d7ab75;
+}
+
+.auth-quote blockquote {
+  font: italic 400 clamp(1.4rem, 2.15vw, 2rem) / 1.45 'Playfair Display', Georgia, serif;
+}
+
+.auth-quote figcaption {
+  margin-top: .65rem;
+  color: var(--auth-accent);
+  font-size: .78rem;
+  letter-spacing: .06em;
+}
+
+.auth-page[data-web-theme="night-library"] .auth-quote figcaption {
+  color: #ebd3b5;
+}
+
+.auth-card {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+  width: 100%;
+  padding: clamp(1.5rem, 3vw, 2.5rem);
+  border: 1px solid var(--auth-border);
+  border-radius: 1.15rem;
+  background: #faf4ea;
+  box-shadow: 0 1.25rem 4rem var(--auth-card-shadow);
+}
+
+.auth-heading {
+  margin-bottom: 1.75rem;
+}
+
+.auth-title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: .75rem;
+}
+
+.auth-title-row h1 {
+  margin-bottom: .65rem;
+  font: 700 clamp(2.1rem, 3vw, 2.75rem) / 1.12 'Playfair Display', Georgia, serif;
+}
+
+.auth-title-row em {
+  color: var(--auth-accent);
+  font-weight: 400;
+}
+
+.auth-heading p {
+  color: var(--auth-muted);
+  font-size: .875rem;
+  line-height: 1.5;
+}
+
+.auth-theme-toggle {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border: 1px solid var(--auth-border);
+  border-radius: 50%;
+  color: var(--auth-accent);
+  background: transparent;
+  cursor: pointer;
+}
+
+.auth-theme-toggle:hover {
+  background: #f1e5d6;
+  border-color: var(--auth-accent);
+}
+
+.auth-theme-toggle svg {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+
+.auth-input,
+.auth-submit,
+.auth-google {
+  width: 100%;
+  min-height: 2.75rem;
+  border: 1px solid var(--auth-border);
+  border-radius: .5rem;
+  font: inherit;
+}
+
+.auth-input {
+  padding: .65rem .8rem;
+  background: #fffdfa;
+  color: var(--auth-ink);
+  font-size: 1rem;
+}
+
+.auth-password {
+  padding-inline-end: 2.6rem;
+}
+
+.auth-input::placeholder {
+  color: #7b6d5e;
+}
+
+.auth-page input[type="checkbox"] {
+  accent-color: #193243;
+}
+
+.auth-input:focus {
+  border-color: var(--auth-accent);
+}
+
+.auth-page :is(input, a, button):focus-visible {
+  outline: 2px solid var(--auth-accent);
+  outline-offset: 2px;
+}
+
+.auth-submit,
+.auth-google {
+  padding: .65rem .9rem;
+  cursor: pointer;
+  font-size: .875rem;
+  font-weight: 600;
+}
+
+.auth-submit {
+  margin-bottom: .95rem;
+  border-color: transparent;
+  background: #193243;
+  color: #faf4ea;
+}
+
+.auth-submit:hover:enabled {
+  background: #25465a;
+}
+
+.auth-submit:disabled {
+  cursor: default;
+  opacity: .7;
+}
+
+.auth-google {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .55rem;
+  margin-bottom: 1.3rem;
+  background: #fffdfa;
+  color: var(--auth-ink);
+}
+
+.auth-google:hover {
+  border-color: #bf9a74;
+}
+
+@media (max-width: 900px) {
+  .auth-page {
+    --auth-scene-height: clamp(13.75rem, 56vw, 20rem);
+    position: relative;
+    isolation: isolate;
+    background: var(--auth-backdrop);
+  }
+
+  .auth-page::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: 0 0 auto;
+    height: var(--auth-scene-height);
+    background:
+      linear-gradient(180deg, var(--auth-banner-tint), transparent 40%, transparent 87%, var(--auth-backdrop)),
+      var(--auth-scene) 18% bottom / cover no-repeat;
+  }
+
+  .auth-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: calc(var(--auth-scene-height) - 2.5rem) auto;
+    gap: 0;
+    align-content: start;
+    justify-items: center;
+    padding: 1.5rem 1rem 2rem;
+  }
+
+  .auth-brand {
+    justify-self: start;
+    align-self: start;
+    margin-inline-start: .5rem;
+  }
+
+  .auth-quote {
+    display: none;
+  }
+
+  .auth-card {
+    grid-column: 1;
+    grid-row: 2;
+    max-width: 27rem;
+    padding: clamp(1.25rem, 5vw, 2.15rem);
+  }
+}

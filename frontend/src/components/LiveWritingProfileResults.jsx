@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { personalResultWebPath, resultDate, resultValue, trophyLabel } from '../../../shared/liveWritingPersonalResult.ts';
+import { personalResultWebPath, resultDate, trophyLabel } from '../../../shared/liveWritingPersonalResult.ts';
 import { profileTextWebPath, workshopProfileApi } from '../../../shared/liveWritingPublication.ts';
 import useWorkshopView from '../lib/useWorkshopView';
 import { WorkshopAwardIcon } from '../pages/LiveWritingPublic';
@@ -14,9 +14,10 @@ export default function LiveWritingProfileResults({ id, owner }) {
   const texts = useWorkshopView(workshopProfileApi(id, 'texts', textPage));
   const rows = awards.data?.items ?? [];
   const manuscripts = texts.data?.items ?? [];
-  return <>
-    {owner && <Link className="workshop-profile-archive" to="/notes#atolye-calismalarim">Atölye Çalışmalarım</Link>}
-    {(rows.length > 0 || manuscripts.length > 0 || awardPage > 1 || textPage > 1) && <section className="live-feed-event workshop-profile">
+  if (!rows.length && !manuscripts.length && awardPage === 1 && textPage === 1) return null;
+
+  return (
+    <section className="live-feed-event workshop-profile">
       <h2>Kalem Ustaları</h2>
       {(rows.length > 0 || awardPage > 1) && <>
         <h3>Başarılar</h3>
@@ -37,7 +38,7 @@ export default function LiveWritingProfileResults({ id, owner }) {
         <h3>Yarışma metinleri</h3>
         <ul className="workshop-result-list">{manuscripts.map(row => <li key={row.event.id}>
           <strong>{row.event.title}</strong>
-          <span className="result-meta">{resultDate(row.event.startsAt, row.event.timeZone)}{row.words != null && ` · ${resultValue(row.words)} kelime`}</span>
+          <span className="result-meta">{resultDate(row.event.startsAt, row.event.timeZone)}</span>
           <p className="live-feed-prompt">{row.excerpt}{row.hasMore ? '…' : ''}</p>
           <Link to={profileTextWebPath(id, row.event.id)}>Metni oku</Link>
         </li>)}</ul>
@@ -46,6 +47,6 @@ export default function LiveWritingProfileResults({ id, owner }) {
           {texts.data?.nextPage && <button onClick={() => setTextPage(texts.data.nextPage)}>Daha eski metinler</button>}
         </div>
       </>}
-    </section>}
-  </>;
+    </section>
+  );
 }

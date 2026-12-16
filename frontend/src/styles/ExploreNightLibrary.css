@@ -1,0 +1,170 @@
+[data-web-theme="night-library"] .explore-page {
+  --explore-footer: var(--night-library-muted);
+  background: radial-gradient(ellipse at 50% 15rem, #172b3b, transparent 54rem), var(--night-library-bg);
+  color: var(--night-library-text);
+}
+
+[data-web-theme="night-library"] .explore-shell :is(a, button, input):focus-visible,
+[data-web-theme="night-library"] .explore-page .explore-book-shelf:focus-visible {
+  outline-color: var(--night-library-gold);
+}
+
+[data-web-theme="night-library"] :is(.spotlight-stage-label, .spotlight-stage-caption, .spotlight-postscript) {
+  display: none;
+}
+
+[data-web-theme="night-library"] .reading-invitation-header h1 span,
+[data-web-theme="night-library"] .explore-page .reading-invitation-empty > span,
+[data-web-theme="night-library"] .explore-page .reading-invitation-actions :is(button, a) {
+  color: var(--night-library-muted);
+}
+
+[data-web-theme="night-library"] .explore-page .reading-invitation-actions > button:first-child {
+  color: var(--night-library-gold);
+}
+
+[data-web-theme="night-library"] .explore-page .reading-invitation-empty {
+  border-color: var(--night-library-line);
+  background: var(--night-library-surface);
+  color: var(--night-library-text);
+}
+
+[data-web-theme="night-library"] .reading-spotlight {
+  min-height: 0;
+  border: 1px solid var(--night-library-line);
+  border-radius: 1rem;
+  overflow: hidden;
+  background: var(--night-library-paper);
+  color: var(--night-library-ink);
+  box-shadow: 0 1rem 2.5rem #02091355;
+}
+
+[data-web-theme="night-library"] .spotlight-stage {
+  border-radius: 0;
+  padding-block: 2rem;
+  background:
+    radial-gradient(ellipse at 50% 0%, #a0734a77, transparent 72%),
+    linear-gradient(135deg, #172b3a, #0e1b25);
+}
+
+[data-web-theme="night-library"] .spotlight-stage::before {
+  display: none;
+}
+
+[data-web-theme="night-library"] .spotlight-book {
+  width: clamp(6rem, 13vw, 8.5rem);
+  text-decoration: none;
+}
+
+[data-web-theme="night-library"] .explore-page .spotlight-book .explore-cover-fallback span {
+  font-size: clamp(.9rem, 1.45vw, 1.12rem);
+}
+
+[data-web-theme="night-library"] .spotlight-story {
+  background: radial-gradient(ellipse at 0 20%, #fffaf2, transparent 80%);
+}
+
+[data-web-theme="night-library"] .spotlight-story .spotlight-read {
+  border-color: transparent;
+  border-radius: .5rem;
+  background: #193243;
+  color: var(--night-library-text);
+}
+
+[data-web-theme="night-library"] .spotlight-story .spotlight-read:hover {
+  background: #25465a;
+}
+
+[data-web-theme="night-library"] .spotlight-story :is(a, button):focus-visible {
+  outline-color: #805633;
+}
+
+[data-web-theme="night-library"] .explore-page :is(
+  .explore-tabs, .explore-work-card, .explore-workshop, .explore-voices, .explore-state, .explore-beta
+) {
+  border-color: var(--night-library-line);
+}
+
+[data-web-theme="night-library"] .explore-page .explore-catalog-head {
+  margin-bottom: .65rem;
+}
+
+[data-web-theme="night-library"] .explore-page .explore-catalog-head h2 {
+  font-size: clamp(1.45rem, 3vw, 2.05rem);
+}
+
+[data-web-theme="night-library"] .explore-page .explore-search {
+  background: var(--night-library-surface);
+  border-color: var(--night-library-line);
+  border-radius: .65rem;
+}
+
+[data-web-theme="night-library"] .explore-page .explore-search:focus-within {
+  border-color: var(--night-library-gold);
+  box-shadow: none;
+}
+
+[data-web-theme="night-library"] .explore-page :is(.explore-search input, .explore-state h3) {
+  color: var(--night-library-text);
+}
+
+[data-web-theme="night-library"] .explore-page .explore-search input::placeholder {
+  color: var(--night-library-muted);
+}
+
+[data-web-theme="night-library"] .explore-page :is(
+  .explore-search, .explore-search-help,
+  .explore-tabs button, .explore-filters button, .explore-beta, .explore-state,
+  .explore-work-content .explore-author, .explore-description, .explore-card-bottom small,
+  .explore-writer p, .explore-workshop p:last-child, .explore-shelf-toolbar p,
+  .explore-voices-heading > p:last-child, .explore-voice-grid blockquote, .explore-voice-grid figcaption small
+) {
+  color: var(--night-library-muted);
+}
+
+[data-web-theme="night-library"] .explore-page :is(
+  .explore-eyebrow, .explore-search button, .explore-filter-summary button, .explore-card-bottom a,
+  .explore-tags span, .explore-activity, .explore-workshop > svg, .explore-work-content h3 a:hover,
+  .explore-filters button:hover, .explore-filters button[aria-pressed="true"], .explore-tabs button[aria-pressed="true"]
+) {
+  color: var(--night-library-gold);
+}
+
+[data-web-theme="night-library"] .explore-page :is(
+  .explore-filters button:hover, .explore-filters button[aria-pressed="true"], .explore-tabs button[aria-pressed="true"]
+) {
+  border-bottom-color: currentColor;
+}
+
+[data-web-theme="night-library"] .explore-page :is(.explore-button, .explore-shelf-arrow) {
+  border-color: #8b7768;
+  color: var(--night-library-text);
+}
+
+[data-web-theme="night-library"] .explore-page :is(.explore-button, .explore-shelf-arrow):hover:not(:disabled) {
+  background: var(--night-library-raised);
+}
+
+[data-web-theme="night-library"] .explore-page :is(.explore-state, .explore-writer, .explore-work-featured) {
+  background: var(--night-library-surface);
+  border-color: var(--night-library-line);
+  border-radius: .75rem;
+}
+
+[data-web-theme="night-library"] .explore-page .explore-book-shelf {
+  scrollbar-color: #8b7768 var(--night-library-surface);
+}
+
+[data-web-theme="night-library"] .explore-page :is(.explore-character-tab, .workshop-feed) {
+  --night-library-text: #192934;
+  --night-library-gold: #805633;
+  --night-library-raised: #ebdece;
+  padding: clamp(.8rem, 2vw, 1.5rem);
+  border-radius: .85rem;
+  background: var(--night-library-paper);
+  color: var(--night-library-text);
+}
+
+[data-web-theme="night-library"] .explore-page .online-journal-stream {
+  padding: 0;
+}

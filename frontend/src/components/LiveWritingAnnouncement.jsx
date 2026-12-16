@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, CalendarDays } from 'lucide-react';
 import { apiGet, apiPatch, apiPost } from '../lib/api';
 import { useSession } from '../lib/session';
-import { liveWritingParticipationApi, workshopHasClosed } from '../../../shared/liveWritingEvents.js';
+import { isWorkshopFeedAnnouncement, liveWritingParticipationApi, workshopHasClosed } from '../../../shared/liveWritingEvents.js';
 import { liveWritingLeaderboardNotice, liveWritingPrivacyNotice } from '../../../shared/liveWritingPrivacy.js';
 import { constructiveReviewNotice, contestCommunityNotice, workshopBetaNotice, workshopPublicationNotice } from '../../../shared/liveWritingOrganization.js';
 import { communityTimeRemaining } from '../../../shared/liveWritingEvaluationClient.ts';
@@ -53,7 +53,6 @@ export default function LiveWritingAnnouncement() {
 
 function WorkshopAnnouncement({ account }) {
   const [announcements, setAnnouncements] = useState([]);
-  const [recent, setRecent] = useState(null);
   const [reviews, setReviews] = useState([]);
   const [resultNotice, setResultNotice] = useState(null);
   const [highlight, setHighlight] = useState(null);
@@ -65,7 +64,7 @@ function WorkshopAnnouncement({ account }) {
     const refresh = async () => {
       const request = ++latest;
       try {
-        const { item, announcements, recentParticipationId, reviews, resultNotice, highlight, contests, contestResult } = await endpoint.pinned(true);
+        const { item, announcements, reviews, resultNotice, highlight, contests, contestResult } = await endpoint.pinned(true);
         let cards = announcements ?? (item ? [item] : []);
         if (!announcements && account) {
           // Older backends return just the featured item from /pinned.
@@ -73,12 +72,12 @@ function WorkshopAnnouncement({ account }) {
           if (page) cards = item ? [item, ...page.items.filter(row => row.id !== item.id)] : page.items;
         }
         if (!active || request !== latest) return;
-        setAnnouncements(cards); setRecent(recentParticipationId); setReviews(reviews ?? []);
+        setAnnouncements(cards); setReviews(reviews ?? []);
         setResultNotice(resultNotice); setHighlight(highlight);
         setContests(contests ?? []); setContestResult(contestResult);
       } catch {
         if (!active || request !== latest) return;
-        setAnnouncements([]); setRecent(null); setReviews([]); setResultNotice(null);
+        setAnnouncements([]); setReviews([]); setResultNotice(null);
         setHighlight(null); setContests([]); setContestResult(null);
       }
     };
@@ -109,10 +108,8 @@ function WorkshopAnnouncement({ account }) {
       {resultNotice.canOpen && <> <Link to={personalResultWebPath(resultNotice._id)}>Kişisel sonucunu aç</Link></>}</p>}
   </>;
   return <>
-    {announcements.filter(item => !workshopHasClosed(item.status)).map(item => <WorkshopSummary key={item.id} item={item}/>)}
+    {announcements.filter(isWorkshopFeedAnnouncement).map(item => <WorkshopSummary key={item.id} item={item}/>)}
     {links}
-    {recent && !announcements.some(item => item.id === recent || item.assignedSession?.id === recent) &&
-      <Link to={workshopWebPath(recent)}>Oturumun iptal edildi</Link>}
   </>;
 }
 

@@ -93,16 +93,3 @@ export async function readWorkshopLobby(id, user, visitRoom = false, now) {
     };
   }, { scope:publicEvents, project:'-history', now });
 }
-
-export async function recentCancelledWorkshop(user, now = new Date()) {
-  if (!validId(user)) return null;
-  const since = new Date(+now - 48 * 60 * 60_000);
-  const [latest] = await Participant.aggregate([
-    { $match:{ user:Participant.schema.path('user').cast(user), status:{ $ne:'withdrawn' } } },
-    { $lookup:{ from:Event.collection.name, localField:'event', foreignField:'_id', as:'slot',
-      pipeline:[{ $match:{ ...publicEvents, deletedAt:null, status:'cancelled', updatedAt:{ $gte:since } } },
-        { $project:{ updatedAt:1 } }] } },
-    { $unwind:'$slot' }, { $sort:{ 'slot.updatedAt':-1 } }, { $limit:1 }, { $project:{ event:1 } },
-  ]);
-  return latest ? String(latest.event) : null;
-}

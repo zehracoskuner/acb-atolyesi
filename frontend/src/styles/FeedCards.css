@@ -51,14 +51,6 @@
 .feed-comments-heading h3 { margin:0; font:500 .85rem 'Lora',Georgia,serif; }
 .feed-comments-heading > span { margin-left:auto; font-size:.7rem; color:#796c5d; white-space:nowrap; }
 .feed-comments-list { display:flex; flex-direction:column; gap:10px; margin-bottom:10px; }
-.feed-comments-item { display:flex; align-items:flex-start; gap:10px; }
-.feed-comments-body { flex:1; min-width:0; }
-.feed-comments-meta { display:flex; align-items:center; gap:6px; flex-wrap:wrap; min-height:20px; margin-bottom:1px; }
-.feed-comments-author { font:600 .75rem 'DM Sans',sans-serif; color:#33291f; overflow-wrap:anywhere; }
-.feed-comments-time { font-size:.65rem; color:#796c5d; }
-.feed-comments-text { margin:0; font:400 .84rem/1.75 'Lora',Georgia,serif; color:#514437; white-space:pre-wrap; overflow-wrap:anywhere; }
-.feed-comments-wrap .feed-comments-delBtn { display:grid; place-items:center; margin-left:auto; width:28px; min-height:28px; padding:0; border:0; border-radius:50%; background:transparent; color:#796c5d; cursor:pointer; }
-.feed-comments-wrap .feed-comments-delBtn:hover { background:#f0dfd7; color:#933e31; }
 .feed-comments-form { display:flex; align-items:center; gap:8px; padding:5px 8px; border:1px solid #ded3c5; border-radius:10px; background:#fffdf8; }
 .feed-comments-form:focus-within { border-color:#a47758; box-shadow:0 0 0 3px #a4775814; }
 .feed-comments-form .feed-comments-input { flex:1; min-width:0; width:auto; border:0; outline:none; box-shadow:none; background:transparent; padding:4px; resize:vertical; min-height:48px; max-height:180px; font:400 .82rem/1.6 'DM Sans',sans-serif; color:#33291f; }

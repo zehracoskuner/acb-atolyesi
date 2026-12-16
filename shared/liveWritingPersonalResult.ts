@@ -163,7 +163,12 @@ export function feedbackIn(result: ReadyPersonalResult, group: typeof feedbackGr
 export function resultStats(result: ReadyPersonalResult) {
   const { words, readers, feedbackCount } = result.development;
   return [...(words == null ? [] : [{ label: 'Kelime', value: words }]),
-    { label: 'Tamamlayan okur', value: readers }, { label: 'Yazılı geri bildirim', value: feedbackCount }];
+    { label: 'Değerlendiren okur', value: readers }, { label: 'Yazılı geri bildirim', value: feedbackCount }];
+}
+export function resultCompactStats(result: ReadyPersonalResult) {
+  const { words, readers, feedbackCount } = result.development;
+  return [words != null && `${resultValue(words)} kelime`, `${resultValue(readers)} değerlendiren okur`,
+    `${resultValue(feedbackCount)} yazılı yorum`].filter(Boolean).join(' · ');
 }
 export const readerScoreNote = (event: ResultEvent) =>
   `Dört ölçüt eşit ağırlıktadır. Puanlar bu ${event.organizationKind === 'contest' ? 'yarışmadaki' : 'buluşmadaki'} okur görüşlerini yansıtır.`;

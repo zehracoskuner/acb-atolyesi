@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { AppState, Switch, Text, View } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import { router, useFocusEffect } from 'expo-router';
-import { liveWritingParticipationApi, workshopHasClosed, type MemberAnnouncement,
+import { isWorkshopFeedAnnouncement, liveWritingParticipationApi, workshopHasClosed, type MemberAnnouncement,
   type ParticipationCommand, type ParticipationRequest } from '../../../shared/liveWritingEvents.js';
 import { liveWritingLeaderboardNotice, liveWritingPrivacyNotice, type LiveWritingVisibility } from '../../../shared/liveWritingPrivacy.js';
 import { constructiveReviewNotice, contestCommunityNotice, workshopBetaNotice, workshopPublicationNotice } from '../../../shared/liveWritingOrganization.js';
@@ -27,8 +27,7 @@ export default function LiveWritingAnnouncement() {
 function WorkshopCard() {
   const { styles } = useUI();
   const [announcements, setAnnouncements] = useState<MemberAnnouncement[]>([]);
-  const [recent, setRecent] = useState<string|null>();
-  const [supplement, setSupplement] = useState<Omit<Awaited<ReturnType<typeof endpoint.pinned>>, 'item'|'announcements'|'recentParticipationId'> | null>(null);
+  const [supplement, setSupplement] = useState<Omit<Awaited<ReturnType<typeof endpoint.pinned>>, 'item'|'announcements'> | null>(null);
   const [highlightOpen, setHighlightOpen] = useState(false);
   useFocusEffect(useCallback(() => {
     let active = true;
@@ -36,14 +35,14 @@ function WorkshopCard() {
     const refresh = () => {
       if (AppState.currentState === 'background') return;
       const request = ++latest;
-      void endpoint.pinned(true).then(async ({ item, announcements, recentParticipationId, ...rest }) => {
+      void endpoint.pinned(true).then(async ({ item, announcements, ...rest }) => {
         let cards = announcements ?? (item ? [item] : []);
         if (!announcements) {
           const page = await endpoint.list().catch(() => null);
           if (page) cards = item ? [item, ...page.items.filter(row => row.id !== item.id)] : page.items;
         }
-        if (active && request === latest) { setAnnouncements(cards); setRecent(recentParticipationId); setSupplement(rest); }
-      }).catch(() => { if (active && request === latest) { setAnnouncements([]); setRecent(null); setSupplement(null); } });
+        if (active && request === latest) { setAnnouncements(cards); setSupplement(rest); }
+      }).catch(() => { if (active && request === latest) { setAnnouncements([]); setSupplement(null); } });
     };
     refresh();
     const timer = setInterval(refresh, 20000);
@@ -52,7 +51,7 @@ function WorkshopCard() {
   }, []));
   const resultNotice = supplement?.resultNotice;
   return <>
-    {announcements.filter(item => !workshopHasClosed(item.status)).map(item => <WorkshopSummary key={item.id} item={item}/>)}
+    {announcements.filter(isWorkshopFeedAnnouncement).map(item => <WorkshopSummary key={item.id} item={item}/>)}
     {supplement?.contests?.map(contest => <View style={styles.card} key={contest.id}>
       <Text style={styles.label}>{contest.name} #{contest.number} · Oturum {contest.sessionNumber}</Text>
       <Text style={styles.text}>Topluluk değerlendirmesi başladı · {communityTimeRemaining(contest.endsAt)}</Text>
@@ -76,8 +75,6 @@ function WorkshopCard() {
       <Text style={styles.text}>{resultNotice.name} #{resultNotice.eventNumber} · Oturum {resultNotice.sessionNumber ?? 1} tamamlandı.</Text>
       {resultNotice.canOpen && <TextAction title="Kişisel sonucunu aç" onPress={() => router.push(personalResultMobilePath(resultNotice._id))}/>}
     </View>}
-    {recent && !announcements.some(item => item.id === recent || item.assignedSession?.id === recent) &&
-      <TextAction title="Oturumun iptal edildi" onPress={() => router.push(workshopMobilePath(recent))}/>}
   </>;
 }
 

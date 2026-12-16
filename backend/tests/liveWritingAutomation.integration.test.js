@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import JSZip from 'jszip';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import Event from '../models/LiveWritingEvent.js';
+import Notification from '../models/Notification.js';
 import { workshopListDeadline } from '../services/liveWritingSchedule.js';
 import { adminPath, eventPath, isolatedWorkshop, minute, workshopRequest } from './fixtures/liveWritingAcceptanceHarness.mjs';
 
@@ -132,9 +133,46 @@ it('keeps cancellations private, rejects withdrawal and closes a session nobody 
   expect((await request(`${path}/lobby`, member)).data).toMatchObject({ status:'cancelled', participation:{ canWithdraw:false }, exercise:null });
   expect((await request(`${path}/participation/withdraw`, member, 'POST', { requestId:randomUUID(), scheduleVersion:1 })).status).toBe(409);
   expect((await request(path, other)).status).toBe(404);
-  const outsiderFeed = (await request(`${eventPath}/pinned?announcements=1`, other)).data;
-  expect(outsiderFeed).toMatchObject({ incident:null, recentParticipationId:null, announcements:[] });
-  expect(JSON.stringify(outsiderFeed)).not.toContain('Eski özel not');
-  expect((await request(`${eventPath}/pinned`, member)).data.recentParticipationId).toBe(item._id);
+  for (const account of [member, other, undefined]) {
+    const feed = await request(`${eventPath}/pinned?announcements=1`, account);
+    expect(feed.status).toBe(200);
+    expect(feed.data).toMatchObject({ item:null, incident:null, recentParticipationId:null });
+    expect(feed.data.announcements ?? []).toEqual([]);
+    expect(JSON.stringify(feed.data)).not.toContain('Eski özel not');
+  }
   expect((await request(`${adminPath}?bucket=cancelled`, admin)).data.items).toEqual(expect.arrayContaining([expect.objectContaining({ _id:item._id, status:'cancelled' })]));
+});
+
+it('hides an assigned cancelled slot from the feed while leaving the active series open to other readers', async () => {
+  const base = Math.ceil(Date.now() / minute) * minute;
+  const request = (...args) => workshopRequest(server, ...args);
+  await server.send('clock', { at:base });
+  for (const account of [admin, member, other]) account.token = (await server.send('reauthenticate', { user:account.id })).token;
+  const startsAt = new Date(base + 10 * minute).toISOString().slice(0,16);
+  const created = await request(adminPath, admin, 'POST', { requestId:randomUUID(), organizationKind:'meetup', automaticFlow:true,
+    type:'unscored', timeZone:'UTC', startsAt });
+  expect(created.status).toBe(201);
+  const root = created.data.item;
+  const manage = `${adminPath}/${root._id}`;
+  expect((await request(`${manage}/status`, admin, 'PATCH', { action:'announce', revision:root.revision })).status).toBe(200);
+  expect((await request(`${eventPath}/${root._id}/participation/join`, member, 'POST', { requestId:randomUUID(), scheduleVersion:1,
+    constructiveNoticeVersion:root.constructiveNoticeVersion })).status).toBe(200);
+  const extra = await request(`${manage}/sessions`, admin, 'POST', { requestId:randomUUID(), startsAt:new Date(base + 120 * minute).toISOString() });
+  expect(extra.status).toBe(201);
+  const slot = extra.data.id;
+  expect((await request(`${manage}/sessions/transfer`, admin, 'POST', { user:member.id, from:root._id, target:slot })).status).toBe(200);
+  const pinned = `${eventPath}/pinned?announcements=1`;
+  expect((await request(pinned, member)).data.item).toMatchObject({ id:root._id, assignedSession:{ id:slot, status:'approved' } });
+
+  const current = await request(`${adminPath}/${slot}`, admin);
+  const cancelled = await request(`${adminPath}/${slot}/status`, admin, 'PATCH', { action:'cancel', revision:current.data.item.revision });
+  expect(cancelled.status).toBe(200);
+  expect((await request(pinned, member)).data).toMatchObject({ item:null, recentParticipationId:null, announcements:[] });
+  expect((await request(eventPath, member)).data.items).toEqual([]);
+  expect((await request(pinned, other)).data.item).toMatchObject({ id:root._id, participation:null, sessions:[{ id:root._id }] });
+  expect((await request(pinned)).data.item).toMatchObject({ id:root._id, participation:null, sessions:[{ id:root._id }] });
+  expect((await request(`${eventPath}/${slot}/lobby`, member)).data.status).toBe('cancelled');
+  expect((await request(`${eventPath}/${slot}/lobby`, other)).status).toBe(404);
+  const recipients = await Notification.distinct('recipient', { liveWritingEvent:slot, liveWritingNoticeKind:'cancelled' });
+  expect(recipients.map(String)).toEqual([member.id]);
 });

@@ -87,7 +87,7 @@ function FeedDivider() {
 function FeedHeader({ scope, select }: { scope: FeedScope; select: (scope: FeedScope) => void }) {
   const { colors } = useUI();
   const source = typeof brandMark === 'string' ? { uri: brandMark } : brandMark;
-  return <View style={[layout.navigation, { borderColor: colors.line }]}>
+  return <View style={[layout.navigation, { backgroundColor: colors.navigationSurface, borderColor: colors.divider }]}>
     <TabHeading title="Akış" style={[layout.column, layout.header]}>
       <View style={layout.brand} accessible accessibilityRole="header" accessibilityLabel="Akış">
         <Image source={source} accessible={false} accessibilityIgnoresInvertColors resizeMode="contain" style={layout.brandMark}/>
@@ -178,7 +178,7 @@ function FeedList({ scope, active, controller, feed }: { scope: FeedScope; activ
 }
 
 function FeedContent() {
-  const { colors, styles } = useUI();
+  const { styles } = useUI();
   const { user } = useSession();
   const signedIn = !!user;
   const [scope, setScope] = useState<FeedScope>('mixed');
@@ -193,7 +193,7 @@ function FeedContent() {
     const subscription = AppState.addEventListener('change', state => { if (state === 'active') void controller.revalidateIfStale(); });
     return () => subscription.remove();
   }, [characterTab, controller, signedIn]));
-  return <SafeAreaView testID="feed-screen" edges={['top', 'left', 'right']} style={[styles.page, { backgroundColor: colors.card }]}>
+  return <SafeAreaView testID="feed-screen" edges={['top', 'left', 'right']} style={styles.page}>
     <FeedHeader scope={scope} select={tab => {
       setScope(tab);
       if (tab === 'characters') setOpenedCharacters(true);

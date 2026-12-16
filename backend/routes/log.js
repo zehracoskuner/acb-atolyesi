@@ -27,6 +27,11 @@ function journalItem(log, viewerId, counts) {
     likedByMe: savedLikes.some(id => String(id) === String(viewerId)) };
 }
 
+function journalCommentItem({ likes, ...comment }, viewerId) {
+  const savedLikes = likes ?? [];
+  return { ...comment, likeCount: savedLikes.length, likedByMe: savedLikes.some(id => String(id) === String(viewerId)) };
+}
+
 router.get("/:id/detail", optionalAuth, async (req, res) => {
   try {
     validateLikeId(req.params.id);
@@ -276,7 +281,7 @@ router.get("/:id/comments", optionalAuth, async (req, res) => {
       .populate("replyToAuthor", "_id kullaniciAdi")
       .sort({ createdAt: 1 })
       .lean();
-    return res.json({ items: comments });
+    return res.json({ items: comments.map(comment => journalCommentItem(comment, req.user?.id)) });
   } catch (err) {
     return res.status(500).json({ message: "Yorumlar yüklenemedi." });
   }
@@ -326,7 +331,7 @@ router.post("/:id/comments", ensureAuth, async (req, res) => {
     }).catch(console.error);
 
     await notifyMentions({ senderId: req.user.id, mentions, log }).catch(console.error);
-    return res.status(201).json({ item: populated });
+    return res.status(201).json({ item: journalCommentItem(populated.toObject(), req.user.id) });
   } catch (err) {
     return res.status(err.status || 500).json({ message: err.status ? err.message : "Yorum eklenemedi." });
   }
@@ -355,9 +360,30 @@ router.patch("/:id/comments/:commentId", ensureAuth, async (req, res) => {
     await comment.save();
     await comment.populate([{ path: "author", select: commentAuthorFields }, { path: "replyToAuthor", select: "_id kullaniciAdi" }]);
     await notifyMentions({ senderId: req.user.id, mentions: comment.mentions, previous, log }).catch(console.error);
-    return res.json({ item: comment });
+    return res.json({ item: journalCommentItem(comment.toObject(), req.user.id) });
   } catch (err) {
     return res.status(err.status || 500).json({ message: err.status ? err.message : "Yorum düzenlenemedi." });
+  }
+});
+
+router.post("/:id/comments/:commentId/like", ensureAuth, async (req, res) => {
+  try {
+    validateLikeId(req.params.id);
+    validateLikeId(req.params.commentId);
+    const desired = desiredLike(req.body);
+    const log = await Log.findById(req.params.id);
+    if (!await canReadLog(log, req.user.id)) return res.status(404).json({ message: "Girdi bulunamadı." });
+
+    const comment = await LogComment.findOneAndUpdate(
+      { _id: req.params.commentId, log: log._id, author: { $nin: req.user.blockedCharacters || [] } },
+      arrayLikeUpdate(req.user.id, desired),
+      { new: true, select: "likes", timestamps: false },
+    ).lean();
+    if (!comment) return res.status(404).json({ message: "Yorum bulunamadı." });
+    const { likeCount, likedByMe } = journalCommentItem(comment, req.user.id);
+    return res.json({ likeCount, likedByMe });
+  } catch (err) {
+    return res.status(err.status || 500).json({ message: err.status ? err.message : "Beğeni kaydedilemedi." });
   }
 });
 

@@ -139,7 +139,7 @@ export default function ExerciseWorkshop({ userId, visible, legacyVisible, showT
   const anotherPool = category && active?.exercise?.category !== category ? writingExercises : pool;
 
   return <div className="wx-workshop" ref={root} hidden={legacyVisible}>
-    {active ? <ExerciseDesk key={active.key} userId={userId} exercise={active.exercise} initial={active.attempt}
+    {active ? <ExerciseDesk key={active.key} userId={userId} exercise={active.exercise} initial={active.attempt} visible={visible && !legacyVisible}
       sourceRow={active.row} chapters={chapters} onAppend={onAppend} onOpenChapter={onOpenChapter}
       onBack={() => goTo(view)} onFresh={active.exercise ? () => void open(active.exercise) : undefined}
       onAnother={active.exercise && anotherPool.length > 1 ? () => random(anotherPool, active.exercise.id) : undefined} />

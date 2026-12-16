@@ -1,7 +1,7 @@
 import { placementLabel, radarAxes, resultDate, resultNumber, resultScoreMax, resultStats, resultValue,
   trophyLabel, type PersonalResultApi, type ReadyPersonalResult } from './liveWritingPersonalResult';
 import type { LiveWritingShareFields } from './liveWritingPrivacy.js';
-import { plainResultTheme, resultShareFrame, resultThemes, type ResultShareAspect, type ResultThemeFiles } from './liveWritingResultThemes.js';
+import { plainResultTheme, resultShareFrame, resultThemes, type ResultShareAspect, type ResultThemeFiles, type ResultThemePlatform } from './liveWritingResultThemes.js';
 
 export const exportFormats = {
   '9x16': { label: 'Hikâye', width: 1080, height: 1920 },
@@ -10,10 +10,12 @@ export const exportFormats = {
   '16x9': { label: 'Yatay gönderi', width: 1920, height: 1080 },
 } satisfies Record<ResultShareAspect, { label: string; width: number; height: number }>;
 export const exportFormatEntries = Object.entries(exportFormats) as [ResultShareAspect, typeof exportFormats[ResultShareAspect]][];
-export const exportThemeOptions = <T>(aspect: ResultShareAspect, assets: ResultThemeFiles<T>) =>
-  resultThemes.filter(theme => theme.id === plainResultTheme || resultShareFrame(theme.id, aspect, assets) != null);
-export const exportTheme = <T>(id: string | undefined, aspect: ResultShareAspect, assets: ResultThemeFiles<T>) =>
-  exportThemeOptions(aspect, assets).find(theme => theme.id === id) ?? resultThemes[0]!;
+export const exportThemeFrame = <T>(id: string, aspect: ResultShareAspect, assets: ResultThemeFiles<T>, platform?: ResultThemePlatform) =>
+  resultShareFrame(id, aspect, assets) ?? (platform ? assets[id]?.[platform]?.still : undefined);
+export const exportThemeOptions = <T>(aspect: ResultShareAspect, assets: ResultThemeFiles<T>, platform?: ResultThemePlatform) =>
+  resultThemes.filter(theme => theme.id === plainResultTheme || exportThemeFrame(theme.id, aspect, assets, platform) != null);
+export const exportTheme = <T>(id: string | undefined, aspect: ResultShareAspect, assets: ResultThemeFiles<T>, platform?: ResultThemePlatform) =>
+  exportThemeOptions(aspect, assets, platform).find(theme => theme.id === id) ?? resultThemes[0]!;
 
 export const keepsakeDescription = 'Sosyal medyada paylaşabileceğin PNG’de yalnızca seçtiğin bilgiler yer alır. İndirdiğin veya yayımladığın görseller uzaktan geri alınamaz.';
 export const identityWarning = 'Kullanıcı adın, kupan, derecen, ölçüt başarıların veya tanınabilir bir alıntı kimliğini açığa çıkarabilir.';
@@ -23,11 +25,12 @@ export const exportError = 'PNG hazırlanamadı. Yeniden deneyebilirsin.';
 
 type Axis = ReturnType<typeof radarAxes>[number];
 type Block = { heading?: string; paragraphs: string[]; radar?: Axis[] };
-export type PngInput =
+export type PngArtwork = { source: string; focal: [number, number]; scrim: number };
+export type PngInput = { artwork?: PngArtwork } & (
   | { type: 'keepsake'; aspect: ResultShareAspect; width: number; height: number; dark: boolean; contest: boolean;
       heading?: string; details: string[]; stats: string[]; highlights: string[]; trophy?: keyof typeof trophyLabel;
-      excerpt?: string; radar: Axis[]; artwork?: { source: string; focal: [number, number]; scrim: number } }
-  | { type: 'personal'; dark: boolean; heading: string; edition: string; blocks: Block[] };
+      excerpt?: string; radar: Axis[] }
+  | { type: 'personal'; dark: boolean; heading: string; edition: string; blocks: Block[] });
 
 export function keepsakeDescriptionForScreenReader(input: PngInput) {
   if (input.type === 'personal') return '';

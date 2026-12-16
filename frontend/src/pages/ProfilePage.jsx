@@ -5,7 +5,7 @@ import { logoutSession, refreshSession } from "../lib/session";
 // src/pages/ProfilePage.jsx
 import { useEffect, useState, useRef, useCallback } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { ArrowUpRight, Sparkles } from "lucide-react";
+import { Archive, ArrowUpRight, Sparkles } from "lucide-react";
 import TopBar from "../components/TopBar";
 import Footer from "../components/Footer";
 import { apiGet, apiPost, apiPatch, apiDelete, apiPut } from "../lib/api";
@@ -25,7 +25,6 @@ function fmtNum(n = 0) {
   if (n >= 1_000)     return (n / 1_000).toFixed(1) + "K";
   return String(n);
 }
-function fmtWords(n = 0) { return fmtNum(n) + " kelime"; }
 function joinDate(iso) {
   if (!iso) return "";
   return new Date(iso).toLocaleDateString("tr-TR", { month: "long", year: "numeric" });
@@ -216,12 +215,6 @@ function WorkCard({ work, isOwner, index, onDelete, onReport }) {
       <h3 className="pf-work-title" onClick={() => navigate(target)}>{work.title}</h3>
       <div className="pf-work-meta">
         <span>{work.chapterCount ?? work.stats?.chapterCount ?? 0} bölüm</span>
-        {(work.totalWords > 0 || work.stats?.totalWords > 0) && (
-          <>
-            <span className="pf-stat-sep">·</span>
-            <span>{fmtWords(work.totalWords || work.stats?.totalWords)}</span>
-          </>
-        )}
       </div>
       {isOwner && (
         <div className="pf-work-actions">
@@ -1176,12 +1169,14 @@ export default function ProfilePage() {
   /* ─── Türetilmiş değerler ─── */
   const published  = works.filter(w => w.status === "published");
   const drafts     = works.filter(w => w.status !== "published");
-  const totalWords = works.reduce((s, w) => s + (w.totalWords || 0), 0);
   const totalViews = works.reduce((s, w) => s + (w.stats?.views || 0), 0);
 
   const displayWorks = isOwner ? works : published;
 
   const fictionalCharacter = profile?.fictionalCharacter;
+  const showAdminCrown = !fictionalCharacter && (viewingOwn
+    ? (profile?.role ?? currentUser?.role) === "admin"
+    : profile?.isAdmin === true);
   const hasUniverseBanner = Boolean(fictionalCharacter && profile.bannerImage);
   const profileId = profile?._id || profile?.id || targetId;
   const visibleTab = fictionalCharacter && !["log", "works", "quotes", "edit"].includes(activeTab) ? "log" : activeTab;
@@ -1261,12 +1256,6 @@ export default function ProfilePage() {
           <span className="pf-stat-num">{fictionalCharacter ? (profile.postCount ?? 0) : published.length}</span>
           <span className="pf-stat-label">{fictionalCharacter ? "Gönderi" : "Eser"}</span>
         </div>
-        {isOwner && totalWords > 0 && (
-          <div className="pf-stat">
-            <span className="pf-stat-num">{fmtNum(totalWords)}</span>
-            <span className="pf-stat-label">Kelime</span>
-          </div>
-        )}
         {isOwner && totalViews > 0 && (
           <div className="pf-stat">
             <span className="pf-stat-num">{fmtNum(totalViews)}</span>
@@ -1334,6 +1323,7 @@ export default function ProfilePage() {
           ? <img src={profile.avatarUrl} alt={displayName} className={`pf-avatar${fictionalCharacter ? " character-portrait-ring" : ""}`} />
           : <div className={`pf-avatar-placeholder${fictionalCharacter ? " character-portrait-ring" : ""}`}>{displayName.slice(0, 1).toUpperCase()}</div>
         }
+        {showAdminCrown && <span className="pf-admin-crown" role="img" aria-label="Yönetici" title="Yönetici">👑</span>}
         {isOwner && (
           <button
             className="pf-avatar-edit-btn"
@@ -1359,6 +1349,10 @@ export default function ProfilePage() {
       <div className="pf-header-actions">
         {isOwner ? (
           <>
+            {viewingOwn && !fictionalCharacter && <Link className="pf-btn pf-btn--ghost" to="/notes#atolye-calismalarim">
+              <Archive size={14} aria-hidden="true" />
+              Atölye Çalışmalarım
+            </Link>}
             <button className="pf-btn pf-btn--ghost" onClick={() => setActiveTab("edit")}>
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
@@ -1429,6 +1423,7 @@ export default function ProfilePage() {
       <main className="pf-main">
 
         {!hasUniverseBanner && profileInfo}
+        {!fictionalCharacter && profileId && <LiveWritingProfileResults key={`${profileId}:${isOwner}`} id={profileId} owner={isOwner}/>}
 
         {/* ── Sekmeler ── */}
         <div className="pf-tabs">
@@ -1743,7 +1738,6 @@ export default function ProfilePage() {
       {hasUniverseBanner && <img src={profile.bannerImage} alt="" className="pf-universe-backdrop" />}
       {banner}
       {profileIdentity}
-      {!fictionalCharacter && profileId && <LiveWritingProfileResults key={`${profileId}:${isOwner}`} id={profileId} owner={isOwner}/>}
       {hasUniverseBanner ? (
         <section className="pf-universe-content" aria-label="Profil içeriği" tabIndex={0}>
           {profileContent}

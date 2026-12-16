@@ -1,14 +1,13 @@
 import MentionInput from "../MentionInput";
 import LogContent from "../LogContent";
+import LogCommentRow from "../LogCommentRow";
 import { logCommentThreads } from "../logCommentThreads";
-import LogReplyMention from "../LogReplyMention";
-import "../../styles/LogReplies.css";
 import "../../styles/FeedCards.css";
 import "../../styles/CharacterPortraitRing.css";
 import { useLike } from "../../hooks/useLike";
 import { useEffect, useState, useRef } from "react";
 import { Link } from "react-router-dom";
-import { Heart, MessageCircle, ArrowUpRight, BookOpen, LockKeyhole } from "lucide-react";
+import { Heart, MessageCircle, ArrowUpRight, BookOpen, LockKeyhole, Send } from "lucide-react";
 import { useMembership } from "../../lib/membershipContext";
 import { apiGet, apiPost } from "../../lib/api";
 import WriterShelf from "./WriterShelf";
@@ -39,8 +38,7 @@ export function InlineComments({ logId, isLoggedIn, onCountChange, logAuthorId }
   const [text,     setText]     = useState("");
   const [posting,  setPosting]  = useState(false);
   const [error,    setError]    = useState("");
-  const { user: currentUser, requireMember } = useMembership();
-  const myId = currentUser?._id || currentUser?.id;
+  const { requireMember } = useMembership();
   const [replyTo, setReplyTo] = useState(null);
   const inputRef = useRef(null);
   const postingRef = useRef(false);
@@ -84,6 +82,16 @@ export function InlineComments({ logId, isLoggedIn, onCountChange, logAuthorId }
     onCountChange(count => Math.max(0, count - 1));
   }
 
+  function handleUpdate(updated) {
+    setComments(prev => prev.map(comment => comment._id === updated._id ? updated : comment));
+    setReplyTo(current => current?._id === updated._id ? updated : current);
+  }
+
+  function handleReply(comment) {
+    setReplyTo(comment);
+    inputRef.current?.focus();
+  }
+
   return (
     <section className="feed-comments-wrap" aria-label="Günlük yorumları">
       {loading ? (
@@ -92,30 +100,11 @@ export function InlineComments({ logId, isLoggedIn, onCountChange, logAuthorId }
         <p className="feed-comments-muted">Henüz yorum yok.</p>
       ) : (
         <div className="feed-comments-list">
-          {logCommentThreads(comments).map(({ comment: c, parent, isReply }) => {
-            const isOwn = myId && (c.author?._id === myId || c.author?._id?.toString() === myId);
-            return (
-              <div key={c._id} className={`feed-comments-item${isReply ? " is-reply" : ""}`}>
-                <Avatar user={c.author} size={32} />
-                <div className="feed-comments-body">
-                  <div className="feed-comments-meta">
-                    <span className="feed-comments-author">{c.author?.kullaniciAdi}</span>
-                    <span className="feed-comments-time">{timeAgo(c.createdAt)}</span>
-
-                  </div>
-                  <LogContent content={c.content} mentions={c.mentions} endpoint={`/logs/${logId}/comments/${c._id}`} className="feed-comments-text"
-                    canEdit={isOwn} canDelete={isOwn || (myId && String(logAuthorId) === String(myId))} comment={c}
-                    onUpdated={updated => { setComments(prev => prev.map(item => item._id === updated._id ? updated : item)); setReplyTo(current => current?._id === updated._id ? updated : current); }}
-                    onDeleted={() => handleDelete(c._id)}><LogReplyMention comment={c} parent={parent} /></LogContent>
-                  <button type="button" className="log-reply-button" disabled={posting} onClick={() => {
-                    if (!requireMember()) return;
-                    setReplyTo(c);
-                    inputRef.current?.focus();
-                  }}>Yanıt ver</button>
-                </div>
-              </div>
-            );
-          })}
+          {logCommentThreads(comments).map(({ comment, parent, isReply }) => (
+            <LogCommentRow key={comment._id} logId={logId} logAuthorId={logAuthorId}
+              comment={comment} parent={parent} isReply={isReply} posting={posting}
+              onReply={handleReply} onUpdated={handleUpdate} onDeleted={() => handleDelete(comment._id)} />
+          ))}
         </div>
       )}
 
@@ -142,9 +131,7 @@ export function InlineComments({ logId, isLoggedIn, onCountChange, logAuthorId }
             disabled={!text.trim() || posting || !loaded}
             aria-label="Yorumu gönder"
           >
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>
-            </svg>
+            <Send size={14} aria-hidden="true" />
           </button>
         </form>
       ) : (

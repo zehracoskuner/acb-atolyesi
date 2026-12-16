@@ -51,19 +51,45 @@ html:has(.studio-root) {
   -moz-osx-font-smoothing: grayscale;
 }
 
-.studio-root[data-studio-theme="dark"] {
-  --paper: #211e19;
-  --paper-2: #2c2720;
-  --paper-3: #494034;
-  --ink: #f3eadb;
-  --ink-2: #e0d3bc;
-  --ink-3: #bcb09d;
-  --ink-4: #ab9c85;
-  --gold-soft: rgba(228, 185, 113, .11);
-  --gold-border: #79603b;
-  --studio-accent: #e4b971;
+[data-web-theme="night-library"] .studio-root {
+  --paper: var(--night-library-bg);
+  --paper-2: var(--night-library-surface);
+  --paper-3: var(--night-library-line);
+  --ink: var(--night-library-text);
+  --ink-2: #e2d4c3;
+  --ink-3: var(--night-library-muted);
+  --ink-4: var(--night-library-muted);
+  --gold: var(--night-library-gold);
+  --gold-soft: #e2b7861a;
+  --gold-border: #8b7768;
+  --studio-accent: var(--night-library-gold);
   --red: #ef9687;
+  position: relative;
   color-scheme: dark;
+}
+
+[data-web-theme="night-library"] .studio-root::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: min(100%, max(34rem, 58vw));
+  background:
+    linear-gradient(180deg, transparent 76%, var(--paper)),
+    url("../assets/studio-night-paper.webp") right bottom / cover no-repeat;
+  pointer-events: none;
+}
+
+[data-web-theme="night-library"] .studio-main {
+  position: relative;
+}
+
+[data-web-theme="night-library"] .studio-root .studio-btn-new {
+  background: var(--night-library-gold);
+  color: var(--night-library-ink);
+}
+
+[data-web-theme="night-library"] .studio-root .studio-btn-new:hover {
+  background: #efd0aa;
 }
 
 .studio-root * {

@@ -25,6 +25,8 @@ export const eventBuckets = {
 export const liveWritingPath = '/live-writing-events';
 const closedWorkshops = new Set(['cancelled', 'review_complete', 'results_review', 'results_published', 'completed']);
 export const workshopHasClosed = status => closedWorkshops.has(status);
+export const isWorkshopFeedAnnouncement = item =>
+  !workshopHasClosed(item.status) && item.assignedSession?.status !== 'cancelled';
 
 export const participationLabels = {
   reserved: 'Kontenjanda', waitlisted: 'Yedek listede', offered: 'Yer teklif edildi',

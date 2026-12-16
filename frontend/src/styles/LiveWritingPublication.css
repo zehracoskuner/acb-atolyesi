@@ -13,8 +13,7 @@
 .workshop-archive > summary { min-height: 44px; cursor: pointer; font-weight: 650; }
 .workshop-archive select { max-width: 100%; min-height: 40px; margin-bottom: .6rem; color: inherit; }
 .workshop-profile h3 { margin: .35rem 0 .15rem; font-size: 1rem; }
-.workshop-profile a, .workshop-profile-archive, .workshop-archive a { color: var(--accent-strong, #75471f); text-underline-offset: .2em; }
-.workshop-profile-archive { display: inline-block; margin-block: .25rem .75rem; }
+.workshop-profile a, .workshop-archive a { color: var(--accent-strong, #75471f); text-underline-offset: .2em; }
 .np-sidebar .workshop-archive .workshop-result-list { max-height: min(18rem, 42dvh); overflow-y: auto; }
 .workshop-archive select { background: var(--cream-0, #fffaf2); border: 1px solid var(--cream-4, #bbaa96); border-radius: .35rem; padding-inline: .5rem; }
 [data-theme="dark"] .workshop-archive select { background: var(--cream-1, #29231e); }

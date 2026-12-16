@@ -15,6 +15,7 @@ const logCommentSchema = new mongoose.Schema(
       required: true,
     },
     mentions: [{ user: { type: mongoose.Schema.Types.ObjectId, ref: "User" }, name: String, _id: false }],
+    likes: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
     content: {
       type:      String,
       required:  true,

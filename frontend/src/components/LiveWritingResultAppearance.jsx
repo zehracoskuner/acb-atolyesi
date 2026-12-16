@@ -10,7 +10,7 @@ import ResultThemePreview from './ResultThemePreview';
 
 const selectable = resultThemes.filter(({ id }) => id === plainResultTheme || resultThemeAssets[id]?.web?.still);
 
-export default function LiveWritingResultAppearance({ account, event, children }) {
+export default function LiveWritingResultAppearance({ account, event, navigation, children }) {
   const [appearance, setAppearance] = useState(defaultResultAppearance);
   const [verified, setVerified] = useState(false);
   const [failed, setFailed] = useState([]);
@@ -53,13 +53,16 @@ export default function LiveWritingResultAppearance({ account, event, children }
   const theme = resultTheme(id);
   const assets = resultThemeAssets[id]?.web;
   const stillReady = !!assets?.still && loaded === assets.still;
-  return <ResultLayout themed={stillReady} scrim={theme.scrim} background={assets?.still && <Backdrop key={id}
+  return <ResultLayout personal themed={stillReady} scrim={theme.scrim} background={assets?.still && <Backdrop key={id}
     theme={theme} assets={assets} ready={stillReady} motion={verified && appearance.motion}
     onLoad={() => setLoaded(assets.still)}
     onError={() => { setLoaded(null); setFailed(current => [...current, id]); }}/>}>
-    {enabled && options.length > 1 && <Picker appearance={appearance} options={options} eventTheme={event.resultThemeId}
-      activeTheme={id} update={update} busy={busy} error={error}/>}
-    {children}
+    <div className="result-toolbar">
+      {navigation}
+      {enabled && options.length > 1 && <Picker appearance={appearance} options={options} eventTheme={event.resultThemeId}
+        activeTheme={id} update={update} busy={busy} error={error}/>}
+    </div>
+    {children(id)}
   </ResultLayout>;
 }
 

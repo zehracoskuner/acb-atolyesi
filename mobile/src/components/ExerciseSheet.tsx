@@ -156,6 +156,7 @@ export function ExerciseSheet({ exercise, userId, localId, fresh, close, another
   const [brief, setBrief] = useState<ExerciseBrief>();
   const [clock, setClock] = useState<ExerciseTimer>(), [minutes, setMinutes] = useState<ExerciseDuration | 3 | 7>(exercise.duration);
   const [now, setNow] = useState(Date.now), [attempt, setAttempt] = useState(0), [epoch, setEpoch] = useState(0);
+  const [focusMode, setFocusMode] = useState(false);
   const [showPrompt, setShowPrompt] = useState(true), [tools, setTools] = useState(false), [keyboard, setKeyboard] = useState(false);
   const [chooser, setChooser] = useState(false), [noteStatus, setNoteStatus] = useState(''), [noteLocal, setNoteLocal] = useState<string>();
   const [destination, setDestination] = useState<FormDraft>(), [chapterLink, setChapterLink] = useState<{ chapterId: string; workId: string }>();
@@ -273,6 +274,7 @@ export function ExerciseSheet({ exercise, userId, localId, fresh, close, another
   const closeScreen = () => {
     if (Keyboard.isVisible()) { Keyboard.dismiss(); return; }
     if (destination) { setDestination(undefined); return; }
+    if (focusMode) { setFocusMode(false); return; }
     leave(close);
   };
   return <ThemedModal animationType="slide" onRequestClose={closeScreen}>
@@ -280,16 +282,18 @@ export function ExerciseSheet({ exercise, userId, localId, fresh, close, another
       <KeyboardViewport androidWindowTop={top}>
         {destination && brief ? <TransferDestination brief={brief} userId={userId} draft={destination} close={() => setDestination(undefined)}
           done={(chapterId, workId) => { setDestination(undefined); setChapterLink({ chapterId, workId }); setNoteStatus('Egzersiz bölüm taslağının sonuna eklendi.'); }}/> : <>
-          <View style={[layout.header, { borderColor: colors.divider }]}>
-            <IconButton icon="arrow-back-outline" label="Egzersizi kapat" onPress={closeScreen}/>
-            <View style={layout.flex}><Text accessibilityRole="header" style={[styles.text, typography.subtitle]}>{brief?.title ?? exercise.title}</Text>
+          <View style={[layout.header, focusMode && layout.focusHeader, { borderColor: colors.divider }]}>
+            {!focusMode && <IconButton icon="arrow-back-outline" label="Egzersizi kapat" onPress={closeScreen}/>}
+            <View style={layout.flex}>
+              {!focusMode && <Text accessibilityRole="header" numberOfLines={2} style={[styles.text, typography.subtitle]}>{brief?.title ?? exercise.title}</Text>}
               {!!draft.current && !keyboard && <Text numberOfLines={1} accessibilityLiveRegion="polite" style={styles.metadata}>{draft.current.status}</Text>}
             </View>
             <Text accessibilityLiveRegion={phase === 'expired' ? 'polite' : 'none'} style={[styles.metadata, layout.timer, { fontVariant: ['tabular-nums'],
               color: phase === 'expired' ? colors.warning : phase === 'finished' ? colors.success : colors.textHelper }]}>{time}</Text>
             {minutes !== 'free' && <IconButton icon={phase === 'running' ? 'pause-outline' : 'play-outline'} label={timerLabel} onPress={toggleTimer}/>}
+            {html !== undefined && <TextAction title={focusMode ? 'Odaktan çık' : 'Odak modu'} onPress={() => setFocusMode(value => !value)}/>}
           </View>
-          {brief && <ExerciseGuidancePanel brief={brief} exercise={exercise} hidden={keyboard} showPrompt={showPrompt}
+          {brief && <ExerciseGuidancePanel brief={brief} exercise={exercise} hidden={keyboard || focusMode} showPrompt={showPrompt}
             togglePrompt={() => setShowPrompt(value => !value)}/>}
           <ErrorBox error={error} retry={() => { if (draft.current) saveDraft(engine => engine.keep()); else { setError(undefined); setAttempt(value => value + 1); } }}/>
           <ErrorBox error={action.error || draft.current?.error} retry={syncCurrent.current}/>
@@ -304,7 +308,7 @@ export function ExerciseSheet({ exercise, userId, localId, fresh, close, another
             <TextAction title="Cihazdaki metni koru" onPress={() => resolve('local')}/>
             <TextAction title="Sunucudaki metinle devam et" onPress={() => resolve('remote')}/>
           </View>}
-          {!keyboard && <View style={[layout.footer, { borderColor: colors.divider }]}>
+          {!keyboard && !focusMode && <View style={[layout.footer, { borderColor: colors.divider }]}>
             {!!noteStatus && <Text accessibilityLiveRegion="polite" style={[styles.muted, { color: colors.success }]}>{noteStatus}</Text>}
             {!!noteLocal && <TextAction title="Notu aç" icon="open-outline" onPress={() => leave(() => { close(); router.push({ pathname: '/notes', params: { local: noteLocal } }); })}/>}
             {!!chapterLink && <TextAction title="Bölüm taslağını aç" icon="open-outline" onPress={() => leave(() => {
@@ -336,6 +340,7 @@ export function ExerciseSheet({ exercise, userId, localId, fresh, close, another
 const layout = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingRight: 6, paddingVertical: 4, minHeight: 50, borderBottomWidth: StyleSheet.hairlineWidth },
+  focusHeader: { paddingLeft: spacing.section },
   guidance: { paddingHorizontal: spacing.section, borderBottomWidth: StyleSheet.hairlineWidth },
   guidanceContent: { paddingTop: 12, paddingBottom: 4, gap: 8 },
   instructions: { gap: 7 },

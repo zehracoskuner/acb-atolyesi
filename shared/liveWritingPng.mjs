@@ -53,7 +53,7 @@ export async function renderLiveWritingPng(input, emit, check = () => {}) {
   }
   function ground(art, image) {
     const { width, height } = canvas;
-    if (input.type === 'personal') {
+    if (input.type === 'personal' && !image) {
       ctx.fillStyle = colors.paper;
       ctx.fillRect(0, 0, width, height);
       return;
@@ -63,16 +63,13 @@ export async function renderLiveWritingPng(input, emit, check = () => {}) {
     gradient.addColorStop(1, colors.shade);
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, width, height);
-    if (image) {
-      try {
-        const scale = Math.max(width / image.naturalWidth, height / image.naturalHeight);
-        const w = image.naturalWidth * scale;
-        const h = image.naturalHeight * scale;
-        ctx.drawImage(image, (width - w) * art.focal[0], (height - h) * art.focal[1], w, h);
-        ctx.fillStyle = input.dark ? `rgba(29,24,22,${art.scrim})` : `rgba(250,240,226,${art.scrim})`;
-        ctx.fillRect(0, 0, width, height);
-      } catch { /* The paper background is ready even if the image cannot be drawn. */ }
-    }
+    if (!image) return;
+    const scale = Math.max(width / image.naturalWidth, height / image.naturalHeight);
+    const w = image.naturalWidth * scale;
+    const h = image.naturalHeight * scale;
+    ctx.drawImage(image, (width - w) * art.focal[0], (height - h) * art.focal[1], w, h);
+    ctx.fillStyle = input.dark ? `rgba(29,24,22,${art.scrim})` : `rgba(250,240,226,${art.scrim})`;
+    ctx.fillRect(0, 0, width, height);
   }
   function footer(x, y, width, page) {
     rule(x, y, width);
@@ -120,13 +117,14 @@ export async function renderLiveWritingPng(input, emit, check = () => {}) {
   }
   async function loadArtwork(art) {
     if (!art) return;
-    return new Promise(resolve => {
+    return new Promise((resolve, reject) => {
       const image = new Image();
-      const timeout = setTimeout(() => finish(), 3000);
+      const timeout = setTimeout(() => finish(), 8000);
       function finish(value) {
         clearTimeout(timeout);
         image.onload = image.onerror = null;
-        resolve(value);
+        if (value) resolve(value);
+        else reject(new Error('Result artwork unavailable'));
       }
       image.crossOrigin = 'anonymous';
       image.onload = () => finish(image.naturalWidth && image.naturalHeight ? image : undefined);
@@ -210,6 +208,8 @@ export async function renderLiveWritingPng(input, emit, check = () => {}) {
   }
 
   async function personal() {
+    const image = await loadArtwork(input.artwork);
+    check();
     const width = 1080;
     const x = 76;
     const span = width - x * 2;
@@ -248,7 +248,8 @@ export async function renderLiveWritingPng(input, emit, check = () => {}) {
     for (const [index, current] of pages.entries()) {
       check();
       size(width, Math.min(maxHeight, Math.max(460, current.cursor + 94)));
-      ground();
+      ground(input.artwork, image);
+      if (image) panel(34, 20, width - 68, canvas.height - 40);
       font(44, serif, 700);
       title.forEach((line, i) => text(line, x, 48 + i * 56));
       font(24);

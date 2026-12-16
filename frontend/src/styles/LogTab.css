@@ -343,7 +343,7 @@
 /* ── Yorum bölümü ── */
 .log-comments {
   margin-top:  10px;
-  border-top:  1px solid var(--border);
+  border-top:  1px solid var(--border, #e9e0d4);
   padding-top: 10px;
 }
 
@@ -356,16 +356,16 @@
   cursor:      pointer;
   font-family: 'DM Sans', sans-serif;
   font-size:   .72rem;
-  color:       var(--ink-4);
+  color:       var(--ink-4, #796c5d);
   padding:     0;
   transition:  color .15s;
 }
-.log-comment-toggle:hover { color: var(--gold); }
+.log-comment-toggle:hover { color: var(--gold, #87432d); }
 .log-comment-toggle { min-height: 36px; padding: 6px 10px; gap: 8px; border-radius: 20px; transition: background .15s, color .15s; }
-.log-comment-toggle.has-comments { color: var(--ink-2); background: rgba(176, 139, 80, .09); }
+.log-comment-toggle.has-comments { color: var(--ink-2, #514437); background: rgba(176, 139, 80, .09); }
 .log-comment-toggle:hover { background: rgba(176, 139, 80, .15); }
-.log-comment-toggle:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
-.log-comment-count { display: inline-flex; align-items: center; justify-content: center; min-width: 23px; height: 23px; padding: 0 6px; box-sizing: border-box; border-radius: 12px; background: var(--ink-2); color: var(--paper, #fffaf2); font-size: .7rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.log-comment-toggle:focus-visible { outline: 2px solid var(--gold, #87432d); outline-offset: 3px; }
+.log-comment-count { display: inline-flex; align-items: center; justify-content: center; min-width: 23px; height: 23px; padding: 0 6px; box-sizing: border-box; border-radius: 12px; background: var(--ink-2, #514437); color: var(--paper, #fffaf2); font-size: .7rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 
 .log-comment-section { margin-top: 10px; }
 
@@ -373,7 +373,7 @@
 .log-comment-empty {
   font-family: 'DM Sans', sans-serif;
   font-size:   .75rem;
-  color:       var(--ink-4);
+  color:       var(--ink-4, #796c5d);
   font-style:  italic;
   padding:     6px 0;
   margin:      0;
@@ -384,76 +384,6 @@
   flex-direction: column;
   gap:            10px;
   margin-bottom:  12px;
-}
-
-.log-comment-item {
-  display: flex;
-  gap:     10px;
-}
-
-.log-comment-avatar {
-  width:           28px;
-  height:          28px;
-  border-radius:   50%;
-  overflow:        hidden;
-  flex-shrink:     0;
-  background:      var(--bg-2);
-  display:         flex;
-  align-items:     center;
-  justify-content: center;
-  font-family:     'Playfair Display', serif;
-  font-size:       .72rem;
-  font-weight:     700;
-  color:           var(--ink-3);
-}
-.log-comment-avatar img { width: 100%; height: 100%; object-fit: cover; }
-
-.log-comment-body { flex: 1; min-width: 0; }
-
-.log-comment-header {
-  display:     flex;
-  align-items: center;
-  gap:         6px;
-  margin-bottom: 3px;
-  flex-wrap:   wrap;
-}
-
-.log-comment-author {
-  font-family: 'DM Sans', sans-serif;
-  font-size:   .75rem;
-  font-weight: 500;
-  color:       var(--ink);
-}
-
-.log-comment-time {
-  font-family: 'DM Sans', sans-serif;
-  font-size:   .65rem;
-  color:       var(--ink-4);
-}
-
-.log-comment-delete {
-  display:         flex;
-  align-items:     center;
-  justify-content: center;
-  width:           20px;
-  height:          20px;
-  border-radius:   4px;
-  background:      transparent;
-  border:          none;
-  cursor:          pointer;
-  color:           var(--ink-4);
-  transition:      all .15s;
-  margin-left:     auto;
-}
-.log-comment-delete:hover { color: var(--danger); background: var(--danger-light); }
-
-.log-comment-text {
-  font-family: 'Lora', serif;
-  font-size:   .85rem;
-  color:       var(--ink-2);
-  line-height: 1.6;
-  margin:      0;
-  word-break:  break-word;
 }
 
 /* Yorum formu */
@@ -469,27 +399,27 @@
   min-width:     0;
   flex:          1;
   padding:       7px 12px;
-  border:        1px solid var(--border-2);
+  border:        1px solid var(--border-2, #ded3c5);
   border-radius: 20px;
   font-family:   'DM Sans', sans-serif;
   font-size:     .82rem;
-  color:         var(--ink);
-  background:    var(--bg);
+  color:         var(--ink, #33291f);
+  background:    var(--bg, #fffdf8);
   outline:       none;
   transition:    border-color .18s, box-shadow .18s;
 }
 .log-comment-input:focus {
-  border-color: var(--gold);
-  box-shadow:   0 0 0 2px var(--gold-light);
+  border-color: var(--gold, #87432d);
+  box-shadow:   0 0 0 2px var(--gold-light, #87432d1a);
   background:   #fff;
 }
-.log-comment-input::placeholder { color: var(--ink-4); }
+.log-comment-input::placeholder { color: var(--ink-4, #796c5d); }
 
 .log-comment-submit {
   width:           32px;
   height:          32px;
   border-radius:   50%;
-  background:      var(--ink);
+  background:      var(--ink, #87432d);
   border:          none;
   cursor:          pointer;
   display:         flex;
@@ -499,7 +429,7 @@
   flex-shrink:     0;
   transition:      background .18s;
 }
-.log-comment-submit:hover    { background: var(--gold); }
+.log-comment-submit:hover    { background: var(--gold, #6e3321); }
 .log-comment-submit:disabled { opacity: .4; cursor: not-allowed; }
 
 .log-comment-error {
@@ -645,7 +575,6 @@
   .log-entry--highlighted .log-entry-card { padding: 16px; }
   .log-entry--highlighted .log-entry-content { font-size: .92rem; }
   .log-notification-label { font-size: 10px; margin-bottom: 14px; }
-  .log-comment-author { overflow-wrap: anywhere; }
   .log-work-tag { max-width: 100%; box-sizing: border-box; overflow-wrap: anywhere; }
   .log-target-notice, .log-tab > .log-error { padding: 13px 14px; }
 }

@@ -59,8 +59,6 @@
   .universe-root .universe-hint { position: static; padding: 12px; }
   .universe-root .universe-canvas { overflow: auto; }
   .pw-root .wm-row { grid-template-columns: minmax(0, 1fr); }
-  .np-layout .np-heading { flex-wrap: wrap; flex-shrink: 0; }
-  .np-layout .np-footer { flex-wrap: wrap; }
   .arc-root .arc-acts { grid-template-columns: minmax(0, 1fr); flex-direction: column; }
   .arc-root .arc-act-col { min-width: 0; }
   .arc-root .arc-header, .arc-root .arc-stats { flex-wrap: wrap; }
@@ -86,6 +84,6 @@
 @media (pointer: coarse) {
   /* Avoid iOS focus zoom without changing checkbox, range or canvas controls. */
   :is(.reports-page, .report-case, .book-download-panel,
-    .sd-root, .np-layout, .wn-root, .terms-screen, .adm-root, .mod-root)
+    .sd-root, .wn-root, .terms-screen, .adm-root, .mod-root)
     :is(input:not([type='checkbox']):not([type='range']):not([type='color']), select, textarea) { font-size: 16px; }
 }

@@ -118,7 +118,7 @@ async function establishFixture() {
     ReadingProgress: { user: other, story: work, chapter },
     Log: { _id: foreignLog, author: other, relatedWork: work, likes: [subject, other], content: "Diğer okurun günlüğü" },
     Comment: { author: other, work: foreignWork, parentId: comment, content: "Diğer okurun yanıtı", likes: [subject, other], likeCount: 2 },
-    LogComment: { author: other, log: foreignLog, replyToAuthor: subject, content: "Diğer okurun günlük yanıtı" },
+    LogComment: { author: other, log: foreignLog, replyToAuthor: subject, content: "Diğer okurun günlük yanıtı", likes: [subject, other] },
     Like: { user: other, work: foreignWork },
     Notification: { recipient: other, sender: subject, type: "warning", text: "Önceki moderasyon kararı" },
     ImageAsset: { _id: asset, owner: subject, url: imageUrl, publicId: `image-${key}`, bytes: Buffer.from("evidence") },
@@ -208,6 +208,7 @@ describe.skipIf(!uri)("Account erasure on an isolated replica set", () => {
     expect(await model("Comment").collection.findOne({ _id: f.preserved.Comment._id })).toMatchObject({
       content: "Diğer okurun yanıtı", parentId: f.comment, likeCount: 1, likes: [f.other],
     });
+    expect(await model("LogComment").collection.findOne({ _id: f.preserved.LogComment._id })).toMatchObject({ likes: [f.other] });
     expect(await model("Notification").collection.findOne({ _id: f.preserved.Notification._id })).not.toHaveProperty("sender");
     expect(await model("Subscription").collection.findOne({ _id: f.preserved.Subscription._id })).toMatchObject({ status: "canceled" });
     expect((await request("/notes", f.ownerToken, "GET")).status).toBe(401);

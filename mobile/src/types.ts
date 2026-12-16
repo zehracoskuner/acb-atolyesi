@@ -51,4 +51,5 @@ export interface Progress { story: Work; chapter: Pick<Chapter, '_id' | 'title' 
 export interface MobileConfig {
   termsVersion: string; legal: { id: string; title: string; sections: { title: string; content: string }[] }[];
   features: { chapterHistory: boolean };
+  googleWebClientId?: string;
 }

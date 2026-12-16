@@ -33,6 +33,7 @@ try {
     else if (path === "/chapters") result = { items: [{ _id: "chapter1", title: "Bölüm 1", order: 1 }] };
     else if (path === "/chapters/chapter1") result = { item: { _id: "chapter1", title: "Bölüm 1", content: "<p>Dokunulmayan bölüm metni.</p>", revision: 0, status: "draft", savedAt: new Date().toISOString() } };
     else if (path.startsWith("/chapters/development/")) result = { eligibleForDevelopmentReview: false };
+    else if (path === "/mobile/tools/exercise") result = { items: [], nextBefore: null };
     else if (path === "/user/tour-complete") result = {};
     else if (path === "/notes" || path.startsWith("/notes/")) {
       assert(["POST", "PATCH"].includes(method));
@@ -49,6 +50,8 @@ try {
   const openAtelier = async () => {
     await page.locator(".chapter-document").waitFor();
     await page.getByRole("button", { name: "✍️ Atölye", exact: true }).click();
+    const tools = page.getByRole("button", { name: "Yazı araçları ve serbest taslak" });
+    if (!await page.getByLabel("Egzersiz metni").isVisible()) await tools.click();
     await page.getByLabel("Egzersiz metni").waitFor();
   };
   await page.goto(url("work1")); await openAtelier();

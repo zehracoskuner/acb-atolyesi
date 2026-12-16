@@ -167,6 +167,7 @@
 .wx-example { border-inline-start: 2px solid var(--amber-dim); padding-inline-start: 12px; }
 .wx-writing { min-width: 0; }
 .wx-writing-head { margin-bottom: 9px; }
+.wx-focus-toggle { margin-inline-start: auto; }
 .wx-clock { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; }
 .wx-clock [role="timer"] { color: var(--ink-0); font-variant-numeric: tabular-nums; }
 .wx-workshop select {
@@ -210,6 +211,20 @@
 .wx-transfer, .wx-conflict, .wx-receipt { margin-top: 10px; padding: 12px 0; border-top: 1px solid var(--cream-4); }
 .wx-transfer > label { display: block; margin-block: 6px; }
 .wx-remote { margin-block: 8px; max-height: 280px; overflow: auto; }
+
+.cp-root:has(.wx-desk--focused) :is(.cp-sidebar, .cp-sidebar-backdrop, .cp-topbar),
+.studio-root:has(.wx-desk--focused) :is(.topbar, .studio-masthead) { display: none; }
+.wx-workshop:has(.wx-desk--focused) { padding-block: 0 14px; }
+.wx-desk--focused { display: block; max-width: 860px; margin-inline: auto; }
+.wx-desk--focused .wx-writing-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin-bottom: 0;
+  padding-block: 10px;
+  background: var(--cream-0);
+}
+.wx-desk--focused .wx-paper { min-height: max(340px, calc(100dvh - 165px)); }
 
 @container (max-width: 760px) {
   .wx-exercises { grid-template-columns: minmax(0, 1fr); }

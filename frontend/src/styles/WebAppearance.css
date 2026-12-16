@@ -1,0 +1,120 @@
+.web-appearance {
+  display: contents;
+}
+
+.web-appearance[data-web-theme="night-library"] {
+  --night-library-bg: #0b1721;
+  --night-library-surface: #152735;
+  --night-library-raised: #1e3444;
+  --night-library-line: #3d4d57;
+  --night-library-text: #faf0e1;
+  --night-library-muted: #c2b4a4;
+  --night-library-gold: #e2b786;
+  --night-library-paper: #faf4ea;
+  --night-library-ink: #192934;
+}
+
+.topbar-appearance {
+  display: grid;
+  gap: .35rem;
+  padding: .45rem 1rem .55rem;
+  color: var(--ink);
+  font: .85rem 'Crimson Pro', Georgia, serif;
+}
+
+.topbar-appearance select {
+  min-height: 2.5rem;
+  padding: .35rem .55rem;
+  border: 1px solid var(--rule);
+  border-radius: .4rem;
+  background: var(--paper);
+  color: inherit;
+  font: 1rem 'Crimson Pro', Georgia, serif;
+}
+
+.topbar :is(.topbar-appearance select, .guest-theme-toggle):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+[data-web-theme="night-library"] .topbar {
+  --ink: var(--night-library-text);
+  --paper: var(--night-library-bg);
+  --accent: var(--night-library-gold);
+  --muted: var(--night-library-muted);
+  --rule: var(--night-library-line);
+  color: var(--ink);
+  color-scheme: dark;
+  box-shadow: 0 4px 24px #02091266;
+}
+
+[data-web-theme="night-library"] .topbar::before {
+  height: 1px;
+  background: linear-gradient(90deg, transparent 5%, #a2734d 45%, #e2b786 54%, transparent 95%);
+}
+
+[data-web-theme="night-library"] .topbar-inner {
+  max-width: 1200px;
+}
+
+[data-web-theme="night-library"] .topbar .brand::before {
+  content: '';
+  flex: none;
+  width: .43rem;
+  height: .43rem;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 .7rem #e2b7865e;
+}
+
+[data-web-theme="night-library"] .topbar .brand .logo {
+  color: var(--ink);
+}
+
+[data-web-theme="night-library"] .topbar .nav-link:not(.nav-cta) {
+  color: var(--muted);
+}
+
+[data-web-theme="night-library"] .topbar .brand:hover .logo,
+[data-web-theme="night-library"] .topbar .nav-link:not(.nav-cta):is(:hover, .active) {
+  color: var(--accent);
+}
+
+[data-web-theme="night-library"] .topbar .nav {
+  border-top-color: var(--rule);
+}
+
+[data-web-theme="night-library"] .topbar .nav-cta {
+  --ink: #ebc99f;
+}
+
+[data-web-theme="night-library"] .topbar .acb-tour-help-btn {
+  color: var(--muted);
+  border-color: var(--rule);
+  background: none;
+}
+
+[data-web-theme="night-library"] .topbar :is(.dropdown, .notif-panel, .topbar-appearance select) {
+  background: var(--night-library-surface);
+}
+
+[data-web-theme="night-library"] .topbar :is(.icon-btn:is(:hover, .active), .dd-item:hover, .notif-item:is(:hover, .unread)) {
+  background: var(--night-library-raised);
+}
+
+[data-web-theme="night-library"] .topbar :is(.dropdown, .notif-panel) {
+  box-shadow: 0 14px 32px #02091280;
+}
+
+[data-web-theme="night-library"] .topbar .dd-item.danger {
+  color: #f1b4a6;
+}
+
+[data-web-theme="night-library"] .topbar .notif-item {
+  border-bottom-color: var(--rule);
+}
+
+[data-web-theme="night-library"] .topbar :is(a, button):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

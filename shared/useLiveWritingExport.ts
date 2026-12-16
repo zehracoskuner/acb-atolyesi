@@ -1,11 +1,12 @@
 import type * as React from 'react';
 import { exportError, exportFileName, keepsakeDescriptionForScreenReader, keepsakeInput, personalInput, staleExport, type ExportActions, type ExportDelivery,
-  type ExportFile, type PngInput } from './liveWritingExport';
+  type ExportFile, type PngArtwork, type PngInput } from './liveWritingExport';
 import { resultShareDefaults, resultShareKey, shareSelection, validResultExcerpt, type ResultShareField } from './liveWritingPersonalResult';
 import type { ResultShareAspect } from './liveWritingResultThemes.js';
 
 type Options = Omit<ExportActions, 'result'> & {
   result?: ExportActions['result']; delivery: ExportDelivery; initialAspect: ResultShareAspect; dark: boolean;
+  defaultThemeId?: string; personalArtwork?: { key: string; load: () => PngArtwork | Promise<PngArtwork> };
 };
 type Image = { files: ExportFile[]; key: string; verify: () => Promise<void>; description?: string };
 const changed = () => Object.assign(new Error(staleExport), { status: 409 });
@@ -34,8 +35,9 @@ export function bindResultExport({ useEffect, useRef, useState }: Pick<typeof Re
     const pending = useRef(false);
     const selection = result ? { ...resultShareDefaults(result), ...draft } : draft;
     const valid = !!result && (!selection.excerpt || validResultExcerpt(result.text, excerpt));
-    const key = result && JSON.stringify([result.version, resultShareKey(result), result.event.resultThemeId, aspect, themeId, dark, selection, excerpt]);
-    const personalKey = result && `${result.version}:${resultShareKey(result)}:${dark}`;
+    const key = result && JSON.stringify([result.version, resultShareKey(result), aspect,
+      themeId ?? options.defaultThemeId ?? result.event.resultThemeId, dark, selection, excerpt]);
+    const personalKey = result && JSON.stringify([result.version, resultShareKey(result), dark, options.personalArtwork?.key]);
     const liveKey = useRef(key);
     const livePersonalKey = useRef(personalKey);
     live.current = options;
@@ -147,15 +149,22 @@ export function bindResultExport({ useEffect, useRef, useState }: Pick<typeof Re
       if (!result || !personalKey) return;
       clearCopy();
       const created = new Date().toISOString();
+      const check = () => {
+        guard();
+        if (livePersonalKey.current !== personalKey) throw changed();
+      };
+      check();
+      const artwork = await options.personalArtwork?.load();
+      check();
       const read = async () => {
-        guard();
+        check();
         const value = await options.api.read();
-        guard();
+        check();
         if (value.state !== 'ready' || value.event.id !== result.event.id || value.version !== result.version) throw changed();
-        return personalInput(value, dark, created);
+        return { ...personalInput(value, dark, created), artwork };
       };
       const payload = await read();
-      const files = await delivery.render(payload, `${exportFileName(result.event)}-v${result.version}`, guard);
+      const files = await delivery.render(payload, `${exportFileName(result.event)}-v${result.version}`, check);
       const verify = async () => {
         if (JSON.stringify(await read()) !== JSON.stringify(payload)) throw changed();
       };
@@ -167,7 +176,7 @@ export function bindResultExport({ useEffect, useRef, useState }: Pick<typeof Re
           setPersonalCopy(copy);
           return;
         }
-        const message = await delivery.download(files, verify, guard);
+        const message = await delivery.download(files, verify, check);
         if (mounted.current && message) setStatus(message);
       } finally { if (currentCopy.current?.files !== files) delivery.release(files); }
     });

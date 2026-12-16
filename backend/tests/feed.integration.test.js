@@ -124,6 +124,34 @@ it("log replies persist their target, reject other logs and survive target delet
   expect(remaining.body.items[0].parentId).toBe(String(parent._id));
 });
 
+it("persists retry-safe journal comment likes without exposing who liked the comment", async () => {
+  const entry = await log(followed, "public");
+  const other = await log(followed, "public", "Another entry");
+  const privateEntry = await log(followed, "private");
+  const comment = await LogComment.create({ log: entry._id, author: stranger._id, content: "Original" });
+  const privateComment = await LogComment.create({ log: privateEntry._id, author: followed._id, content: "Private" });
+  await LogComment.collection.updateOne({ _id: comment._id }, { $unset: { likes: 1 } });
+
+  const commentPath = `/logs/${entry._id}/comments/${comment._id}`;
+  const setLike = (liked, user = viewer, path = commentPath) => request(`${path}/like`, { method: "POST", user, body: { liked } });
+  expect((await setLike(true, null)).status).toBe(401);
+  expect((await setLike(true, viewer, `/logs/${other._id}/comments/${comment._id}`)).status).toBe(404);
+  expect((await setLike(true, viewer, `/logs/${privateEntry._id}/comments/${privateComment._id}`)).status).toBe(404);
+  for (const result of await Promise.all([setLike(true), setLike(true)])) {
+    expect(result.status).toBe(200);
+    expect(result.body).toEqual({ likeCount: 1, likedByMe: true });
+  }
+  for (const [user, likedByMe] of [[viewer, true], [stranger, false], [null, false]]) {
+    const { body } = await request(`/logs/${entry._id}/comments`, { user });
+    expect(body.items[0]).toMatchObject({ likeCount: 1, likedByMe, updatedAt: comment.updatedAt.toISOString() });
+    expect(body.items[0]).not.toHaveProperty("likes");
+  }
+  const edited = await request(commentPath, { method: "PATCH", user: stranger, body: { content: "Edited" } });
+  expect(edited.body.item).toMatchObject({ content: "Edited", likeCount: 1, likedByMe: false });
+  expect(edited.body.item).not.toHaveProperty("likes");
+  expect((await setLike(false)).body).toEqual({ likeCount: 0, likedByMe: false });
+});
+
 it("only owners edit log text and comments, preserving replies and enforcing limits", async () => {
   const entry = await log(viewer, "public");
   const comment = await LogComment.create({ log: entry._id, author: stranger._id, content: "Original" });

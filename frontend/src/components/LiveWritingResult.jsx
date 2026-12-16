@@ -2,15 +2,15 @@ import { useRef, useState } from 'react';
 import { Check, ChevronDown, Copy, NotebookPen } from 'lucide-react';
 import {
   feedbackGroups, feedbackIn, limitedFeedbackNote, limitedScoreNote, radarAxes, radarLevels, radarPoint, radarShape,
-  competitionNumber, placementTitle, readerScoreNote, resultDate, resultGreeting, resultName, resultNumber, resultScoreMax,
+  competitionNumber, placementTitle, readerScoreNote, resultCompactStats, resultDate, resultGreeting, resultName, resultNumber, resultScoreMax,
   resultStats, resultValue, strengthNote,
 } from '../../../shared/liveWritingPersonalResult.ts';
 import { reviewReportReasons } from '../../../shared/liveWritingEvaluationScreen.ts';
 import { meetupBetaChoices, meetupBetaQuestions } from '../../../shared/liveWritingOrganization.js';
 
 
-export function ResultLayout({ children, background, themed, scrim }) {
-  return <div className="personal-result" data-result-themed={themed || undefined}
+export function ResultLayout({ children, background, themed, scrim, personal }) {
+  return <div className="personal-result" data-result-themed={themed || undefined} data-result-personal={personal || undefined}
     style={scrim && { '--result-scrim-light': scrim.light, '--result-scrim-dark': scrim.dark }}>
     <div className="result-backdrop" aria-hidden="true">{background}</div>
     <div className="result-scrim" aria-hidden="true"/>
@@ -20,13 +20,20 @@ export function ResultLayout({ children, background, themed, scrim }) {
 
 export function ResultIdentity({ result }) {
   const { event } = result;
-  return <header className="result-identity">
-    <p className="result-byline">{resultName(event)} <span>{event.organizationKind === 'contest' ? competitionNumber(event) : resultNumber(event)}</span>
+  const contest = event.organizationKind === 'contest';
+  const series = resultName(event);
+  return <header className={`result-identity${contest ? '' : ' result-identity--meetup'}`}>
+    <p className="result-byline">{(contest || event.name !== series) && <strong className="result-series">{series}</strong>}
+      <span className="result-number">{contest ? competitionNumber(event) : resultNumber(event)}</span>
       {event.beta && <span className="result-beta">Beta</span>}</p>
-    <h1>{resultGreeting(result)}</h1>
-    <p className="result-date">{event.name !== resultName(event) && `${event.name} · `}
+    <h1>{contest ? resultGreeting(result) : event.name}</h1>
+    <p className="result-date">{contest && event.name !== series && `${event.name} · `}
       <time dateTime={event.startsAt}>{resultDate(event.startsAt, event.timeZone)}</time>
       {event.sessionNumber > 1 && ` · Oturum ${event.sessionNumber}`}</p>
+    {result.state === 'ready' && <div className="result-mobile-overview">
+      <p>{resultCompactStats(result)}</p>
+      {!!result.feedback.length && <a href="#result-reader-feedback">Yorumları oku <span aria-hidden="true">↓</span></a>}
+    </div>}
     {result.state === 'ready' && result.updated && <p className="result-notice" role="status">
       Kişisel sonucun güncellendi. Yönetici, değerlendirme kayıtlarını yeniden inceleyip bu sürümü yayımladı.
     </p>}
@@ -103,7 +110,7 @@ function FeedbackReport({ row, api, allowed, refresh }) {
 }
 
 export function ResultFeedback({ result, api, allowed, refresh }) {
-  return <section className="result-sheet result-feedback"><h2>Okurlarından</h2>
+  return <section className="result-sheet result-feedback" id="result-reader-feedback" tabIndex={-1}><h2>Okurlarından</h2>
     {!result.feedback.length && <p className="result-meta">Bu {result.competition ? 'yarışmada' : 'buluşmada'} görüntülenebilir bir yazılı yorum bulunmuyor.</p>}
     {feedbackGroups.map(group => {
       const rows = feedbackIn(result, group.id);

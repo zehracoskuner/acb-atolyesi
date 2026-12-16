@@ -5,17 +5,18 @@ import { ActivityIndicator, Alert, Appearance, Image, Modal, Platform, Pressable
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { message } from './api';
-import { appColors, defaultPalette, parsePalette, parseThemeMode, resolveColorScheme, type AppColors, type PaletteId, type ThemeMode } from './palette';
+import { appColors, defaultPalette, defaultThemeMode, parsePalette, parseThemeMode, resolveColorScheme, type AppColors, type PaletteId, type ThemeMode } from './palette';
 import brandMark from '../assets/brand-mark.png';
 import { FocusedInput, FocusedScrollView, KeyboardViewport } from './components/KeyboardViewport';
 
 const modeKey = 'acb.appearance';
 const paletteKey = 'acb.palette';
-const ThemeContext = createContext({ mode: 'system' as ThemeMode, paletteId: defaultPalette, dark: false,
+const ThemeContext = createContext({ mode: defaultThemeMode, paletteId: defaultPalette, dark: false,
   setMode: (_mode: ThemeMode) => {}, setPalette: (_palette: PaletteId) => {}, error: '' });
+export const ScreenColors = createContext<AppColors | null>(null);
 export function ThemeProvider({ children }: React.PropsWithChildren) {
   const system = useColorScheme();
-  const [mode, updateMode] = useState<ThemeMode>('system');
+  const [mode, updateMode] = useState<ThemeMode>(defaultThemeMode);
   const [paletteId, updatePalette] = useState<PaletteId>(defaultPalette);
   const [ready, setReady] = useState(false);
   const [readError, setReadError] = useState('');
@@ -59,7 +60,7 @@ export function ThemeProvider({ children }: React.PropsWithChildren) {
 }
 export function useUI() {
   const theme = useContext(ThemeContext); const { width, fontScale } = useWindowDimensions();
-  const colors = appColors(theme.paletteId, theme.dark ? 'dark' : 'light');
+  const colors = useContext(ScreenColors) ?? appColors(theme.paletteId, theme.dark ? 'dark' : 'light');
   let styles = stylesByColors.get(colors);
   if (!styles) { styles = makeStyles(colors); stylesByColors.set(colors, styles); }
   return { ...theme, colors, styles, wide: width / Math.max(1, fontScale) >= 850 };
@@ -106,18 +107,19 @@ const makeStyles = (colors: AppColors) => StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 10 },
   rule: { height: StyleSheet.hairlineWidth, backgroundColor: colors.divider },
   input: { ...typography.input, minHeight: 48, borderWidth: 1, borderColor: colors.inputBorder, borderRadius: radii.control, paddingHorizontal: spacing.inset, paddingVertical: 9, color: colors.textPrimary, backgroundColor: colors.inputSurface },
-  button: { minHeight: spacing.touch, borderRadius: radii.control, paddingVertical: 11, paddingHorizontal: spacing.section, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: spacing.group },
+  button: { minHeight: spacing.touch, borderRadius: radii.control, paddingVertical: 11, paddingHorizontal: spacing.section, backgroundColor: colors.buttonSurface ?? colors.accent, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: spacing.group },
   buttonText: { ...typography.action, flexShrink: 1, textAlign: 'center' },
   hero: { padding: spacing.gutter, gap: spacing.inset, borderWidth: 1, borderColor: colors.border, borderRadius: radii.surface, backgroundColor: colors.surfaceSecondary },
 });
 const stylesByColors = new WeakMap<AppColors, ReturnType<typeof makeStyles>>();
 
-export function Page({ children, scroll = true, contentStyle, safeTop = false, insideTabs = false, header, keyboardVerticalOffset = 95, modal = false }: React.PropsWithChildren<{
+export function Page({ children, scroll = true, contentStyle, safeTop = false, insideTabs = false, header, backdrop, keyboardVerticalOffset = 95, modal = false }: React.PropsWithChildren<{
   scroll?: boolean; contentStyle?: StyleProp<ViewStyle>; safeTop?: boolean; insideTabs?: boolean;
-  header?: React.ReactNode; keyboardVerticalOffset?: number; modal?: boolean;
+  header?: React.ReactNode; backdrop?: React.ReactNode; keyboardVerticalOffset?: number; modal?: boolean;
 }>) {
   const { colors, styles } = useUI();
   return <SafeAreaView style={[styles.page, modal && { backgroundColor: colors.modalSurface }]} edges={{ left: 'additive', right: 'additive', top: safeTop ? 'additive' : 'off', bottom: insideTabs ? 'off' : 'additive' }}>
+    {backdrop}
     {header}
     <KeyboardViewport offset={keyboardVerticalOffset}>
       {scroll ? <FocusedScrollView contentContainerStyle={[styles.content, contentStyle]}>{children}</FocusedScrollView> : children}
@@ -219,7 +221,9 @@ export function Field({ label, error, onFocus, onBlur, style, ...props }: TextIn
     {error && <Text accessibilityLiveRegion="polite" style={[styles.helper, { color: colors.error }]}>{error}</Text>}
   </View>;
 }
-export function SearchField({ value, onChangeText, placeholder = 'Ara…', compact = false }: { value: string; onChangeText: (value: string) => void; placeholder?: string; compact?: boolean }) {
+export function SearchField({ value, onChangeText, placeholder = 'Ara…', compact = false, keyboardAppearance }: {
+  value: string; onChangeText: (value: string) => void; placeholder?: string; compact?: boolean; keyboardAppearance?: TextInputProps['keyboardAppearance'];
+}) {
   const { colors } = useUI();
   const [focused, setFocused] = useState(false);
   return <View style={[
@@ -228,7 +232,7 @@ export function SearchField({ value, onChangeText, placeholder = 'Ara…', compa
     { borderColor: focused ? colors.focusBorder : colors.inputBorder },
   ]}>
     <Ionicons name="search-outline" size={iconSize.action} color={focused ? colors.iconPrimary : colors.iconSecondary}/>
-    <FocusedInput accessibilityLabel={placeholder} placeholder={placeholder} placeholderTextColor={colors.placeholder}
+    <FocusedInput accessibilityLabel={placeholder} placeholder={placeholder} placeholderTextColor={colors.placeholder} keyboardAppearance={keyboardAppearance}
       selectionColor={Platform.OS === 'ios' ? colors.focusBorder : colors.selectedSurface} cursorColor={colors.focusBorder} value={value} onChangeText={onChangeText} autoCorrect={false}
       onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} maxLength={100} returnKeyType="search"
       style={[typography.input, { flex: 1, minWidth: 0, minHeight: compact ? spacing.touch : 48,

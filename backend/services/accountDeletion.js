@@ -109,6 +109,7 @@ async function eraseSocial(people, works, chapters, logs, session) {
   await InlineComment.deleteMany({ author: people }, { session });
   await LogComment.deleteMany({ author: people }, { session });
   await LogComment.updateMany({ replyToAuthor: people }, { $unset: { replyToAuthor: 1 } }, { session, timestamps: false });
+  await LogComment.updateMany({ likes: people }, { $pull: { likes: people } }, { session, timestamps: false });
   await Log.updateMany({ likes: people }, { $pull: { likes: people } }, { session, timestamps: false });
   await Log.updateMany({ relatedWork: works }, { $unset: { relatedWork: 1 } }, { session, timestamps: false });
   await Log.deleteMany({ _id: logs }, { session });

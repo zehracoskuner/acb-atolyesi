@@ -5,9 +5,10 @@ import { syncExistingPush, unlockPushSound, playPushSound } from '../lib/webPush
 import { EXPLORE_PATH } from "../lib/routes";
 import { rememberLoginReturn } from "../lib/loginReturn";
 // src/components/TopBar.jsx
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate, useOutletContext } from "react-router-dom";
 import { useState, useRef, useEffect, useCallback} from "react";
 import { createPortal } from "react-dom";
+import { Moon, Sun } from "lucide-react";
 import { apiGet, apiPatch, adminGet } from "../lib/api";
 import "../styles/TopBar.css";
 import { TourHelpButton } from "./tour/TourManager";
@@ -230,6 +231,8 @@ function timeAgo(iso) {
 export default function TopBar({ canNavigate } = {}) {
   const location = useLocation();
   const navigate = useNavigate();
+  const appearance = useOutletContext();
+  const isNight = appearance?.theme === "night-library";
   const [open,          setOpen]          = useState(false);
   const [notifOpen,     setNotifOpen]     = useState(false);
   const [storyOpen,     setStoryOpen]     = useState(false);
@@ -322,7 +325,7 @@ export default function TopBar({ canNavigate } = {}) {
     }
   };
 
-  const isActive = (path) => location.pathname === path;
+  const isActive = (path) => location.pathname === path || location.pathname === encodeURI(path);
   const isStudio = location.pathname.startsWith("/work") || location.pathname === "/studio";
   const isAdmin  = user.role === "admin";
   const isModerator = user.role === "moderator";
@@ -428,6 +431,7 @@ export default function TopBar({ canNavigate } = {}) {
                 className={`icon-btn ${open ? "active" : ""}`}
                 onClick={() => { setOpen(v => !v); setNotifOpen(false); }}
                 title="Hesap Menüsü"
+                aria-expanded={open}
               >
                 <IconSettings />
               </button>
@@ -442,6 +446,17 @@ export default function TopBar({ canNavigate } = {}) {
                   <button className="dd-item" onClick={() => goTo("/ayarlar#geri-bildirim")}><IconDoc /> Öneri veya şikâyetler</button>
                   <button className="dd-item" onClick={() => goTo("/ayarlar")}><IconSettings /> Ayarlar</button>
                 </div>
+                {open && appearance && (
+                  <div className="dropdown-section">
+                    <label className="topbar-appearance">
+                      <span>Görünüm</span>
+                      <select value={appearance.theme} onChange={(event) => appearance.changeTheme(event.target.value)}>
+                        <option value="night-library">Gece Kütüphanesi</option>
+                        <option value="light">Açık</option>
+                      </select>
+                    </label>
+                  </div>
+                )}
 
                 {isAdmin && (
                   <div className="dropdown-section">
@@ -500,6 +515,18 @@ export default function TopBar({ canNavigate } = {}) {
             {status === "guest" && <>
               <Link to={"/login?returnTo=" + encodeURIComponent(location.pathname + location.search)}>Giriş Yap</Link>
               <Link to="/register" onClick={() => rememberLoginReturn(location.pathname + location.search)}>Aramıza Katıl</Link>
+              {appearance && (
+                <button
+                  type="button"
+                  className="icon-btn guest-theme-toggle"
+                  aria-label="Gece Kütüphanesi teması"
+                  aria-pressed={isNight}
+                  title={isNight ? "Açık temaya geç" : "Gece Kütüphanesi temasına geç"}
+                  onClick={() => appearance.changeTheme(isNight ? "light" : "night-library")}
+                >
+                  {isNight ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}
+                </button>
+              )}
             </>}
             {status === "checking" && <span role="status">Oturum kontrol ediliyor…</span>}
           </nav>}

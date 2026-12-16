@@ -166,7 +166,7 @@ Doğrulanmış HTTPS bağlantıları için **mevcut web sitesi yerine API domain
 
 ## Google ile giriş
 
-E-posta/şifre/OTP dış hesap ayarı olmadan uygulama tarafında hazırdır; e-posta gönderimi backend'in posta sağlayıcısına bağlıdır. Google giriş butonu sadece `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` sağlanırsa görünür. Bu public ID backend'in `GOOGLE_CLIENT_ID` audience değeriyle aynı olmalı. Google Console'da Android package `com.acbatolyesi.mobile` ve ilgili SHA-1 imzası; iOS bundle `com.acbatolyesi.mobile` için OAuth istemcileri oluşturulmalı. iOS public client ID'sini `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID` olarak ekleyin. iOS URL scheme'i bu ID'den türetilir. Native paketi yeniden derleyin. Client secret uygulamaya konmaz; ID token mevcut `/auth/google/mobile` üzerinde doğrulanır. Bu harici hesap/imza kurulumu bu ortamda yapılmadı.
+E-posta ve şifreyle giriş uygulamada hazırdır. E-posta gönderimi backend'in posta sağlayıcısına bağlıdır. Google düğmesi giriş ekranında görünür. Uygulama herkese açık Web istemci kimliğini `/mobile/config` yanıtından alır ve eski sunucular için `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` değerini kullanabilir. Bu kimlik backend'in `GOOGLE_CLIENT_ID` audience değeriyle eşleşmelidir. Google Console'da Android için `com.acbatolyesi.mobile` paket adı ve ilgili SHA-1 imzası, iOS için `com.acbatolyesi.mobile` bundle kimliği kaydedilmelidir. iOS istemci kimliğini `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID` olarak ekleyip native paketi yeniden derleyin. Uygulama URL scheme'ini bu kimlikten türetir. İstemci sırrı sunucuda kalır ve ID token `/auth/google/mobile` üzerinden doğrulanır.
 
 ## Push bildirimleri
 

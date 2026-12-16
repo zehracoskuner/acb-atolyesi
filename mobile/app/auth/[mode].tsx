@@ -1,17 +1,27 @@
 import { afterLogin } from '../../src/components/MemberGate';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { useEffect, useState } from 'react';
-import { Image, Pressable, Text, View, useWindowDimensions } from 'react-native';
+import { useEffect, useState, type PropsWithChildren, type ReactNode } from 'react';
+import { Image, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import splashMark from '../../assets/splash-icon.png';
 import { api, ApiError } from '../../src/api';
-import { chooseGoogleIdentity, googleSignInAvailable } from '../../src/googleSignIn';
+import { chooseGoogleIdentity } from '../../src/googleSignIn';
+import { LoginScene, useLoginMotion } from '../../src/components/LoginScene';
+import { appColors, type AppColors } from '../../src/palette';
 import { useSession } from '../../src/session';
 import { useResource } from '../../src/useResource';
 import type { MobileConfig, User } from '../../src/types';
-import { Button, ErrorBox, Field, Page, TextAction, Title, fonts, iconSize, radii, spacing, useAction, useUI } from '../../src/ui';
+import { Button, ErrorBox, Field, IconButton, Page, ScreenColors, TextAction, Title, fonts, iconSize, radii, spacing, useAction, useUI } from '../../src/ui';
+
+const splashSource = typeof splashMark === 'string' ? { uri: splashMark } : splashMark;
+const libraryColors = appColors('vanilla', 'dark');
+const loginColors: AppColors = {
+  ...libraryColors,
+  surface: `${libraryColors.surface}F5`,
+};
+
 export default function Auth() {
-  const { colors, styles } = useUI();
+  const { colors, styles, dark } = useUI();
   const { mode, email: initialEmail, token: resetToken, otp: initialOtp } = useLocalSearchParams<{ mode: string; email?: string; token?: string; otp?: string }>();
   const session = useSession(); const config = useResource<MobileConfig>('/mobile/config'); const action = useAction();
   const [email, setEmail] = useState(initialEmail || ''); const [password, setPassword] = useState(''); const [username, setUsername] = useState(session.user?.kullaniciAdi || '');
@@ -47,12 +57,20 @@ export default function Auth() {
     }
   });
   if (mode === 'welcome') return <Welcome expired={session.expired}/>;
-  const titles: Record<string, string> = { login: 'Giriş yap', register: 'Kayıt ol', verify: 'E-postanı doğrula', forgot: 'Şifreyi sıfırla', reset: 'Yeni şifre', complete: 'Hesabını tamamla' };
+  if (mode === 'login') return <ScreenColors.Provider value={dark ? loginColors : null}>
+    <LoginForm email={email} password={password} setEmail={setEmail} setPassword={setPassword}
+      busy={action.busy} error={action.error} submit={submit} google={() => action.run(async () => {
+        const idToken = await chooseGoogleIdentity(config.data?.googleWebClientId);
+        if (idToken) await loginResult('/auth/google/mobile', { idToken });
+      })}/>
+  </ScreenColors.Provider>;
+  const titles: Record<string, string> = { verify: 'E-postanı doğrula', forgot: 'Şifreyi sıfırla', reset: 'Yeni şifre', complete: 'Hesabını tamamla' };
   const needsTerms = mode === 'register' || mode === 'complete';
-  return <Page contentStyle={{ maxWidth: 480 }}><View style={{ paddingTop: spacing.section, paddingBottom: spacing.group }}><Title eyebrow="ACB Atölyesi">{titles[mode]}</Title></View>
-    {['login', 'register', 'forgot', 'verify', 'reset'].includes(mode) && <Field label="E-posta" value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" autoComplete="email"/>}
+  const loginLink = <TextAction title="Zaten hesabın var mı? Giriş yap" onPress={() => router.replace('/auth/login')}/>;
+  const fields = <>
+    {['register', 'forgot', 'verify', 'reset'].includes(mode) && <Field label="E-posta" value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" autoComplete="email"/>}
     {(mode === 'register' || (mode === 'complete' && !session.user?.profileComplete)) && <Field label="Kullanıcı adı" value={username} onChangeText={setUsername} autoCapitalize="none" autoCorrect={false} editable={mode !== 'complete' || canChooseUsername} maxLength={30} placeholder="Kendi kullanıcı adını seç"/>}
-    {['login', 'register', 'reset'].includes(mode) && <Field label={mode === 'login' ? 'Şifre' : 'Yeni şifre (en az 6 karakter)'} secureTextEntry value={password} onChangeText={setPassword} autoComplete={mode === 'login' ? 'current-password' : 'new-password'}/>}
+    {['register', 'reset'].includes(mode) && <Field label="Yeni şifre (en az 6 karakter)" secureTextEntry value={password} onChangeText={setPassword} autoComplete="new-password"/>}
     {mode === 'complete' && !session.user?.profileComplete && <Field label="Doğum yılı" value={year} onChangeText={setYear} keyboardType="number-pad" maxLength={4}/>}
     {mode === 'reset' && <Text style={styles.muted}>{resetToken ? 'Bu bağlantının yerine yeni bir sıfırlama kodu iste.' : 'Adres şifre sıfırlamaya uygunsa e-postana bir kod gelecek.'}</Text>}
     {['verify', 'reset'].includes(mode) && <Field label="E-postadaki 6 haneli kod" value={otp} onChangeText={value => setOtp(value.replace(/\D/g, '').slice(0, 6))} keyboardType="number-pad" autoComplete="one-time-code" maxLength={6}/>}
@@ -70,19 +88,82 @@ export default function Auth() {
     {!!notice && <Text accessibilityLiveRegion="polite" style={[styles.muted, { color: colors.info, backgroundColor: colors.infoSurface,
       padding: spacing.inset, borderRadius: radii.small }]}>{notice}</Text>}
     <Button busy={action.busy} title={mode === 'forgot' ? 'Sıfırlama kodu gönder' : mode === 'verify' ? 'Doğrula' : mode === 'reset' ? 'Şifreyi güncelle' : mode === 'register' ? 'Hesap oluştur' : mode === 'complete' ? 'Devam et' : 'Giriş yap'} disabled={(needsTerms && (!accepted || !config.data)) || (mode === 'complete' && !session.user?.profileComplete && !/^[a-zA-Z0-9_]{3,30}$/.test(username))} onPress={submit}/>
-    {mode === 'login' && <><TextAction title="Şifremi unuttum" onPress={() => router.push('/auth/forgot')}/><GoogleLogin onLogin={loginResult} run={action.run}/><View style={styles.rule}/><TextAction title="Hesap oluştur" icon="arrow-forward-outline" onPress={() => router.push('/auth/register')}/></>}
     {mode === 'reset' && <TextAction title="Yeni kod iste" onPress={() => router.push({ pathname: '/auth/forgot', params: { email } })}/>}
     {mode === 'verify' && <><Text style={styles.muted}>Doğrulama bağlantısını da kullanabilirsin. Kod almak için aşağıya dokun.</Text><Button secondary busy={action.busy} title="Doğrulama kodunu gönder" onPress={() => action.run(async () => { await api('/auth/send-verify-otp', 'POST', { email }); setNotice('Doğrulama kodu gönderildi.'); })}/><Button secondary title="Bağlantıyı tekrar gönder" onPress={() => action.run(async () => { await api('/auth/resend-verification', 'POST', { email, client: 'native' }); setNotice('Gönderim isteği işlendi.'); })}/></>}
-    {!['complete', 'login'].includes(mode) && <TextAction title="Zaten hesabın var mı? Giriş yap" onPress={() => router.replace('/auth/login')}/>}
+  </>;
+  if (mode === 'register') return <AuthPage title="Kayıt ol" footer={loginLink}>{fields}</AuthPage>;
+  return <Page contentStyle={{ maxWidth: 480 }}>
+    <View style={{ paddingTop: spacing.section, paddingBottom: spacing.group }}><Title eyebrow="ACB Atölyesi">{titles[mode]}</Title></View>
+    {fields}
+    {mode !== 'complete' && loginLink}
   </Page>;
+}
+
+function AuthPage({ title, footer, children }: PropsWithChildren<{ title: string; footer: ReactNode }>) {
+  const { colors, styles, dark, setMode } = useUI();
+  const [paused, setPaused] = useState(false);
+  const motionAllowed = useLoginMotion() && dark;
+  return <Page contentStyle={loginLayout.page} backdrop={<LoginScene dark={dark} motionAllowed={motionAllowed} paused={paused}/>}>
+    <Stack.Screen options={{ headerStyle: { backgroundColor: colors.navigationSurface }, headerTintColor: colors.iconPrimary, statusBarStyle: dark ? 'light' : 'dark' }}/>
+    <View style={[loginLayout.panel, { backgroundColor: colors.surface, borderColor: colors.divider }]}>
+      <View style={loginLayout.heading}>
+        <Text accessibilityRole="header" style={[styles.title, loginLayout.title]}>{title}</Text>
+        <View style={[loginLayout.themeSwitch, { borderColor: colors.divider }]}>
+          <IconButton icon={dark ? 'sunny-outline' : 'moon-outline'}
+            label={dark ? 'Açık temaya geç' : 'Gece Kütüphanesi temasına geç'}
+            onPress={() => setMode(dark ? 'light' : 'dark')}/>
+        </View>
+      </View>
+      {children}
+    </View>
+    <View style={[loginLayout.footer, motionAllowed && loginLayout.footerWithMotion]}>
+      <View style={[loginLayout.footerAction, { backgroundColor: colors.surface }]}>{footer}</View>
+      {motionAllowed && <View style={[loginLayout.motion, { backgroundColor: colors.surface }]}>
+        <IconButton icon={paused ? 'play-outline' : 'pause-outline'} label={paused ? 'Arka planı oynat' : 'Arka planı duraklat'}
+          onPress={() => setPaused(value => !value)}/>
+      </View>}
+    </View>
+  </Page>;
+}
+
+function LoginForm({ email, password, setEmail, setPassword, busy, error, submit, google }: {
+  email: string; password: string; setEmail: (value: string) => void; setPassword: (value: string) => void;
+  busy: boolean; error: unknown; submit: () => void; google: () => Promise<void>;
+}) {
+  const { styles, dark } = useUI();
+  const [passwordVisible, setPasswordVisible] = useState(false);
+  const [usingGoogle, setUsingGoogle] = useState(false);
+  const keyboardAppearance = dark ? 'dark' : 'light';
+  return <AuthPage title="Giriş yap"
+    footer={<TextAction title="Hesap oluştur" icon="arrow-forward-outline" onPress={() => router.push('/auth/register')}/>}>
+      <Field label="E-posta" value={email} onChangeText={setEmail} autoCapitalize="none" autoCorrect={false}
+        keyboardType="email-address" keyboardAppearance={keyboardAppearance} autoComplete="email" style={loginLayout.field}/>
+      <View>
+        <Field label="Şifre" secureTextEntry={!passwordVisible} value={password} onChangeText={setPassword}
+          autoCapitalize="none" autoCorrect={false} autoComplete="current-password" keyboardAppearance={keyboardAppearance} returnKeyType="go"
+          onSubmitEditing={submit} style={[loginLayout.field, loginLayout.password]}/>
+        <View style={loginLayout.visibility}>
+          <IconButton icon={passwordVisible ? 'eye-off-outline' : 'eye-outline'}
+            label={passwordVisible ? 'Şifreyi gizle' : 'Şifreyi göster'} onPress={() => setPasswordVisible(visible => !visible)}/>
+        </View>
+      </View>
+      <View style={loginLayout.recovery}>
+        <TextAction title="Şifremi unuttum" onPress={() => router.push('/auth/forgot')}/>
+      </View>
+      <ErrorBox error={error}/>
+      <Button title="Giriş yap" busy={busy && !usingGoogle} disabled={busy && usingGoogle} onPress={submit} style={loginLayout.button}/>
+      <View style={loginLayout.alternative}>
+        <View style={[styles.rule, loginLayout.rule]}/><Text style={styles.helper}>veya</Text><View style={[styles.rule, loginLayout.rule]}/>
+      </View>
+      <Button secondary title="Google ile giriş yap" busy={busy && usingGoogle} disabled={busy && !usingGoogle}
+        style={loginLayout.button} onPress={() => { setUsingGoogle(true); void google().finally(() => setUsingGoogle(false)); }}/>
+  </AuthPage>;
 }
 
 function Welcome({ expired }: { expired: boolean }) {
   const { colors, styles } = useUI();
   const { width, height } = useWindowDimensions();
   const markSize = Math.min(204, Math.round(width * .5), Math.round(height * .26));
-  const source = typeof splashMark === 'string' ? { uri: splashMark } : splashMark;
-
   return <Page safeTop contentStyle={{ flexGrow: 1, maxWidth: 440, paddingHorizontal: 28, paddingVertical: 24, gap: 24 }}>
     <Stack.Screen options={{ headerShown: false }}/>
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
@@ -91,7 +172,7 @@ function Welcome({ expired }: { expired: boolean }) {
     </View>
 
     <View style={{ flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 22 }}>
-      <Image source={source} resizeMode="contain" style={{ width: markSize, height: markSize }} accessible={false} accessibilityIgnoresInvertColors/>
+      <Image source={splashSource} resizeMode="contain" style={{ width: markSize, height: markSize }} accessible={false} accessibilityIgnoresInvertColors/>
       <View style={{ gap: 10, alignSelf: 'stretch', alignItems: 'center' }}>
         <Text accessibilityRole="header" style={[styles.title, { fontSize: 42, lineHeight: 50, letterSpacing: -1.2, textAlign: 'center' }]}>
           {'Hikâyelere yer\u00a0aç.'}
@@ -113,10 +194,21 @@ function Welcome({ expired }: { expired: boolean }) {
   </Page>;
 }
 
-function GoogleLogin({ onLogin, run }: { onLogin: (path: string, body: unknown) => Promise<void>; run: (fn: () => Promise<unknown>) => Promise<void> }) {
-  if (!googleSignInAvailable) return null;
-  return <Button secondary title="Google ile giriş yap" onPress={() => run(async () => {
-    const idToken = await chooseGoogleIdentity();
-    if (idToken) await onLogin('/auth/google/mobile', { idToken });
-  })}/>;
-}
+const loginLayout = StyleSheet.create({
+  page: { maxWidth: 460, paddingHorizontal: 18, paddingTop: 28, gap: 14 },
+  heading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: spacing.inset },
+  title: { flex: 1, fontSize: 34, lineHeight: 44, letterSpacing: -.9 },
+  themeSwitch: { borderWidth: 1, borderRadius: radii.pill },
+  panel: { padding: 16, borderRadius: 20, borderWidth: 1, gap: 12 },
+  field: { minHeight: 52, borderRadius: radii.surface },
+  password: { paddingRight: 52 },
+  visibility: { position: 'absolute', right: 4, bottom: 4 },
+  recovery: { alignItems: 'flex-end', marginTop: -8, marginBottom: -4 },
+  button: { alignSelf: 'stretch', minHeight: 50, borderRadius: radii.surface },
+  alternative: { flexDirection: 'row', alignItems: 'center', gap: spacing.inset },
+  rule: { flex: 1 },
+  footer: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap', gap: 8 },
+  footerWithMotion: { justifyContent: 'space-between' },
+  footerAction: { borderRadius: radii.pill, paddingHorizontal: spacing.inset },
+  motion: { borderRadius: radii.pill },
+});

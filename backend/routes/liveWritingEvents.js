@@ -17,7 +17,7 @@ import { readOwnAchievements, updateOwnAchievement } from '../services/liveWriti
 import { changeLeaderboardConsent, readLeaderboard, readOfficialWorkshopText } from '../services/liveWritingLeaderboard.js';
 import { refreshLiveEvent } from '../services/liveWritingTimeline.js';
 import { requestWorkshopSession } from '../services/liveWritingSessions.js';
-import { readWorkshopLobby, recentCancelledWorkshop } from '../services/liveWritingLobby.js';
+import { readWorkshopLobby } from '../services/liveWritingLobby.js';
 import { readResultAppearance, updateResultAppearance } from '../services/liveWritingResultAppearance.js';
 import { copyOwnRecoveryToNote, listOwnWorkshopWorks, readOwnWorkshopWork } from '../services/liveWritingWorks.js';
 import { readPilotHighlight } from '../services/liveWritingReviewResults.js';
@@ -92,8 +92,8 @@ router.get('/:id/leaderboard/text/:ref', requireLiveWritingResultExtras, liveWri
 router.get('/:id/highlight', liveWritingHandler(async (req,res) => res.json(await readPilotHighlight(req.params.id))));
 router.get('/pinned', optionalAuth, liveWritingHandler(async (req, res) => {
   const now = new Date();
-  const [{ items }, recentParticipationId, reviews, resultNotice, featured, contests, contestResult] = await Promise.all([
-    listAnnouncements(req.user?.id, now), recentCancelledWorkshop(req.user?.id, now), listOwnLiveReviewLinks(req.user?.id, now),
+  const [{ items }, reviews, resultNotice, featured, contests, contestResult] = await Promise.all([
+    listAnnouncements(req.user?.id, now), listOwnLiveReviewLinks(req.user?.id, now),
     req.user ? Event.findOne({ ...publicEvents, pilotReview: true, organizationKind: 'meetup', deletedAt: null, status: 'completed',
       pilotResultNoticeAt: { $type:'date' }, $expr: { $eq: ['$resultsPublication.version', '$reviewResultVersion'] } })
       .sort({ pilotResultNoticeAt: -1 }).select('name eventNumber sessionNumber').lean() : null,
@@ -112,7 +112,7 @@ router.get('/pinned', optionalAuth, liveWritingHandler(async (req, res) => {
     if (error.status !== 404) throw error;
     return null;
   }) : null;
-  res.json({ item, recentParticipationId, reviews, highlight, incident: null, contests, contestResult,
+  res.json({ item, recentParticipationId: null, reviews, highlight, incident: null, contests, contestResult,
     ...(includeAnnouncements && { announcements:item ? [item, ...items.filter(row => row.id !== item.id)] : [] }),
     resultNotice: canOpen ? { ...resultNotice, canOpen } : null });
 }));

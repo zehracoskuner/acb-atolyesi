@@ -11,14 +11,6 @@ import "../styles/StudioHub.css";
 const getId = (w) => w?._id || w?.id;
 const ExerciseWorkshop = lazy(() => import("../components/ExerciseWorkshop"));
 
-function getStudioTheme() {
-  try {
-    const saved = localStorage.getItem("acb_theme");
-    if (saved === "light" || saved === "dark") return saved;
-  } catch { /* The system preference is still available. */ }
-  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-}
-
 export default function StudioHub() {
   const { user } = useSession();
   const userId = getId(user);
@@ -29,7 +21,6 @@ function StudioWorkspace({ userId }) {
   const navigate = useNavigate();
   const [search] = useSearchParams();
   const exercisesActive = search.get("view") === "exercises";
-  const [theme] = useState(getStudioTheme);
   const [hasOpenedExercises, setHasOpenedExercises] = useState(exercisesActive);
   const [works, setWorks] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -107,7 +98,7 @@ function StudioWorkspace({ userId }) {
   };
 
   return (
-    <div className="studio-root" data-studio-theme={theme}>
+    <div className="studio-root">
       <TopBar />
 
       <main className="studio-main" data-tour="tour-page-ready">

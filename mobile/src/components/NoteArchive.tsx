@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { Platform } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 import { api } from '../api';
 import { noteText } from '../sharedNote';
 import type { Note } from '../types';
 import { useResource } from '../useResource';
-import { confirmDelete, Empty, ErrorBox, Loading, Page, SearchField, useAction } from '../ui';
+import { Button, confirmDelete, Empty, ErrorBox, fonts, Loading, Page, SearchField, typography, useAction, useUI } from '../ui';
 import { ArchiveEditor, useArchiveForm } from './ArchiveEditor';
 import { archiveRows, ArchiveHeading, filterArchive, RecordArchive } from './RecordArchive';
 import LiveWritingWorks from './LiveWritingWorks';
@@ -15,6 +15,7 @@ const fromExercise = (id?: string) => !!id?.startsWith('atelier-note-');
 
 export function NoteArchive({ scope, request, workshopOpen = false }: { scope: NoteScope; request?: OpenRequest; workshopOpen?: boolean }) {
   const personal = scope.kind === 'personal';
+  const { colors, styles } = useUI();
   const endpoint = personal ? '/notes' : `/works/${scope.workId}/notes`;
   const resource = useResource<{ items: Note[] }>(endpoint);
   const editor = useArchiveForm(personal ? { kind: 'personal' } : { kind: 'notes', workId: scope.workId }, resource.reload);
@@ -69,10 +70,18 @@ export function NoteArchive({ scope, request, workshopOpen = false }: { scope: N
     await editor.forget(id);
     await resource.reload();
   }));
-  return <Page contentStyle={{ maxWidth: 720, gap: 12 }}>
-    <ArchiveHeading title={personal ? 'Not defteri' : 'Eser notları'} action="Yeni not" create={() => open()} disabled={disabled}/>
+  return <Page contentStyle={personal ? layout.page : { maxWidth: 720, gap: 12 }}>
+    {personal ? <View style={[layout.heading, { borderColor: colors.divider }]}>
+      <Text accessibilityRole="header" style={[styles.title, layout.title]}>Not defteri</Text>
+      <Button title="Yeni not" icon="add-outline" disabled={disabled} onPress={() => open()}/>
+    </View> : <ArchiveHeading title="Eser notları" action="Yeni not" create={() => open()} disabled={disabled}/>}
+    {personal && <View style={layout.listHeading}>
+      <Text accessibilityRole="header" style={[typography.subtitle, { color: colors.textPrimary }]}>Not arşivi</Text>
+      {notes && <Text style={styles.metadata}>{filteredNotes.length + filteredDrafts.length} not</Text>}
+    </View>}
+    {hasRows && <SearchField compact={!personal} placeholder="Notlarda ara" value={query} onChangeText={setQuery}
+      keyboardAppearance={personal ? 'dark' : undefined}/>}
     {personal && <LiveWritingWorks key={String(workshopOpen)} initiallyOpen={workshopOpen}/>}
-    {hasRows && <SearchField compact placeholder="Notlarda ara" value={query} onChangeText={setQuery}/>}
     {!draft && <ErrorBox error={action.error || editor.error}/>}
     {resource.loading && !notes && <Loading/>}
     <ErrorBox error={resource.error} retry={resource.reload}/>
@@ -83,3 +92,10 @@ export function NoteArchive({ scope, request, workshopOpen = false }: { scope: N
       exerciseTransfer={fromExercise(local) && draft?.localId === local}/>
   </Page>;
 }
+
+const layout = StyleSheet.create({
+  page: { maxWidth: 720, paddingHorizontal: 14, paddingTop: 12, gap: 12 },
+  heading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, paddingBottom: 12, borderBottomWidth: 1 },
+  title: { fontFamily: fonts.semibold, fontSize: 26, lineHeight: 34, flexGrow: 1, flexShrink: 1, flexBasis: 145 },
+  listHeading: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 },
+});

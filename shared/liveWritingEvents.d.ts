@@ -3,6 +3,7 @@ import type { OrganizationKind } from './liveWritingOrganization.js';
 
 export const liveWritingPath: '/live-writing-events';
 export function workshopHasClosed(status: string): boolean;
+export function isWorkshopFeedAnnouncement(item: { status: string; assignedSession?: { status: string } | null }): boolean;
 export const eventTypes: Readonly<Record<'scored' | 'unscored', string>>;
 export const eventStatusLabels: Readonly<Record<string, string>>;
 export const eventBuckets: Readonly<Record<string, { label: string; statuses: string[] }>>;
@@ -69,7 +70,7 @@ export type AdminParticipant = {
 export type AdminParticipantPage = { items: AdminParticipant[]; page: number; pages: number; total: number };
 export const liveWritingEventPath: (id: string) => string;
 export function liveWritingParticipationApi(request: <T>(path: string, method: string, body?: unknown) => Promise<T>): {
-  pinned(includeAnnouncements?:boolean): Promise<{item:MemberAnnouncement|null;announcements?:MemberAnnouncement[];recentParticipationId?:string|null;
+  pinned(includeAnnouncements?:boolean): Promise<{item:MemberAnnouncement|null;announcements?:MemberAnnouncement[];
     contests?:{ id:string;name:string;number:number;sessionNumber:number;endsAt:string }[];
     contestResult?:{ _id:string;name:string;eventNumber:number;seriesNumber?:number;sessionNumber?:number;contestWithoutTrophy?:boolean }|null;
     reviews?:{ id:string; name:string; eventNumber:number; sessionNumber?:number; completed:number; assigned:number; deadline?:string }[];

@@ -1,11 +1,12 @@
 import { createElement, memo, useCallback, useEffect, useRef, useState } from "react";
-import { Bold, Italic, Underline, Strikethrough, Heading2, List, ListOrdered, Quote, Undo2, Redo2 } from "lucide-react";
+import { Bold, Italic, Underline, Strikethrough, Heading2, List, ListOrdered, Quote, Undo2, Redo2, Maximize, Minimize } from "lucide-react";
 import { durationLabel, exerciseCategories, exerciseDurations, exerciseLevels, exerciseSessionBrief, exerciseSessionDuration, exerciseSkills } from "../../../shared/writingExercises";
 import { exerciseTime } from "../../../shared/exerciseTimer";
 import { attemptHtml, attemptStorageKey, syncAttempt, transferAttemptNote } from "../lib/exerciseAttempts";
 import { chapterClipboardHtml, insertChapterHtml, plainTextHtml } from "../lib/chapterClipboard";
 import { cleanHtml } from "../lib/sanitize";
 import { visibleWordCount } from "../lib/readingTime";
+import { setWritingFocus } from "../lib/writingFocus";
 
 const keepEditorFocus = event => event.preventDefault();
 const canSync = attempt => attempt.dirty && !attempt.conflict &&
@@ -126,7 +127,7 @@ const WritingSurface = memo(function WritingSurface({ html, readOnly, editorRef,
   </>;
 });
 
-export default function ExerciseDesk({ userId, exercise, initial, sourceRow, chapters, onAppend, onOpenChapter, onBack, onFresh, onAnother }) {
+export default function ExerciseDesk({ userId, exercise, initial, sourceRow, chapters, onAppend, onOpenChapter, onBack, onFresh, onAnother, visible }) {
   const [originalBrief] = useState(() => exercise && exerciseSessionBrief(exercise, initial.persisted
     ? { data: initial.data, exerciseBrief: initial.exercise?.brief } : undefined));
   const [initialHtml, setInitialHtml] = useState(() => attemptHtml(initial));
@@ -136,6 +137,7 @@ export default function ExerciseDesk({ userId, exercise, initial, sourceRow, cha
   const [saveError, setSaveError] = useState("");
   const [localError, setLocalError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
   const [transfer, setTransfer] = useState(null);
   const [dispatching, setDispatching] = useState(false);
   const [receipt, setReceipt] = useState(null);
@@ -156,6 +158,20 @@ export default function ExerciseDesk({ userId, exercise, initial, sourceRow, cha
     exerciseDuration: draft.exercise?.duration, exerciseTimer: draft.exercise?.timer,
   }) : draft.exercise?.duration ?? "free";
   const completed = draft.exercise?.completedAt !== undefined;
+  const focused = visible && focusMode;
+
+  useEffect(() => {
+    if (!focused) return;
+    const onKeyDown = event => {
+      if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) setFocusMode(false);
+    };
+    setWritingFocus(true);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      setWritingFocus(false);
+    };
+  }, [focused]);
 
   const persist = useCallback(next => {
     try {
@@ -312,21 +328,26 @@ export default function ExerciseDesk({ userId, exercise, initial, sourceRow, cha
   };
 
   return <>
-    <div className="wx-desk-nav">
+    <div className="wx-desk-nav" hidden={focused}>
       <button type="button" className="wx-text-button" onClick={() => leave(onBack)}>← Atölyeye dön</button>
       <div>
         {onAnother && !completed && <button type="button" className="wx-text-button" onClick={() => leave(onAnother)}>Başka bir egzersiz</button>}
         {onFresh && <button type="button" className="wx-text-button" onClick={() => leave(onFresh)}>Yeni çalışma başlat</button>}
       </div>
     </div>
-    <div className="wx-desk">
-      <aside className="wx-guide" aria-label="Egzersiz yönergesi">
+    <div className={`wx-desk${focused ? " wx-desk--focused" : ""}`}>
+      <aside className="wx-guide" aria-label="Egzersiz yönergesi" hidden={focused}>
         {exercise ? <ExerciseBrief exercise={exercise} brief={brief} userId={userId} /> : <h2>{initial.data.title}</h2>}
       </aside>
       <section className="wx-writing" aria-label={completed ? "Tamamlanan çalışma" : "Yazı editörü"}>
         <div className="wx-writing-head">
-          <h3>{completed ? "Tamamlanan çalışma" : "Çalışma metni"}</h3>
+          <h3 hidden={focused}>{completed ? "Tamamlanan çalışma" : "Çalışma metni"}</h3>
           {!completed && exercise && <ExerciseClock duration={duration} timer={draft.exercise?.timer} onChange={clockChange} />}
+          {(!completed || focused) && <button type="button" className="wx-button wx-focus-toggle" onMouseDown={keepEditorFocus}
+            onClick={() => setFocusMode(value => !value)}>
+            {focused ? <Minimize size={16} aria-hidden="true" /> : <Maximize size={16} aria-hidden="true" />}
+            {focused ? "Odaktan çık" : "Odak modu"}
+          </button>}
         </div>
         <WritingSurface html={initialHtml} readOnly={completed} editorRef={editorRef} onWrite={write} />
         <div className="wx-writing-foot">
@@ -346,7 +367,7 @@ export default function ExerciseDesk({ userId, exercise, initial, sourceRow, cha
             <button type="button" className="wx-button" onClick={() => chooseVersion("remote")}>Sunucudaki sürümü aç</button>
           </div>
         </div>}
-        {transfer && <form className="wx-transfer" onSubmit={event => { event.preventDefault(); void send(); }}>
+        {transfer && <form className="wx-transfer" hidden={focused} onSubmit={event => { event.preventDefault(); void send(); }}>
           <h3>{transfer === "note" ? "Not Defteri’ne aktar" : "Bölüm taslağına ekle"}</h3>
           {transfer === "chapter" && <>
             <label>Bölüm <select aria-label="Bölüm" required value={destination} onChange={event => setDestination(event.target.value)}>
@@ -363,12 +384,12 @@ export default function ExerciseDesk({ userId, exercise, initial, sourceRow, cha
             <button type="button" className="wx-button" disabled={dispatching} onClick={() => { noteCopyId.current = null; setTransfer(null); }}>Vazgeç</button>
           </div>
         </form>}
-        {!transfer && <div className="wx-actions wx-work-actions">
+        {!transfer && <div className="wx-actions wx-work-actions" hidden={focused}>
           {!completed && <button type="button" className="wx-button wx-primary" disabled={!words || !!draft.conflict} onClick={finish}>Tamamla</button>}
           <button type="button" className="wx-button" disabled={!words} onClick={() => { setTransferError(""); setNoteConflict(false); setIncludePrompt(false); setTransfer("note"); }}>Not Defteri’ne aktar</button>
           {onAppend && <button type="button" className="wx-button" disabled={!words || !chapters.length} onClick={() => { setTransferError(""); setIncludePrompt(false); setTransfer("chapter"); }}>Bölüme aktar</button>}
         </div>}
-        {receipt && <div className="wx-actions wx-receipt">
+        {receipt && <div className="wx-actions wx-receipt" hidden={focused}>
           <span role="status">{receipt.text}</span>
           {receipt.note ? <a className="wx-text-button" href="/notes">Not Defteri’ni aç</a>
             : <button type="button" className="wx-text-button" onClick={() => leave(() => onOpenChapter(receipt.chapter))}>Bölümü aç</button>}

@@ -230,7 +230,7 @@ router.get("/profile/:id", optionalAuth, async (req, res) => {
       ? { _id: id }
       : { kullaniciAdi: { $regex: new RegExp(`^${literalRegex(id).source}$`, "i") } };
 
-    const fields = "_id accountType kullaniciAdi bio location website avatarUrl bannerImage followers following createdAt";
+    const fields = "_id accountType role kullaniciAdi bio location website avatarUrl bannerImage followers following createdAt";
     const user = await User.findOne(query).select(fields) || (
       /^char_[a-f0-9]{24}$/i.test(id) && await User.findOne({ _id: id.slice(5), accountType: CHARACTER_ACCOUNT }).select(fields)
     );
@@ -264,6 +264,7 @@ router.get("/profile/:id", optionalAuth, async (req, res) => {
         followers:      user.followers    ?? [],
         following:      user.following    ?? [],
         createdAt:      user.createdAt,
+        isAdmin:        !isCharacter && user.role === "admin",
         isFollowedByMe,
         ...counts,
         ...(isCharacter ? {

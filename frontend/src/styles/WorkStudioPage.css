@@ -128,6 +128,64 @@
   padding: var(--sp-3) var(--sp-4) var(--sp-6);
 }
 
+[data-web-theme="night-library"] .ws-root {
+  --ws-scene-height: clamp(34rem, 57vw, 60rem);
+  --ws-scene-shade: linear-gradient(90deg, #080f1a55 35%, transparent);
+  --bg-root: var(--night-library-bg);
+  --bg-surface: var(--night-library-surface);
+  --bg-writing: var(--night-library-raised);
+  --text-primary: var(--night-library-text);
+  --text-secondary: #e2d4c3;
+  --text-muted: var(--night-library-muted);
+  --text-inverse: var(--night-library-bg);
+  --accent-50: var(--night-library-raised);
+  --accent-100: #60564a;
+  --accent-600: var(--night-library-gold);
+  --accent-700: #efd0aa;
+  --border-subtle: var(--night-library-line);
+  --border-default: #8b7768;
+  --shadow-1: 0 .5rem 1.5rem #02091344;
+  --shadow-accent: 0 .75rem 2rem #02091366;
+  background: var(--bg-root);
+}
+
+[data-web-theme="night-library"] .ws-root::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: min(100%, var(--ws-scene-height));
+  background:
+    linear-gradient(180deg, transparent 55%, var(--bg-root)),
+    var(--ws-scene-shade),
+    url("../assets/work-night-writing-desk.webp") right top / cover no-repeat;
+  pointer-events: none;
+}
+
+[data-web-theme="night-library"] .ws-page {
+  position: relative;
+}
+
+[data-web-theme="night-library"] .ws-hero-glow {
+  display: none;
+}
+
+[data-web-theme="night-library"] :is(.ws-hero-title, .ws-hero-desc, .ws-breadcrumb) {
+  text-shadow: 0 1px 8px #080f1a, 0 1px 2px #080f1a;
+}
+
+[data-web-theme="night-library"] .ws-hero-actions .ws-btn-ghost {
+  background: #0b1721e0;
+}
+
+[data-web-theme="night-library"] .ws-hero-actions .ws-btn-ghost:hover {
+  background: var(--bg-writing);
+}
+
+[data-web-theme="night-library"] .ws-page button:focus-visible {
+  outline: 2px solid var(--night-library-gold);
+  outline-offset: 3px;
+}
+
 /* ─── Overlay (sidebar için) ─────────────────────────────────── */
 .ws-overlay {
   position: fixed;
@@ -1083,6 +1141,11 @@ textarea:focus {
    RESPONSIVE
    ═══════════════════════════════════════════════════════════════ */
 @media (max-width: 700px) {
+  [data-web-theme="night-library"] .ws-root {
+    --ws-scene-height: clamp(30rem, 110vw, 36rem);
+    --ws-scene-shade: linear-gradient(180deg, #080f1a18 25%, #080f1ab3 70%);
+  }
+
   .ws-page {
     padding: var(--sp-2) var(--sp-2) var(--sp-5);
   }

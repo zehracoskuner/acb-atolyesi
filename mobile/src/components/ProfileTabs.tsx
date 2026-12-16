@@ -45,17 +45,13 @@ export function ProfileLogs({ logs, ownerId }: { logs: ReturnType<typeof useExpl
 function ProfileBook({ work, owner, draft }: { work: Work; owner: boolean; draft: boolean }) {
   const { colors, styles } = useUI(); const [menu, setMenu] = useState(false); const [width, setWidth] = useState(120);
   const genre = (work.genres || work.universe?.genres || []).join(' · ');
-  const metrics = [
-    work.chapterCount !== undefined && !draft ? `${work.chapterCount} yayımlanan bölüm` : '',
-    owner && typeof work.totalWords === 'number' ? `${work.totalWords.toLocaleString('tr-TR')} kelime` : '',
-  ].filter(Boolean).join(' · ');
   return <View style={{ gap: 2, paddingBottom: 14 }} onLayout={e => setWidth(e.nativeEvent.layout.width)}>
     <Pressable accessibilityRole="button" accessibilityLabel={`${work.title}, ${draft ? 'atölyeyi aç' : 'eseri aç'}`} onPress={() => router.push(draft ? `/studio/${work._id}` : `/work/${work._id}`)} style={{ alignItems: 'flex-start', gap: 4 }}>
       <BookCover work={work} width={Math.min(118, width)} aspectRatio={2 / 3}/>
       <Text style={[styles.text, { fontFamily: fonts.semibold, marginTop: 3 }]}>{work.title}</Text>
       {!!genre && <Text numberOfLines={2} style={styles.muted}>{genre}</Text>}
       {owner && <Text style={[styles.muted, { color: colors.accent }]}>{workState(work)}</Text>}
-      {!!metrics && <Text style={styles.muted}>{metrics}</Text>}
+      {!draft && work.chapterCount !== undefined && <Text style={styles.muted}>{work.chapterCount} yayımlanan bölüm</Text>}
     </Pressable>
     {draft && <>{!!work.updatedAt && <Text style={styles.muted}>Düzenlendi · {new Date(work.updatedAt).toLocaleDateString('tr-TR')}</Text>}<TextAction title="Yazmaya devam et" icon="create-outline" onPress={() => router.push(`/studio/${work._id}`)}/></>}
     {owner && !draft && <><TextAction title="Eser işlemleri" icon="ellipsis-horizontal" onPress={() => setMenu(!menu)}/>{menu && <TextAction title="Atölyede yönet" onPress={() => router.push(`/studio/${work._id}`)}/>}</>}

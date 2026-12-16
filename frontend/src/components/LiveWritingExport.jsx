@@ -1,40 +1,53 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Feather } from 'lucide-react';
 import { availableShareFields, resultShareLabels } from '../../../shared/liveWritingPersonalResult.ts';
-import { exportFormatEntries, exportTheme, exportThemeOptions, identityWarning, keepsakeDescription, personalDescription } from '../../../shared/liveWritingExport.ts';
-import { resultShareFrame } from '../../../shared/liveWritingResultThemes.js';
+import { exportFormatEntries, exportThemeFrame, exportThemeOptions, identityWarning, keepsakeDescription, personalDescription } from '../../../shared/liveWritingExport.ts';
+import { resultTheme } from '../../../shared/liveWritingResultThemes.js';
 import { bindResultExport } from '../../../shared/useLiveWritingExport.ts';
 import { browserResultDelivery } from '../../../shared/liveWritingExportBrowser.ts';
 import { resultThemeAssets } from '../lib/resultThemeAssets.generated';
 
 const useResultExport = bindResultExport({ useEffect, useRef, useState });
 
-export default function LiveWritingExport({ result, api, allowed, refresh }) {
+function pngArtwork(source, theme, dark) {
+  if (source) return { source, focal: theme?.focal?.web ?? [.5, .5], scrim: theme?.scrim?.[dark ? 'dark' : 'light'] ?? .45 };
+}
+
+export default function LiveWritingExport({ result, pageThemeId, api, allowed, refresh }) {
   const descriptionId = useId();
+  const titleId = useId();
+  const dialog = useRef(null);
+  const [compact, setCompact] = useState(() => matchMedia('(max-width: 760px)').matches);
   const [dark, setDark] = useState(() => document.documentElement.dataset.theme === 'dark');
+  useEffect(() => {
+    const screen = matchMedia('(max-width: 760px)');
+    const update = () => setCompact(screen.matches);
+    screen.addEventListener('change', update);
+    return () => screen.removeEventListener('change', update);
+  }, []);
   useEffect(() => {
     const element = document.documentElement;
     const observer = new MutationObserver(() => setDark(element.dataset.theme === 'dark'));
     observer.observe(element, { attributes: true, attributeFilter: ['data-theme'] });
     return () => observer.disconnect();
   }, []);
-  const state = useResultExport({ result, api, allowed, delivery: browserResultDelivery,
+  const artwork = pngArtwork(resultThemeAssets[pageThemeId]?.web?.still, resultTheme(pageThemeId), dark);
+  const personalArtwork = artwork && { key: pageThemeId, load: () => artwork };
+  const state = useResultExport({ result, api, allowed, delivery: browserResultDelivery, defaultThemeId: pageThemeId, personalArtwork,
     initialAspect: matchMedia('(pointer: coarse)').matches ? '9x16' : '4x5', dark, refresh });
   if (!result) return null;
-  const themeOptions = exportThemeOptions(state.aspect, resultThemeAssets);
-  const theme = exportTheme(state.themeId ?? result.event.resultThemeId, state.aspect, resultThemeAssets);
+  const themeOptions = exportThemeOptions(state.aspect, resultThemeAssets, 'web');
+  const theme = themeOptions.find(option => option.id === (state.themeId ?? pageThemeId)) ?? themeOptions[0];
   const busy = !!state.busy;
   const fieldList = availableShareFields(result);
   const notice = ['username', 'award', 'criterionAwards', 'excerpt', 'rank'].some(field => state.selection[field]);
   function prepare(event) {
     event.preventDefault();
-    void state.preview(async input => {
-      const source = resultShareFrame(theme.id, state.aspect, resultThemeAssets);
-      return source ? { ...input, artwork: { source, focal: theme.focal?.web ?? [.5, .5], scrim: theme.scrim?.[dark ? 'dark' : 'light'] ?? .45 } } : input;
-    });
+    const source = exportThemeFrame(theme.id, state.aspect, resultThemeAssets, 'web');
+    void state.preview(async input => ({ ...input, artwork: pngArtwork(source, theme, dark) }));
   }
-  return <section className="result-sheet result-share result-export">
-    <details>
+  const content = <>
+    <details open={compact || undefined}>
       <summary><Feather size={17} aria-hidden="true"/> Etkinlik hatıramı oluştur</summary>
       <p className="result-meta">{keepsakeDescription}</p>
       <form onSubmit={prepare}>
@@ -81,5 +94,15 @@ export default function LiveWritingExport({ result, api, allowed, refresh }) {
     {state.status && <p role="status">{state.status}</p>}
     {state.error && <p role="alert">{state.error}</p>}
     {state.stale && <button disabled={busy} onClick={refresh}>Güncel sonucu aç</button>}
-  </section>;
+  </>;
+  if (!compact) return <section className="result-sheet result-share result-export">{content}</section>;
+  return <>
+    <button type="button" aria-haspopup="dialog" onClick={() => dialog.current?.showModal()}><Feather size={17} aria-hidden="true"/> PNG oluştur</button>
+    <dialog className="result-sheet result-share result-export result-export-dialog" ref={dialog} aria-labelledby={titleId}>
+      <div className="result-section-head"><h2 id={titleId}>PNG oluştur</h2>
+        <button type="button" onClick={() => dialog.current?.close()}>Kapat</button>
+      </div>
+      {content}
+    </dialog>
+  </>;
 }

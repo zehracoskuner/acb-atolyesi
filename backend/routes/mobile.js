@@ -24,6 +24,7 @@ router.get('/tools/exercise', ensureAuth, toolResponse(req => listExerciseAttemp
 router.get('/tools/:kind/:recordId', ensureAuth, toolResponse(req => readMobileTool(req.user.id, req.params.kind, req.params.recordId, req.query)));
 router.post('/tools/:kind', ensureAuth, writeLimiter, toolResponse(req => saveMobileTool(req.user.id, req.params.kind, req.body)));
 router.get('/config', (_req, res) => res.json({ termsVersion: TERMS_VERSION, legal,
+  googleWebClientId: process.env.GOOGLE_CLIENT_ID?.trim() || undefined,
   features: { chapterHistory: false, developmentCoach: DEVELOPMENT_COACH_LAUNCH_ENABLED, sceneAI: PLOTWORLD_SCENE_AI_ENABLED } }));
 router.post('/verify-email', authLimiter, async (req, res, next) => {
   try { await verifyMobileEmail(req.body?.token); res.json({ verified: true }); } catch (error) { next(error); }

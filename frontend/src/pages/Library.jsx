@@ -2,11 +2,12 @@ import { useSession } from "../lib/session";
 import { EXPLORE_PATH } from "../lib/routes";
 import { useCallback, useEffect, useState, useRef } from "react";
 import { useNavigate, Link } from "react-router-dom";
+import { Search } from "lucide-react";
 import TopBar from "../components/TopBar";
 import Footer from "../components/Footer";
+import { BookCover } from "../components/feed/WriterShelf";
 import { apiGet, apiPost, apiDelete } from "../lib/api";
-
-const PLACEHOLDER = "https://via.placeholder.com/200x300?text=Kapak+Yok";
+import "../styles/LibraryNight.css";
 
 
 /* ─── Listeye Ekle Dropdown ─── */
@@ -76,7 +77,7 @@ function AddToListDropdown({ workId, onClose, anchorRef }) {
       ) : lists.length === 0 ? (
         <p className="lib-list-dropdown-empty">
           Henüz liste yok.{" "}
-          <a href="/profile?tab=lists" className="lib-list-dropdown-link">Liste oluştur →</a>
+          <Link to="/profile/me?tab=lists" className="lib-list-dropdown-link">Liste oluştur →</Link>
         </p>
       ) : (
         <ul className="lib-list-dropdown-ul">
@@ -128,6 +129,7 @@ function LibCard({ w, onRemove, removingId }) {
       <button
         className="lib-card-remove"
         title="Kütüphaneden çıkar"
+        aria-label="Kütüphaneden çıkar"
         disabled={removingId === String(w._id)}
         onClick={e => { e.stopPropagation(); onRemove(w._id); }}
       >
@@ -135,11 +137,22 @@ function LibCard({ w, onRemove, removingId }) {
       </button>
 
       {/* Listeye Ekle */}
-      <div className="lib-card-list-wrap" onClick={e => e.stopPropagation()}>
+      <div
+        className="lib-card-list-wrap"
+        onClick={e => e.stopPropagation()}
+        onKeyDown={event => {
+          if (event.key !== "Escape" || !showDrop) return;
+          event.stopPropagation();
+          setShowDrop(false);
+          btnRef.current?.focus();
+        }}
+      >
         <button
           ref={btnRef}
           className="lib-card-list-btn"
           title="Okuma listesine ekle"
+          aria-label="Okuma listesine ekle"
+          aria-expanded={showDrop}
           onClick={() => setShowDrop(d => !d)}
         >
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none"
@@ -164,24 +177,19 @@ function LibCard({ w, onRemove, removingId }) {
 
       {/* Kapak */}
       <div className="lib-card-cover-wrap">
-        <img
-          className="lib-card-cover"
-          src={w.coverImage || PLACEHOLDER}
-          alt={w.title}
-          loading="lazy"
-          onError={e => { e.target.src = PLACEHOLDER; }}
-        />
+        <BookCover work={w} />
         <div className="lib-card-overlay">
-          <button  className="lib-card-read-btn" onClick={(e) => {
-              e.stopPropagation(); // 
-              navigate(`/read/${w._id}`); // ReadPage rotanızı buraya yazın
-            }}>Okumaya Devam Et</button>
+          <Link className="lib-card-read-btn" to={`/read/${w._id}`} onClick={e => e.stopPropagation()}>
+            Okumaya Devam Et
+          </Link>
         </div>
       </div>
 
       {/* Bilgiler */}
       <div className="lib-card-body">
-        <div className="lib-card-title">{w.title}</div>
+        <h2 className="lib-card-title">
+          <Link to={`/story/${w._id}`} onClick={e => e.stopPropagation()}>{w.title}</Link>
+        </h2>
         <div className="lib-card-author">
           {w.isAnonymous ? "Anonim Yazar" : (w.author?.kullaniciAdi || w.author?.username || "Yazar")}
         </div>
@@ -255,7 +263,7 @@ function LibraryContent({ currentUser }) {
       <style>{`
         @import url('https://fonts.googleapis.com/css2?family=Crimson+Pro:ital,wght@0,300;0,400;0,600;1,400&family=IM+Fell+English+SC&display=swap');
 
-        :root {
+        .lib-root {
           --ink:       #1a1209;
           --ink-light: #3d2f1a;
           --parchment: #f5f0e8;
@@ -395,12 +403,22 @@ function LibraryContent({ currentUser }) {
           background: var(--parchment-dark);
           border-radius: 4px 4px 0 0;
         }
-        .lib-card-cover {
-          width: 100%; height: 100%;
-          object-fit: cover; display: block;
+        .lib-card-cover-wrap .atelier-book-cover {
+          width: 100%;
+          height: 100%;
+          box-shadow: none;
           transition: transform .3s;
         }
-        .lib-card:hover .lib-card-cover { transform: scale(1.04); }
+        .lib-card-cover-wrap .atelier-book-fallback {
+          padding: 16px;
+          font: 600 clamp(.9rem, 1.4vw, 1.35rem)/1.35 'Playfair Display', Georgia, serif;
+        }
+        .lib-card-cover-wrap .atelier-book-fallback svg {
+          width: 26px;
+          height: 26px;
+          flex-shrink: 0;
+        }
+        .lib-card:hover .atelier-book-cover { transform: scale(1.04); }
 
         .lib-card-overlay {
           position: absolute; inset: 0;
@@ -408,7 +426,7 @@ function LibraryContent({ currentUser }) {
           opacity: 0; transition: opacity .2s;
           display: flex; align-items: flex-end; padding: 12px;
         }
-        .lib-card:hover .lib-card-overlay { opacity: 1; }
+        .lib-card:is(:hover, :focus-within) .lib-card-overlay { opacity: 1; }
         .lib-card-read-btn {
           width: 100%; padding: 7px 0;
           background: var(--accent); color: #fff;
@@ -416,6 +434,7 @@ function LibraryContent({ currentUser }) {
           font-family: 'Crimson Pro', serif;
           font-size: 0.95rem; font-weight: 600;
           cursor: pointer; letter-spacing: 0.04em;
+          text-align: center; text-decoration: none;
         }
 
         .lib-card-body {
@@ -428,6 +447,8 @@ function LibraryContent({ currentUser }) {
           display: -webkit-box;
           -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
         }
+        .lib-card-title a { color: inherit; text-decoration: none; }
+        .lib-card-title a:hover { text-decoration: underline; }
         .lib-card-author { font-size: 0.88rem; color: var(--muted); font-style: italic; }
         .lib-card-meta { margin-top: 6px; font-size: 0.82rem; color: var(--muted); }
 
@@ -440,7 +461,7 @@ function LibraryContent({ currentUser }) {
           display: flex; align-items: center; justify-content: center;
           opacity: 0; transition: opacity .2s, background .2s; z-index: 3;
         }
-        .lib-card:hover .lib-card-remove { opacity: 1; }
+        .lib-card:is(:hover, :focus-within) .lib-card-remove { opacity: 1; }
         .lib-card-remove:hover { background: var(--accent); }
         .lib-card-remove:disabled { opacity: 0.4; cursor: not-allowed; }
 
@@ -456,7 +477,7 @@ function LibraryContent({ currentUser }) {
           display: flex; align-items: center; justify-content: center;
           opacity: 0; transition: opacity .2s, background .2s;
         }
-        .lib-card:hover .lib-card-list-btn { opacity: 1; }
+        .lib-card:is(:hover, :focus-within) .lib-card-list-btn { opacity: 1; }
         .lib-card-list-btn:hover { background: #4a7c59; }
 
         /* DROPDOWN */
@@ -543,61 +564,68 @@ function LibraryContent({ currentUser }) {
         .lib-list-dropdown-msg--err { color: var(--accent); }
       `}</style>
 
-      {/* Header */}
-      <header className="lib-header">
-        <h1 className="lib-header-title">📚 Kütüphanem</h1>
-        <p className="lib-header-sub">
-          {displayName
-            ? `${displayName} adlı okurun koleksiyonu`
-            : "Kaydettiğin eserlerin koleksiyonu"}
-        </p>
-        <span className="lib-header-ornament" />
-      </header>
+      <main className="lib-main">
+        <div className="lib-shelf-top">
+          <header className="lib-header">
+            <h1 className="lib-header-title"><span className="lib-header-emoji" aria-hidden="true">📚 </span>Kütüphanem</h1>
+            <p className="lib-header-sub">
+              {displayName
+                ? `${displayName} adlı okurun koleksiyonu`
+                : "Kaydettiğin eserlerin koleksiyonu"}
+            </p>
+            <span className="lib-header-ornament" />
+          </header>
 
-      {/* Toolbar */}
-      {!loading && items.length > 0 && (
-        <div className="lib-toolbar">
-          <input
-            className="lib-search"
-            type="text"
-            placeholder="Eser veya yazar ara…"
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-          />
-          <span className="lib-count">{filtered.length} / {items.length} eser</span>
+          {!loading && items.length > 0 && (
+            <div className="lib-toolbar">
+              <div className="lib-search-field">
+                <Search size={17} aria-hidden="true" />
+                <input
+                  className="lib-search"
+                  type="search"
+                  aria-label="Eser veya yazar ara"
+                  placeholder="Eser veya yazar ara…"
+                  value={search}
+                  onChange={e => setSearch(e.target.value)}
+                />
+              </div>
+              <span className="lib-count" role="status">{filtered.length} / {items.length} eser</span>
+            </div>
+          )}
         </div>
-      )}
 
-      {/* Content */}
-      {error && <p className="lib-loading" role="alert">{error} <button onClick={load}>Yenile</button></p>}
-      {loading ? (
-        <p className="lib-loading">Kütüphane yükleniyor…</p>
-      ) : error && items.length === 0 ? null
-      : items.length === 0 ? (
-        <div className="lib-empty">
-          <span className="lib-empty-icon">📖</span>
-          Kütüphanende henüz hiç eser yok.{" "}
-          <Link to={EXPLORE_PATH}>Keşfetmeye başla →</Link>
-        </div>
-      ) : filtered.length === 0 ? (
-        <div className="lib-empty">
-          <span className="lib-empty-icon">🔍</span>
-          Aramanla eşleşen eser bulunamadı.
-        </div>
-      ) : (
-        <div className="lib-grid">
-          {filtered.map(w => (
-            <LibCard
-              key={w._id}
-              w={w}
-              onRemove={handleRemove}
-              removingId={removingId}
-            />
-          ))}
-        </div>
-      )}
+        {error && <p className="lib-loading" role="alert">{error} <button onClick={load}>Yenile</button></p>}
+        {loading ? (
+          <p className="lib-loading">Kütüphane yükleniyor…</p>
+        ) : error && items.length === 0 ? null
+        : items.length === 0 ? (
+          <div className="lib-empty">
+            <span className="lib-empty-icon" aria-hidden="true">📖</span>
+            Kütüphanende henüz hiç eser yok.{" "}
+            <Link to={EXPLORE_PATH}>Keşfetmeye başla →</Link>
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="lib-empty">
+            <span className="lib-empty-icon" aria-hidden="true">🔍</span>
+            Aramanla eşleşen eser bulunamadı.
+          </div>
+        ) : (
+          <div className="lib-grid">
+            {filtered.map(w => (
+              <LibCard
+                key={w._id}
+                w={w}
+                onRemove={handleRemove}
+                removingId={removingId}
+              />
+            ))}
+          </div>
+        )}
+      </main>
 
-      <Footer />
+      <footer className="lib-footer">
+        <Footer style={{ color: "var(--lib-footer, #64748b)" }} />
+      </footer>
     </div>
   );
 }

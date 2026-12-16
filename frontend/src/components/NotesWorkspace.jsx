@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { ArrowLeft, Check, ChevronRight, Link2, Plus, Search, Trash2 } from "lucide-react";
 import { apiGet, apiPost, apiPatch, apiPut, apiDelete } from "../lib/api";
 import { changedNoteFields, createNoteSaveQueue } from "../lib/noteSaveQueue";
 import VoiceInputButton from "./VoiceInputButton";
@@ -27,6 +28,7 @@ export default function NotesWorkspace({ workId, WorkView, requestedNote }) {
   const [query, setQuery] = useState(""), [filter, setFilter] = useState("all");
   const [busy, setBusy] = useState(false);
   const editorRef = useRef(null), newNoteRef = useRef(null), draftRef = useRef(null);
+  const editorPaneRef = useRef(null);
   const timer = useRef(null), lastTrigger = useRef(null), actionLock = useRef(false);
   const conflictRef = useRef(null);
   const openedRequest = useRef(null);
@@ -89,7 +91,14 @@ export default function NotesWorkspace({ workId, WorkView, requestedNote }) {
       if (!conflictRef.current) void queue.flush();
     };
   }, [queue]);
-  useEffect(() => { if (draft?._id && !busy) editorRef.current?.focus(); }, [draft?._id, busy]);
+  useEffect(() => {
+    if (!draft?._id || busy) return;
+    if (!workId && window.matchMedia("(max-width: 760px)").matches) {
+      const pane = editorPaneRef.current;
+      if (pane?.getBoundingClientRect().top < 0) pane.scrollIntoView({ block: "start" });
+      pane?.focus({ preventScroll: true });
+    } else editorRef.current?.focus();
+  }, [draft?._id, busy, workId]);
   async function flush() {
     clearTimeout(timer.current);
     return conflictRef.current ? false : queue.flush();
@@ -152,7 +161,7 @@ export default function NotesWorkspace({ workId, WorkView, requestedNote }) {
     setDraft(null);
     requestAnimationFrame(() => {
       lastTrigger.current?.focus();
-      if (workId && document.activeElement !== lastTrigger.current) newNoteRef.current?.focus();
+      if (document.activeElement !== lastTrigger.current) newNoteRef.current?.focus();
     });
   }
   function close() { transition(clearSelection); }
@@ -192,43 +201,60 @@ export default function NotesWorkspace({ workId, WorkView, requestedNote }) {
       actionError={actionError} busy={busy} onRetry={load} onCreate={create} onOpen={open} newNoteRef={newNoteRef}
       draft={draft} status={status} titleRef={editorRef} onChange={change} onClose={close} onSave={flush} onRemove={remove} />;
   }
-  return <section className={`np-layout ${draft ? "np-has-selection" : ""}`}>
+  return <section className={`np-layout ${draft ? "np-has-selection" : ""}`} aria-labelledby="np-title">
     <header className="np-heading">
-      <div><h1>Notlarım</h1>
-        <p>Serbest ve esere bağlı notların. Eser içindeki ve olay örgüsündeki notlar ayrı tutulur.</p>
-        {actionError && <p className="np-error" role="alert">{actionError}</p>}
-      </div>
-      <button className="np-primary" onClick={create} disabled={busy || loading}>+ Yeni not</button>
+      <h1 id="np-title">Notlarım</h1>
+      <button className="np-button np-primary" ref={newNoteRef} onClick={create} disabled={busy || loading}>
+        <Plus aria-hidden="true" /> Yeni not
+      </button>
     </header>
-    <aside className="np-sidebar" aria-label="Not listesi">
-      {!workId && <div id="atolye-calismalarim"><LiveWritingWorks initiallyOpen={hash === '#atolye-calismalarim'}/></div>}
-      <input type="search" aria-label="Notlarda ara" placeholder="Notlarda ara…" value={query} onChange={e => setQuery(e.target.value)} />
-      <div className="np-filters" aria-label="Not kapsamı">{[["all", "Tümü"], ["free", "Serbest"], ["linked", "Esere bağlı"]].map(([key, label]) =>
+    <aside className="np-sidebar" aria-labelledby="np-list-title">
+      <div className="np-list-heading">
+        <h2 id="np-list-title">Not arşivi</h2>
+        {!loading && !error && <span>{filtered.length} not</span>}
+      </div>
+      <div className="np-search">
+        <Search aria-hidden="true" />
+        <input type="search" aria-label="Notlarda ara" placeholder="Notlarda ara…" value={query} onChange={e => setQuery(e.target.value)} />
+      </div>
+      <div className="np-filters" role="group" aria-label="Not kapsamı">{[["all", "Tümü"], ["free", "Serbest"], ["linked", "Esere bağlı"]].map(([key, label]) =>
         <button key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}</button>)}</div>
-      {error && <div className="np-error" role="alert">{error} <button onClick={load}>Yeniden dene</button></div>}
-      <div className="np-list">
+      <div id="atolye-calismalarim"><LiveWritingWorks initiallyOpen={hash === '#atolye-calismalarim'}/></div>
+      {!draft && actionError && <p className="np-alert" role="alert">{actionError}</p>}
+      {error && <div className="np-alert" role="alert">{error} <button className="np-button" onClick={load}>Yeniden dene</button></div>}
+      <div className="np-note-list">
         {loading ? <p role="status">Notlar yükleniyor…</p> : !error && !filtered.length ? <p>{notes.length ? "Bu arama veya filtreyle eşleşen not yok." : "Henüz not yok. Yeni not ile başlayabilirsin."}</p> : null}
         {filtered.map(n => <button key={n._id} className="np-item" aria-current={draft?._id === n._id ? "true" : undefined} disabled={busy}
           onClick={e => open(n, e.currentTarget)}>
-          <strong>{n.title || n.content.split("\n")[0] || "Başlıksız not"}</strong>
-          <span className="np-excerpt">{n.content || "İçerik eklenmemiş"}</span>
-          {workOf(n) && <span className="np-work-tag">{workName(workOf(n)) || "Esere bağlı"}</span>}
-          {n.source && <span className="np-work-tag">{n.source === "sceneSpark" ? "Kıvılcım" : n.source === "ai-coach" ? "AI Notu" : n.source}</span>}
-          {dateLabel(n) && <span className="np-work-tag">{dateLabel(n)}</span>}
+          <span className="np-item-content">
+            <strong>{n.title || n.content.split("\n")[0] || "Başlıksız not"}</strong>
+            <span className="np-excerpt">{n.content || "İçerik eklenmemiş"}</span>
+            <span className="np-item-meta">
+              {workOf(n) && <span className="np-work-tag"><Link2 aria-hidden="true" />{workName(workOf(n)) || "Esere bağlı"}</span>}
+              {n.source && <span className="np-work-tag">{n.source === "sceneSpark" ? "Kıvılcım" : n.source === "ai-coach" ? "AI Notu" : n.source}</span>}
+              {dateLabel(n) && <span>{dateLabel(n)}</span>}
+            </span>
+          </span>
+          <ChevronRight className="np-item-arrow" aria-hidden="true" />
         </button>)}
       </div>
     </aside>
-    <main className="np-editor">
+    <main className="np-editor-pane" aria-label="Not editörü" ref={editorPaneRef} tabIndex={draft ? -1 : undefined}>
       {draft ? <div className="np-editor-inner" onKeyDown={e => {
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); void flush(); }
         if (e.key === "Escape") close();
       }}>
-        <div className="np-toolbar">
-          <button onClick={close} disabled={busy}>← Not listesi</button>
-          <span role="status" className={status === "error" ? "np-error" : "np-save-status"}>{labels[status]}</span>
-          <button onClick={flush} disabled={busy || !!conflict || status === "saving"}>{status === "error" ? "Yeniden kaydet" : "Kaydet"}</button>
-          <VoiceInputButton onResult={text => change({ content: draft.content ? `${draft.content} ${text}` : text })} />
+        <div className="np-toolbar np-editor-toolbar">
+          <button className="np-button np-back" onClick={close} disabled={busy}><ArrowLeft aria-hidden="true" /> Not listesi</button>
+          <span role="status" className={`np-save-status np-save-${status}`}>{labels[status]}</span>
+          <div className="np-toolbar-actions">
+            <VoiceInputButton disabled={busy} onResult={text => change({ content: draft.content ? `${draft.content} ${text}` : text })} />
+            <button className="np-button np-save-button" onClick={flush} disabled={busy || !!conflict || status === "saving"}>
+              <Check aria-hidden="true" /> {status === "error" ? "Yeniden kaydet" : "Kaydet"}
+            </button>
+          </div>
         </div>
+        {actionError && <p className="np-alert" role="alert">{actionError}</p>}
         {conflict && <section className="np-conflict" aria-labelledby="np-conflict-title">
           <h2 id="np-conflict-title">Not başka bir cihazda değişti</h2>
           <p role="alert">Düzenlemelerin bu sayfada duruyor. Sunucudaki sürümü inceleyip hangi metinle devam edeceğini seç.</p>
@@ -239,20 +265,35 @@ export default function NotesWorkspace({ workId, WorkView, requestedNote }) {
             <pre>{conflict.content || "İçerik eklenmemiş"}</pre>
           </details>
           <div className="np-toolbar">
-            <button disabled={busy} onClick={() => resolveConflict(true)}>Kendi değişikliklerimi kaydet</button>
-            <button disabled={busy} onClick={() => resolveConflict(false)}>Sunucudaki sürümle devam et</button>
+            <button className="np-button np-save-button" disabled={busy} onClick={() => resolveConflict(true)}>Kendi değişikliklerimi kaydet</button>
+            <button className="np-button" disabled={busy} onClick={() => resolveConflict(false)}>Sunucudaki sürümle devam et</button>
           </div>
         </section>}
-        <label className="np-field">Not başlığı<input ref={editorRef} value={draft.title || ""} disabled={busy} onChange={e => change({ title: e.target.value })} /></label>
-        <div className="np-link-wrap"><label>Bağlı eser<select value={draft.workId} disabled={busy || worksError} onChange={e => change({ workId: e.target.value })}>
-            <option value="">Serbest not (bağlantı yok)</option>
-            {draft.workId && !workName(draft.workId) && <option value={draft.workId}>Bağlı eser</option>}
-            {works.map(w => <option key={idOf(w)} value={idOf(w)}>{w.title}</option>)}
-          </select></label>{draft.workId && <button disabled={busy} onClick={() => change({ workId: "" })}>Eser bağlantısını kaldır</button>}
-          {worksError && <button onClick={loadWorks}>Eserler yüklenemedi · Yeniden dene</button>}</div>
-        <label className="np-field np-body-field">Not içeriği<textarea value={draft.content} disabled={busy} onChange={e => change({ content: e.target.value })} placeholder="Fikrini buraya bırak…" /></label>
-        <footer className="np-footer"><span>Değişiklikler otomatik kaydedilir.</span><button disabled={busy} onClick={remove}>Notu sil</button></footer>
-      </div> : <div className="np-empty-state"><h2>Fikirlerine yer aç</h2><p>Okumak veya düzenlemek için listeden bir not seç.</p></div>}
+        <div className="np-sheet">
+          <label className="np-field">Not başlığı<input ref={editorRef} value={draft.title || ""} disabled={busy}
+            placeholder="Başlıksız not" onChange={e => change({ title: e.target.value })} /></label>
+          <div className="np-link-wrap">
+            <label className="np-field"><span><Link2 aria-hidden="true" /> Bağlı eser</span>
+              <select value={draft.workId} disabled={busy || worksError} onChange={e => change({ workId: e.target.value })}>
+                <option value="">Serbest not (bağlantı yok)</option>
+                {draft.workId && !workName(draft.workId) && <option value={draft.workId}>Bağlı eser</option>}
+                {works.map(w => <option key={idOf(w)} value={idOf(w)}>{w.title}</option>)}
+              </select>
+            </label>
+            {draft.workId && <button className="np-button" disabled={busy} onClick={() => change({ workId: "" })}>Eser bağlantısını kaldır</button>}
+            {worksError && <button className="np-button" onClick={loadWorks}>Eserler yüklenemedi · Yeniden dene</button>}
+          </div>
+          <label className="np-field np-body-field">Not içeriği<textarea value={draft.content} disabled={busy}
+            onChange={e => change({ content: e.target.value })} placeholder="Fikrini buraya bırak…" /></label>
+        </div>
+        <footer className="np-footer">
+          <span>Değişiklikler otomatik kaydedilir.</span>
+          <button className="np-button np-danger" disabled={busy} onClick={remove}><Trash2 aria-hidden="true" /> Notu sil</button>
+        </footer>
+      </div> : <div className="np-empty-state">
+        <h2>{!loading && !error && !notes.length ? "İlk notunu yaz" : "Düzenlemek için bir not seç"}</h2>
+        {!loading && !error && !notes.length && <p>Yeni not düğmesiyle fikirlerini kaydetmeye başla.</p>}
+      </div>}
     </main>
   </section>;
 }

@@ -15,7 +15,7 @@ import { ProfileLogs, ProfileWorks, ProfileLists, ProfileQuotes, ResourceState }
 import LiveWritingProfileResults from './LiveWritingProfileResults';
 import { FocusedScrollView } from './KeyboardViewport';
 import { BookCover } from './BookCover';
-type Profile = User & { followers?: string[]; following?: string[]; followerCount?: number; followingCount?: number; workCount?: number; isFollowedByMe?: boolean;
+type Profile = User & { followers?: string[]; following?: string[]; followerCount?: number; followingCount?: number; workCount?: number; isFollowedByMe?: boolean; isAdmin?: boolean;
   fictionalCharacter?: FictionalCharacter; isBlockedByMe?: boolean; blockedCharacterCount?: number; postCount?: number };
 type ProfileData = { user: Profile; stats?: { totalWorks: number; publishedWorks?: number } };
 type Connection = Pick<Profile, '_id' | 'kullaniciAdi' | 'avatarUrl' | 'fictionalCharacter'>;
@@ -74,6 +74,7 @@ function ProfileContent({ target, owner, showBack }: { target: string; owner: bo
   const logs = useExploreData<FeedItem>(p && !p.isBlockedByMe && visited.includes('logs') ? `/logs/${p._id}?limit=10` : null, 0, `${me?._id ?? ''}:${p?.isFollowedByMe ?? ''}`, !owner);
   const connections = useExploreData<Connection>(people && p ? `/public/profile/${p._id}/connections?type=${people}&limit=20` : null, 0, me?._id);
   const character = p?.fictionalCharacter;
+  const showAdminCrown = !character && (owner ? (p?.role ?? me?.role) === 'admin' : p?.isAdmin === true);
   const works = useResource<{ items: Work[] }>(p && !character && visited.some(s => s === 'works' || s === 'drafts')
     ? owner ? '/user/works?metrics=1' : `/public/profile/${target}/works` : null);
   const universeBanner = character ? p?.bannerImage : undefined;
@@ -108,7 +109,6 @@ function ProfileContent({ target, owner, showBack }: { target: string; owner: bo
   const name = character?.name || p?.kullaniciAdi;
   const gutter = wide ? 32 : 20;
   const stats = profile.data?.stats;
-  const words = works.data?.items.reduce((total, work) => total + (work.status === 'published' ? work.totalWords ?? 0 : 0), 0);
   const workCount = stats?.publishedWorks ?? stats?.totalWorks ?? p?.workCount;
   const countLabel = stats && stats.publishedWorks === undefined ? 'toplam eser' : 'eser';
   const followerCount = p?.followerCount ?? p?.followers?.length ?? 0;
@@ -143,6 +143,8 @@ function ProfileContent({ target, owner, showBack }: { target: string; owner: bo
         <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12 }}>
           <View style={{ marginTop: p.bannerImage ? -32 : 4, padding: 4, borderRadius: 48, backgroundColor: colors.paper }}>
             <Avatar name={name} uri={p.avatarUrl} size={80}/>
+            {showAdminCrown && <Text accessible accessibilityRole="image" accessibilityLabel="Yönetici"
+              style={{ position: 'absolute', top: -6, right: -2, fontSize: 17, lineHeight: 20, transform: [{ rotate: '12deg' }] }}>👑</Text>}
           </View>
           {owner ? <Button title="Profili düzenle" secondary style={[actionButton, quietButton]} onPress={() => router.push('/profile-edit')}/>
             : !p.isBlockedByMe && <Button title={p.isFollowedByMe ? 'Takip ediliyor' : 'Takip et'} busy={action.busy} secondary={p.isFollowedByMe}
@@ -182,7 +184,6 @@ function ProfileContent({ target, owner, showBack }: { target: string; owner: bo
         </ScrollView>
       </View>
       {visited.filter(id => visibleSections.some(tab => tab.id === id)).map(s => <View key={s} style={{ gap: 14, paddingTop: 8, display: section === s ? 'flex' : 'none' }}>
-        {s === 'works' && owner && !!words && <Text style={styles.muted}>{words.toLocaleString('tr-TR')} kelime</Text>}
         {s === 'logs' ? p.isBlockedByMe ? <Empty title="Bu karakteri engelledin."/> : <ProfileLogs logs={logs} ownerId={owner ? p._id : undefined}/>
           : s === 'works' && character ? character.work ? <CharacterWork work={character.work}/> : <Empty title="Bu karakterin bağlı olduğu eser gösterilemiyor."/>
           : s === 'works' || s === 'drafts' ? <ProfileWorks works={works} owner={owner} draft={s === 'drafts'}/>
@@ -212,6 +213,10 @@ function ProfileContent({ target, owner, showBack }: { target: string; owner: bo
           </> : owner ? <>
             <TextAction title="Hesap ayarları" icon="settings-outline" onPress={() => { closeOverlay(); router.push('/settings'); }}/>
             <TextAction title="Yaz" icon="create-outline" onPress={() => { closeOverlay(); router.push('/(tabs)/studio'); }}/>
+            {!character && <TextAction title="Atölye Çalışmalarım" icon="archive-outline" onPress={() => {
+              closeOverlay();
+              router.push({ pathname: '/notes', params: { atolye: '1' } });
+            }}/>}
             {me?.role === 'admin' && <TextAction title="Yönetim paneli" icon="shield-outline" onPress={() => { closeOverlay(); router.push('/admin'); }}/>}
             {!!p.blockedCharacterCount && <TextAction title="Engellenen karakterler" icon="eye-off-outline" onPress={() => openConnections('blocked')}/>}
           </> : <>

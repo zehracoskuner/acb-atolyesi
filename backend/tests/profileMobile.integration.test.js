@@ -54,7 +54,12 @@ describe.skipIf(!uri)('mobile profile HTTP contracts and privacy', () => {
   }
   it('returns only public identity and published nonanonymous works to a visitor', async () => {
     const profile = await request(`/public/profile/${owner._id}`); expect(profile.status).toBe(200); expect(profile.data.user.workCount).toBe(1);
-    for (const field of ['email', 'library', 'drafts', 'readingLists', 'password']) expect(profile.data.user).not.toHaveProperty(field);
+    expect(profile.data.user.isAdmin).toBe(false);
+    for (const field of ['email', 'library', 'drafts', 'readingLists', 'password', 'role']) expect(profile.data.user).not.toHaveProperty(field);
+    await User.updateOne({ _id: owner._id }, { role: 'admin' });
+    const adminProfile = await request(`/public/profile/${owner._id}`);
+    expect(adminProfile.data.user.isAdmin).toBe(true);
+    expect(adminProfile.data.user).not.toHaveProperty('role');
     const works = await request(`/public/profile/${owner._id}/works`); expect(works.data.items).toHaveLength(1); expect(works.data.items[0].title).toBe('Public work');
     expect(JSON.stringify(works.data)).not.toMatch(/PRIVATE|ANONYMOUS|pendingReviewCount|unpublishedChangesCount/);
   });

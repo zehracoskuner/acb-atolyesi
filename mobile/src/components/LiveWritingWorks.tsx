@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { archiveResultLabel, resultDate, resultValue } from '../../../shared/liveWritingPersonalResult';
 import { workshopArchiveFilters, workshopWorksApi, workshopWorkMobilePath, type WorkshopOrganizationFilter,
   type WorkshopPage, type WorkshopWork } from '../../../shared/liveWritingPublication';
-import { Button, Chip, TextAction, useUI } from '../ui';
+import { Button, Chip, radii, spacing, TextAction, typography, useUI } from '../ui';
 import { useWorkshopView } from '../useWorkshopView';
 
 export default function LiveWritingWorks({ initiallyOpen = false }: { initiallyOpen?: boolean }) {
@@ -13,9 +14,14 @@ export default function LiveWritingWorks({ initiallyOpen = false }: { initiallyO
   const [filter, setFilter] = useState<WorkshopOrganizationFilter>('all');
   const [page, setPage] = useState(1);
   const view = useWorkshopView<WorkshopPage<WorkshopWork>>(open ? workshopWorksApi(filter, page) : null);
-  return <View style={styles.card}>
-    <TextAction title="Atölye Çalışmalarım" onPress={() => setOpen(!open)}/>
-    {open && <>
+  return <View style={[styles.card, layout.archive, { backgroundColor: colors.navigationSurface }]}>
+    <Pressable accessibilityRole="button" accessibilityLabel="Atölye Çalışmalarım" accessibilityState={{ expanded: open }}
+      onPress={() => setOpen(value => !value)}
+      style={({ pressed }) => [layout.toggle, pressed && { backgroundColor: colors.pressedSurface }]}>
+      <Text style={[typography.action, layout.title, { color: colors.textPrimary }]}>Atölye Çalışmalarım</Text>
+      <Ionicons name={open ? 'chevron-up-outline' : 'chevron-down-outline'} size={17} color={colors.iconSecondary}/>
+    </Pressable>
+    {open && <View style={layout.contents}>
       <View style={styles.row}>{workshopArchiveFilters.map(option => <Chip key={option.id} title={option.title} selected={filter === option.id}
         onPress={() => { setPage(1); setFilter(option.id); }}/>)}</View>
       {view.error ? <>
@@ -30,6 +36,14 @@ export default function LiveWritingWorks({ initiallyOpen = false }: { initiallyO
           </View>)}
       {page > 1 && <Button secondary title="Önceki sayfa" onPress={() => setPage(page - 1)}/>}
       {!!view.data?.nextPage && <Button secondary title="Daha eski çalışmalar" onPress={() => setPage(page + 1)}/>}
-    </>}
+    </View>}
   </View>;
 }
+
+const layout = StyleSheet.create({
+  archive: { padding: 0, gap: 0 },
+  toggle: { minHeight: spacing.touch, flexDirection: 'row', alignItems: 'center', gap: spacing.group,
+    paddingHorizontal: spacing.inset, paddingVertical: spacing.group, borderRadius: radii.surface },
+  title: { flex: 1 },
+  contents: { padding: spacing.inset, paddingTop: 0, gap: spacing.group },
+});

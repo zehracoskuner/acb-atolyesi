@@ -16,12 +16,14 @@ function contrast(a: string, b: string) {
 }
 
 describe('application appearance', () => {
-  it('uses Classic for existing settings and chooses the phone mode only when requested', () => {
-    expect(parsePalette(null)).toBe('classic');
-    expect(parsePalette('sage')).toBe('classic');
-    expect(parsePalette('constructor')).toBe('classic');
+  it('defaults to Amber, preserves saved accents and respects the selected screen mode', () => {
+    expect(parsePalette(null)).toBe('vanilla');
+    expect(parsePalette('sage')).toBe('vanilla');
+    expect(parsePalette('constructor')).toBe('vanilla');
+    expect(parsePalette('classic')).toBe('classic');
     expect(parsePalette('vanilla')).toBe('vanilla');
-    expect(resolveColorScheme(parseThemeMode(null), 'dark')).toBe('dark');
+    expect(resolveColorScheme(parseThemeMode(null), 'dark')).toBe('light');
+    expect(resolveColorScheme(parseThemeMode('system'), 'dark')).toBe('dark');
     expect(resolveColorScheme('system', 'unspecified')).toBe('light');
     expect(resolveColorScheme(parseThemeMode('light'), 'dark')).toBe('light');
     expect(resolveColorScheme(parseThemeMode('dark'), 'light')).toBe('dark');

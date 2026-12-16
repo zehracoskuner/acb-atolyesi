@@ -1,25 +1,26 @@
-import { useRef, useState, type PropsWithChildren, type ReactNode } from 'react';
-import { Clipboard, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useRef, useState, type PropsWithChildren, type ReactNode, type RefObject } from 'react';
+import { Clipboard, Platform, Pressable, StyleSheet, Text, View, type ScrollView, type StyleProp, type ViewStyle } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Line, Polygon, Text as SvgText } from 'react-native-svg';
 import { Ionicons } from '@expo/vector-icons';
-import { Button, Chip, Field, fonts, useUI } from '../ui';
+import { Button, Chip, Field, TextAction, fonts, useUI } from '../ui';
 import { meetupBetaChoices, meetupBetaQuestions, type MeetupBetaAnswers } from '../../../shared/liveWritingOrganization.js';
 import { FocusedScrollView, KeyboardViewport } from './KeyboardViewport';
 import Disclosure from './ResultDisclosure';
 import { reviewReportReasons } from '../../../shared/liveWritingEvaluationScreen';
 import {
   feedbackGroups, feedbackIn, limitedFeedbackNote, limitedScoreNote, radarAxes, radarLevels, radarPoint, radarShape,
-  competitionNumber, placementTitle, readerScoreNote, resultDate, resultGreeting, resultName, resultNumber, resultScoreMax,
-  resultStats, resultValue, strengthNote, trophyLabel,
+  competitionNumber, placementTitle, readerScoreNote, resultCompactStats, resultDate, resultGreeting, resultName, resultNumber, resultScoreMax,
+  resultValue, strengthNote, trophyLabel,
   type PersonalResult, type PersonalResultApi, type ReadyPersonalResult, type ResultFeedback as Feedback,
 } from '../../../shared/liveWritingPersonalResult';
 import type { LiveWritingDevelopment } from '../../../shared/liveWritingPrivacy.js';
 
 type ResultActions = { result: ReadyPersonalResult; api: PersonalResultApi; allowed: () => boolean };
 
-export function ResultLayout({ children, background, themed, scrim, navigation, identity }: PropsWithChildren<{
+export function ResultLayout({ children, background, themed, scrim, navigation, identity, scrollRef }: PropsWithChildren<{
   background?: ReactNode; themed?: boolean; scrim?: { light: number; dark: number }; navigation?: ReactNode; identity?: ReactNode;
+  scrollRef?: RefObject<ScrollView | null>;
 }>) {
   const { colors, dark } = useUI();
   const { top } = useSafeAreaInsets();
@@ -31,12 +32,10 @@ export function ResultLayout({ children, background, themed, scrim, navigation, 
       backgroundColor: colors.background, opacity: themed ? (dark ? scrim?.dark : scrim?.light) ?? .46 : 1,
     }]}/>
     <KeyboardViewport androidWindowTop={top}>
-      <FocusedScrollView keyboardShouldPersistTaps="handled" keyboardRevealInset={16} contentContainerStyle={{
-        width: '100%', maxWidth: 620, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 8, paddingBottom: 26, gap: 14,
+      <FocusedScrollView scrollRef={scrollRef} keyboardShouldPersistTaps="handled" keyboardRevealInset={16} contentContainerStyle={{
+        width: '100%', maxWidth: 620, alignSelf: 'center', paddingHorizontal: 12, paddingTop: 8, paddingBottom: 26, gap: 12,
       }}>
-        {themed ? <View style={{ alignSelf: 'flex-start', backgroundColor: colors.surface, paddingHorizontal: 10, borderRadius: 6 }}>
-          {navigation}
-        </View> : navigation}
+        {navigation}
         {themed && identity ? <ResultPanel>{identity}</ResultPanel> : identity}
         {children}
       </FocusedScrollView>
@@ -44,10 +43,10 @@ export function ResultLayout({ children, background, themed, scrim, navigation, 
   </SafeAreaView>;
 }
 
-export function ResultPanel({ children }: PropsWithChildren) {
+export function ResultPanel({ children, style }: PropsWithChildren<{ style?: StyleProp<ViewStyle> }>) {
   const { colors } = useUI();
-  return <View style={{ padding: 16, gap: 10, borderRadius: 12, borderWidth: 1, borderColor: colors.border,
-    backgroundColor: colors.surface }}>{children}</View>;
+  return <View style={[{ padding: 16, gap: 10, borderRadius: 12, borderWidth: 1, borderColor: colors.border,
+    backgroundColor: colors.surface }, style]}>{children}</View>;
 }
 export function ResultHeading({ children }: PropsWithChildren) {
   const { styles } = useUI();
@@ -60,15 +59,21 @@ function Notice({ children }: PropsWithChildren) {
   </View>;
 }
 
-export function ResultIdentity({ result }: { result: PersonalResult }) {
+export function ResultIdentity({ result, readFeedback }: { result: PersonalResult; readFeedback: () => void }) {
   const { styles, colors } = useUI();
   const { event } = result;
+  const contest = event.organizationKind === 'contest';
+  const series = resultName(event);
   return <View style={{ paddingVertical: 10, gap: 8, borderBottomWidth: 1, borderColor: colors.border }}>
-    <Text style={styles.muted}>{resultName(event)} · {event.organizationKind === 'contest' ? competitionNumber(event) : resultNumber(event)}{event.beta && ' · Beta'}</Text>
-    <Text accessibilityRole="header" style={styles.title}>{resultGreeting(result)}</Text>
-    <Text style={styles.muted}>{event.name !== resultName(event) && `${event.name} · `}
+    <Text style={styles.muted}>{(contest || event.name !== series) && `${series} · `}{contest ? competitionNumber(event) : resultNumber(event)}{event.beta && ' · Beta'}</Text>
+    <Text accessibilityRole="header" style={[styles.title, { fontSize: 25, lineHeight: 32 }]}>{contest ? resultGreeting(result) : event.name}</Text>
+    <Text style={styles.muted}>{contest && event.name !== series && `${event.name} · `}
       {resultDate(event.startsAt, event.timeZone)}{event.sessionNumber && event.sessionNumber > 1 ? ` · Oturum ${event.sessionNumber}` : ''}
     </Text>
+    {result.state === 'ready' && <>
+      <Text style={styles.text}>{resultCompactStats(result)}</Text>
+      {!!result.feedback.length && <TextAction title="Yorumları oku" icon="arrow-down-outline" onPress={readFeedback}/>}
+    </>}
     {result.state === 'ready' && result.updated && <Notice>
       Kişisel sonucun güncellendi. Yönetici, değerlendirme kayıtlarını yeniden inceleyip bu sürümü yayımladı.
     </Notice>}
@@ -77,8 +82,7 @@ export function ResultIdentity({ result }: { result: PersonalResult }) {
 
 export function ResultStatistics({ result }: { result: ReadyPersonalResult }) {
   const { styles } = useUI();
-  return <ResultPanel><ResultHeading>{result.competition ? 'Yarışma özeti' : 'Buluşma özeti'}</ResultHeading>
-    <Text style={styles.text}>{resultStats(result).map(row => `${resultValue(row.value)} ${row.label.toLocaleLowerCase('tr-TR')}`).join(' · ')}</Text>
+  return <ResultPanel>
     <Disclosure title="Okuma, değerlendirme ve egzersiz">
       <Text style={styles.text}>{resultValue(result.activity.read)} metin okudun, {resultValue(result.activity.feedbackGiven)} yazılı geri bildirim verdin.</Text>
       {result.activity.lateReceived > 0 && <Text style={styles.muted}>{resultValue(result.activity.lateReceived)} geç yorum aldın. Geç yorumlar puan hesabının dışındadır.</Text>}
@@ -109,7 +113,7 @@ export function ResultManuscript({ result, api, allowed, openNote }: ResultActio
     catch { setNotice('Çalışma kopyası açılamadı. Yeniden deneyebilirsin.'); }
     finally { pending.current = false; setBusy(false); }
   }
-  return <ResultPanel><ResultHeading>Teslim ettiğin metin</ResultHeading>
+  return <ResultPanel style={{ paddingHorizontal: 12 }}><ResultHeading>Teslim ettiğin metin</ResultHeading>
     <Text selectable style={styles.prose}>{result.text}</Text>
     <Button secondary title="Metni kopyala" icon="copy-outline" onPress={() => void copy()}/>
     <Text style={styles.muted}>Bir sonraki taslağı Not Defteri’nde düzenleyebilirsin.</Text>
@@ -217,7 +221,7 @@ export function ResultCheck({ label, selected, disabled, radio, onPress }: {
   label: string; selected: boolean; disabled: boolean; radio?: boolean; onPress: () => void;
 }) {
   const { colors, styles } = useUI();
-  return <Pressable accessibilityRole={radio ? 'radio' : 'checkbox'} accessibilityState={{ checked: selected, disabled }}
+  return <Pressable accessibilityRole={radio ? 'radio' : 'checkbox'} aria-checked={selected} accessibilityState={{ checked: selected, disabled }}
     disabled={disabled} onPress={onPress} style={{ minHeight: 44, gap: 9, flexDirection: 'row', alignItems: 'center' }}>
     <Text aria-hidden style={{ fontSize: 19, color: colors.accent }}>{selected ? '✓' : '○'}</Text>
     <Text style={[styles.text, { flexShrink: 1 }]}>{label}</Text>

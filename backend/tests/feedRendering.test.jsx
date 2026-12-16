@@ -6,6 +6,7 @@ vi.mock("../../frontend/src/lib/membershipContext", () => ({ useMembership: () =
 vi.mock("../../frontend/src/components/TopBar", () => ({ default: () => null }));
 vi.mock("../../frontend/src/components/Footer", () => ({ default: () => null }));
 vi.mock("../../frontend/src/lib/api", () => ({ apiGet: vi.fn(), apiPost: vi.fn(), apiDelete: vi.fn() }));
+vi.mock("../../frontend/src/hooks/useSpotlight.js", () => ({ default: () => ({ _id: "spotlight", title: "Öne Çıkan Kitap" }) }));
 import ExplorePage, { SpotlightHero } from "../../frontend/src/pages/ExplorePage.jsx";
 import WriterShelf from "../../frontend/src/components/feed/WriterShelf.jsx";
 import { LogCard, ChapterCard } from "../../frontend/src/components/feed/FeedCards.jsx";
@@ -32,10 +33,20 @@ const work = { _id: "book", title: "Fısıltı", author, description: "Gecenin i
 
 it("feed deep link includes both scopes and the writing desk with the requested first quote", () => {
   const html = render(<ExplorePage />, "/keşfet?view=feed");
+  expect(html).toMatch(/aria-label="İçerik görünümü"><button[^>]*>Keşfet<\/button><button[^>]*aria-pressed="true">Akış<\/button><button[^>]*>Karakterler Çevrimiçi/);
+  expect(html).not.toContain("Öne Çıkan Kitap");
+  expect(html).not.toContain("Hikâyeler seni bekliyor");
+  expect(html).not.toContain('type="search"');
   expect(html).toContain("Herkese Açık"); expect(html).toContain("Takip Ettiklerim");
   expect(html).toContain("ATÖLYEDE BUGÜN"); expect(html).toContain("GÜNÜN SORUSU");
   expect(html).toContain("Ben buradayım sevgili okuyucum, sen neredesin acaba?"); expect(html).toContain("Oğuz Atay");
   expect(html).toContain('aria-label="Akış yükleniyor"');
+});
+it("keeps the spotlight below navigation in Discover", () => {
+  const html = render(<ExplorePage />);
+  expect(html.indexOf('aria-label="İçerik görünümü"')).toBeLessThan(html.indexOf("ATÖLYENİN IŞIĞINDA"));
+  expect(html).toContain("Öne Çıkan Kitap");
+  expect(html).not.toContain("Hikâyeler seni bekliyor");
 });
 it("log profile, related work, shelf and social actions are independent links/controls", () => {
   const html = render(<LogCard item={{ _id: "log", type: "log", author, content: "Bir cümle daha.", createdAt: new Date().toISOString(), visibility: "followers", relatedWork: work, authorShelf: { works: [{ _id: "other", title: "Diğer Kitap" }], total: 1 } }} />);

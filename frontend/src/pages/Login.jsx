@@ -5,7 +5,7 @@ import { useNavigate, Link, useSearchParams } from "react-router-dom";
 import { consumeLoginReturn, rememberLoginReturn } from "../lib/loginReturn";
 import { completeWebLogin } from "../lib/auth";
 import { membershipStep } from "../lib/terms";
-import { useBreakpoint } from "../hooks/useBreakpoint";
+import AuthFrame from "../components/AuthFrame";
 
 import { API_BASE as API } from "../lib/apiBase";
 
@@ -30,7 +30,6 @@ const GoogleIcon = () => (
 );
 
 export default function Login() {
-  const { isMobile, isSm } = useBreakpoint();
   const [searchParams] = useSearchParams();
 
   const [email, setEmail]   = useState("");
@@ -107,315 +106,174 @@ export default function Login() {
     }
   };
 
-  /* ── Responsive stiller ── */
-  const s = {
-    page: {
-      display:             isMobile ? "flex" : "grid",
-      gridTemplateColumns: isMobile ? undefined : "1fr 460px",
-      flexDirection:       isMobile ? "column" : undefined,
-      minHeight:           "100vh",
-      fontFamily:          "'DM Sans', sans-serif",
-    },
-    left: {
-      display:    isMobile ? "none" : "block",
-      background: "#1a1209",
-      position:   "relative",
-      overflow:   "hidden",
-    },
-    leftInner: {
-      position:      "relative",
-      zIndex:        1,
-      height:        "100%",
-      padding:       "3rem",
-      display:       "flex",
-      flexDirection: "column",
-      justifyContent: "space-between",
-    },
-    right: {
-      background:     isMobile ? "#f0ebe2" : "#faf8f4",
-      borderLeft:     isMobile ? "none" : "1px solid #e2ddd6",
-      display:        "flex",
-      alignItems:     "center",
-      justifyContent: "center",
-      flex:           isMobile ? 1 : undefined,
-      padding:        isMobile
-        ? (isSm ? "2rem 1.25rem" : "2.5rem 1.5rem")
-        : "2rem 2.5rem",
-      minHeight:      isMobile ? "100vh" : undefined,
-    },
-    formWrap: {
-      width:    "100%",
-      maxWidth: isMobile ? 420 : 360,
-    },
-    mobileLogo: {
-      display:      isMobile ? "flex" : "none",
-      alignItems:   "center",
-      gap:          ".5rem",
-      marginBottom: "2rem",
-    },
-    input: {
-      width:             "100%",
-      padding:           isSm ? ".75rem .9rem" : ".62rem .85rem",
-      border:            "1.5px solid #e2ddd6",
-      borderRadius:      5,
-      fontFamily:        "'DM Sans', sans-serif",
-      fontSize:          isSm ? "1rem" : ".9rem",
-      color:             "#1a1209",
-      background:        "#fff",
-      outline:           "none",
-      boxSizing:         "border-box",
-      WebkitAppearance:  "none",
-    },
-    btnMain: {
-      width:            "100%",
-      padding:          isSm ? ".8rem" : ".72rem",
-      background:       "#1a1209",
-      color:            "#f5f0e8",
-      border:           "none",
-      borderRadius:     5,
-      fontFamily:       "'DM Sans', sans-serif",
-      fontSize:         ".82rem",
-      fontWeight:       500,
-      letterSpacing:    ".06em",
-      textTransform:    "uppercase",
-      cursor:           "pointer",
-      marginBottom:     "1rem",
-      WebkitAppearance: "none",
-    },
-    btnGoogle: {
-      width:            "100%",
-      padding:          isSm ? ".72rem" : ".62rem",
-      background:       "#fff",
-      color:            "#3c3c3c",
-      border:           "1.5px solid #e2ddd6",
-      borderRadius:     5,
-      fontFamily:       "'DM Sans', sans-serif",
-      fontSize:         ".82rem",
-      cursor:           "pointer",
-      display:          "flex",
-      alignItems:       "center",
-      justifyContent:   "center",
-      gap:              ".6rem",
-      marginBottom:     "1.5rem",
-      WebkitAppearance: "none",
-    },
-  };
-
   return (
-    <div style={s.page}>
-      {/* Sol panel — masaüstünde */}
-      <div style={s.left}>
-        <div style={s.leftInner}>
-          <div style={base.brand}>
-            <span style={base.brandDot}/>
-            <span style={base.brandName}>ACB Atölyesi</span>
-          </div>
-          <div style={base.leftContent}>
-            <div style={base.leftRule}/>
-            <p style={base.leftQuote}>"Yazmak, görünmez olanı<br/>görünür kılmaktır."</p>
-            <p style={base.leftAttr}>— Atölye ruhu</p>
-          </div>
+    <AuthFrame
+      title={<>Hoş geldin,<br/><em>yazar.</em></>}
+      description="Hesabına giriş yap ve yazmaya devam et"
+      quote={<>“Yazmak, görünmez olanı<br/>görünür kılmaktır.”</>}
+    >
+
+      {/* E-posta doğrulandı */}
+      {verifyBilgi && (
+        <div style={base.msgOk}>
+          ✓ E-postanız doğrulandı. Artık giriş yapabilirsiniz.
         </div>
-      </div>
+      )}
 
-      {/* Sağ — form */}
-      <div style={s.right}>
-        <div style={s.formWrap}>
-
-          {/* Mobil logo */}
-          <div style={s.mobileLogo}>
-            <span style={base.brandDot}/>
-            <span style={{...base.brandName, color: "#1a1209"}}>ACB Atölyesi</span>
-          </div>
-
-          <div style={base.formTop}>
-            <h1 style={base.formTitle}>
-              Hoş geldin,<br/>
-              <em style={base.formTitleEm}>yazar.</em>
-            </h1>
-            <p style={base.formSub}>Hesabına giriş yap ve yazmaya devam et</p>
-          </div>
-
-          {/* E-posta doğrulandı */}
-          {verifyBilgi && (
-            <div style={base.msgOk}>
-              ✓ E-postanız doğrulandı. Artık giriş yapabilirsiniz.
-            </div>
-          )}
-
-          {/* E-posta doğrulanmamış */}
-          {verifyHata && !tekrarGonderildi && (
-            <div style={{ ...base.msgErr, display: "flex", flexDirection: "column", gap: ".4rem" }}>
-              <span>E-posta adresiniz henüz doğrulanmadı.</span>
-              <span style={{ fontSize: ".75rem", color: "#7a6e5f" }}>
-                Mail gelmediyse <strong>spam/gereksiz klasörünü</strong> kontrol edin.
-              </span>
-              <button
-                type="button"
-                onClick={handleTekrarGonder}
-                disabled={tekrarBekleniyor}
-                style={{
-                  background:    "none",
-                  border:        "none",
-                  color:         "#a32d2d",
-                  fontWeight:    600,
-                  cursor:        "pointer",
-                  padding:       0,
-                  textAlign:     "left",
-                  fontFamily:    "'DM Sans', sans-serif",
-                  fontSize:      ".78rem",
-                  textDecoration: "underline",
-                }}
-              >
-                {tekrarBekleniyor ? "Gönderiliyor..." : "Doğrulama e-postasını tekrar gönder →"}
-              </button>
-            </div>
-          )}
-
-          {/* Tekrar gönderildi */}
-          {tekrarGonderildi && (
-            <div style={{...base.msgOk, borderLeftColor: "#9a8e80", background: "#f5f0e8", color: "#1a1209"}}>
-              Doğrulama e-postası gönderildi. Lütfen gelen kutunuzu kontrol edin.
-            </div>
-          )}
-
-          {/* Standart mesajlar */}
-          {mesaj && mesaj.type === "google" ? (
-            <div style={{ ...base.msgErr, borderColor: "#4285F4", background: "#f0f4ff", color: "#1a1209" }}>
-              {mesaj.text}
-              <button
-                type="button"
-                style={{
-                  display:    "block",
-                  marginTop:  ".5rem",
-                  background: "none",
-                  border:     "none",
-                  color:      "#4285F4",
-                  fontWeight: 600,
-                  cursor:     "pointer",
-                  padding:    0,
-                  fontFamily: "'DM Sans', sans-serif",
-                  fontSize:   ".78rem",
-                }}
-                onClick={() => window.location.href = `${API}/auth/google?rememberMe=${rememberMe}`}
-              >
-                Google ile giriş yap →
-              </button>
-            </div>
-          ) : mesaj ? (
-            <div style={mesaj.type === "ok" ? base.msgOk : base.msgErr}>{mesaj.text}</div>
-          ) : null}
-
-          <form onSubmit={handleSubmit}>
-            <div style={base.field}>
-              <label htmlFor="login-email" style={base.label}>E-posta</label>
-              <input
-                type="email"
-                id="login-email"
-                style={s.input}
-                placeholder="birisi@ornek.com"
-                value={email}
-                onChange={e => setEmail(e.target.value)}
-                required
-                autoComplete="email"
-              />
-            </div>
-            <div style={base.field}>
-              <div style={base.labelRow}>
-                <label htmlFor="login-password" style={base.label}>Şifre</label>
-                <Link to="/sifremi-unuttum" style={base.forgot}>Şifremi unuttum</Link>
-              </div>
-              <div style={base.pwWrap}>
-                <input
-                  type={showPw ? "text" : "password"}
-                  id="login-password"
-                  style={s.input}
-                  placeholder="••••••••"
-                  value={sifre}
-                  onChange={e => setSifre(e.target.value)}
-                  required
-                  autoComplete="current-password"
-                />
-                <button type="button" style={base.pwToggle} onClick={() => setShowPw(v => !v)}>
-                  {showPw ? <EyeOff/> : <Eye/>}
-                </button>
-              </div>
-            </div>
-            <label style={{ display: "flex", alignItems: "center", gap: ".5rem", fontSize: ".85rem", marginBottom: ".4rem", cursor: "pointer" }}>
-              <input type="checkbox" checked={rememberMe} onChange={e => setRememberMe(e.target.checked)} disabled={loading} aria-describedby="remember-help" />
-              Oturumu açık tut
-            </label>
-            <p id="remember-help" style={{ fontSize: ".75rem", color: "#7a6e5f", marginBottom: "1rem", lineHeight: 1.5 }}>
-              Bu cihazda 30 gün açık kalır. Ortak cihazlarda işaretleme. Google ile giriş için de geçerlidir.
-            </p>
-            <button
-              type="submit"
-              style={{...s.btnMain, opacity: loading ? .7 : 1}}
-              disabled={loading}
-            >
-              {loading ? "Giriş yapılıyor…" : "Giriş Yap"}
-            </button>
-          </form>
-
-          <div style={base.orRow}>
-            <span style={base.orLine}/>
-            <span style={base.orText}>ya da</span>
-            <span style={base.orLine}/>
-          </div>
-
+      {/* E-posta doğrulanmamış */}
+      {verifyHata && !tekrarGonderildi && (
+        <div style={{ ...base.msgErr, display: "flex", flexDirection: "column", gap: ".4rem" }}>
+          <span>E-posta adresiniz henüz doğrulanmadı.</span>
+          <span style={{ fontSize: ".75rem", color: "#7a6e5f" }}>
+            Mail gelmediyse <strong>spam/gereksiz klasörünü</strong> kontrol edin.
+          </span>
           <button
             type="button"
-            style={s.btnGoogle}
+            onClick={handleTekrarGonder}
+            disabled={tekrarBekleniyor}
+            style={{
+              background:    "none",
+              border:        "none",
+              color:         "#a32d2d",
+              fontWeight:    600,
+              cursor:        "pointer",
+              padding:       0,
+              textAlign:     "left",
+              fontFamily:    "'DM Sans', sans-serif",
+              fontSize:      ".78rem",
+              textDecoration: "underline",
+            }}
+          >
+            {tekrarBekleniyor ? "Gönderiliyor..." : "Doğrulama e-postasını tekrar gönder →"}
+          </button>
+        </div>
+      )}
+
+      {/* Tekrar gönderildi */}
+      {tekrarGonderildi && (
+        <div style={{...base.msgOk, borderLeftColor: "#9a8e80", background: "#f5f0e8", color: "#1a1209"}}>
+          Doğrulama e-postası gönderildi. Lütfen gelen kutunuzu kontrol edin.
+        </div>
+      )}
+
+      {/* Standart mesajlar */}
+      {mesaj && mesaj.type === "google" ? (
+        <div style={{ ...base.msgErr, borderColor: "#4285F4", background: "#f0f4ff", color: "#1a1209" }}>
+          {mesaj.text}
+          <button
+            type="button"
+            style={{
+              display:    "block",
+              marginTop:  ".5rem",
+              background: "none",
+              border:     "none",
+              color:      "#4285F4",
+              fontWeight: 600,
+              cursor:     "pointer",
+              padding:    0,
+              fontFamily: "'DM Sans', sans-serif",
+              fontSize:   ".78rem",
+            }}
             onClick={() => window.location.href = `${API}/auth/google?rememberMe=${rememberMe}`}
           >
-            <GoogleIcon/> Google ile devam et
+            Google ile giriş yap →
           </button>
-
-          <p style={base.switchTxt}>
-            Hesabın yok mu?{" "}
-            <Link to="/register" style={base.switchLink}>Hemen kayıt ol</Link>
-          </p>
         </div>
+      ) : mesaj ? (
+        <div style={mesaj.type === "ok" ? base.msgOk : base.msgErr}>{mesaj.text}</div>
+      ) : null}
+
+      <form onSubmit={handleSubmit}>
+        <div style={base.field}>
+          <label htmlFor="login-email" style={base.label}>E-posta</label>
+          <input
+            type="email"
+            id="login-email"
+            className="auth-input"
+            placeholder="birisi@ornek.com"
+            value={email}
+            onChange={e => setEmail(e.target.value)}
+            required
+            autoComplete="email"
+          />
+        </div>
+        <div style={base.field}>
+          <div style={base.labelRow}>
+            <label htmlFor="login-password" style={base.label}>Şifre</label>
+            <Link to="/sifremi-unuttum" style={base.forgot}>Şifremi unuttum</Link>
+          </div>
+          <div style={base.pwWrap}>
+            <input
+              type={showPw ? "text" : "password"}
+              id="login-password"
+              className="auth-input auth-password"
+              placeholder="••••••••"
+              value={sifre}
+              onChange={e => setSifre(e.target.value)}
+              required
+              autoComplete="current-password"
+            />
+            <button
+              type="button"
+              style={base.pwToggle}
+              aria-label={showPw ? "Şifreyi gizle" : "Şifreyi göster"}
+              onClick={() => setShowPw(v => !v)}
+            >
+              {showPw ? <EyeOff/> : <Eye/>}
+            </button>
+          </div>
+        </div>
+        <label style={{ display: "flex", alignItems: "center", gap: ".5rem", fontSize: ".85rem", marginBottom: ".4rem", cursor: "pointer" }}>
+          <input type="checkbox" checked={rememberMe} onChange={e => setRememberMe(e.target.checked)} disabled={loading} aria-describedby="remember-help" />
+          Oturumu açık tut
+        </label>
+        <p id="remember-help" style={{ fontSize: ".75rem", color: "#7a6e5f", marginBottom: "1rem", lineHeight: 1.5 }}>
+          Bu cihazda 30 gün açık kalır. Ortak cihazlarda işaretleme. Google ile giriş için de geçerlidir.
+        </p>
+        <button
+          type="submit"
+          className="auth-submit"
+          disabled={loading}
+        >
+          {loading ? "Giriş yapılıyor…" : "Giriş Yap"}
+        </button>
+      </form>
+
+      <div style={base.orRow}>
+        <span style={base.orLine}/>
+        <span style={base.orText}>ya da</span>
+        <span style={base.orLine}/>
       </div>
 
-      <style>{`
-        @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,700;1,400&family=DM+Sans:wght@400;500;600&display=swap');
-        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-        html, body, #root { height: 100%; }
-        input:focus {
-          border-color: #8b2500 !important;
-          box-shadow: 0 0 0 3px rgba(139,37,0,.08) !important;
-          outline: none;
-        }
-      `}</style>
-    </div>
+      <button
+        type="button"
+        className="auth-google"
+        onClick={() => window.location.href = `${API}/auth/google?rememberMe=${rememberMe}`}
+      >
+        <GoogleIcon/> Google ile devam et
+      </button>
+
+      <p style={base.switchTxt}>
+        Hesabın yok mu?{" "}
+        <Link to="/register" style={base.switchLink}>Hemen kayıt ol</Link>
+      </p>
+    </AuthFrame>
   );
 }
 
 /* ── Base stiller ── */
 const base = {
-  brand:       { display: "flex", alignItems: "center", gap: ".5rem" },
-  brandDot:    { display: "inline-block", width: 7, height: 7, borderRadius: "50%", background: "#8b2500" },
-  brandName:   { fontFamily: "'Playfair Display',serif", fontSize: "1.1rem", fontWeight: 700, color: "#f5f0e8", letterSpacing: "-.01em" },
-  leftContent: { flex: 1, display: "flex", flexDirection: "column", justifyContent: "center" },
-  leftRule:    { width: 36, height: 2, background: "#8b2500", marginBottom: "1.5rem" },
-  leftQuote:   { fontFamily: "'Playfair Display',serif", fontStyle: "italic", fontSize: "1.55rem", color: "rgba(245,240,232,.9)", lineHeight: 1.5, fontWeight: 400, marginBottom: ".75rem" },
-  leftAttr:    { fontSize: ".75rem", color: "rgba(245,240,232,.35)", letterSpacing: ".06em" },
-  formTop:     { marginBottom: "2rem" },
-  formTitle:   { fontFamily: "'Playfair Display',serif", fontSize: "2rem", fontWeight: 700, color: "#1a1209", lineHeight: 1.2, marginBottom: ".4rem" },
-  formTitleEm: { fontStyle: "italic", color: "#8b2500", fontWeight: 400 },
-  formSub:     { fontSize: ".82rem", color: "#9a8e80", lineHeight: 1.5 },
   msgOk:       { padding: ".5rem .75rem", borderRadius: 4, marginBottom: ".9rem", fontSize: ".78rem", borderLeft: "2.5px solid #0f6e56", background: "#e8f5f0", color: "#0f6e56" },
   msgErr:      { padding: ".5rem .75rem", borderRadius: 4, marginBottom: ".9rem", fontSize: ".78rem", borderLeft: "2.5px solid #a32d2d", background: "#fdf0f0", color: "#a32d2d" },
   field:       { marginBottom: "1.1rem" },
   labelRow:    { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: ".4rem" },
-  label:       { display: "block", fontSize: ".7rem", fontWeight: 500, color: "#9a8e80", letterSpacing: ".07em", textTransform: "uppercase", marginBottom: ".4rem" },
-  forgot:      { fontSize: ".72rem", color: "#9a8e80", textDecoration: "none" },
+  label:       { display: "block", fontSize: ".75rem", fontWeight: 600, color: "var(--auth-muted)", marginBottom: ".4rem" },
+  forgot:      { fontSize: ".75rem", color: "var(--auth-accent)", textDecoration: "underline", textUnderlineOffset: ".18em" },
   pwWrap:      { position: "relative" },
-  pwToggle:    { position: "absolute", right: ".75rem", top: "50%", transform: "translateY(-50%)", background: "none", border: "none", cursor: "pointer", color: "#c4bdb2", padding: 0, display: "flex" },
+  pwToggle:    { position: "absolute", right: ".3rem", top: "50%", transform: "translateY(-50%)", background: "none", border: "none", borderRadius: 4, cursor: "pointer", color: "var(--auth-muted)", padding: ".55rem", display: "flex" },
   orRow:       { display: "flex", alignItems: "center", gap: ".6rem", marginBottom: "1rem" },
-  orLine:      { flex: 1, height: 1, background: "#e8e2d8" },
-  orText:      { fontSize: ".7rem", color: "#c4bdb2", letterSpacing: ".05em" },
-  switchTxt:   { textAlign: "center", fontSize: ".78rem", color: "#9a8e80" },
-  switchLink:  { color: "#1a1209", fontWeight: 500, textDecoration: "none" },
+  orLine:      { flex: 1, height: 1, background: "var(--auth-border)" },
+  orText:      { fontSize: ".75rem", color: "var(--auth-muted)" },
+  switchTxt:   { textAlign: "center", fontSize: ".82rem", color: "var(--auth-muted)" },
+  switchLink:  { color: "var(--auth-accent)", fontWeight: 600, textDecoration: "underline", textUnderlineOffset: ".18em" },
 };

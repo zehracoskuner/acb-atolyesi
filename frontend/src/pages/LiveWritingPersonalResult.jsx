@@ -52,37 +52,41 @@ function PersonalResult({ account, id }) {
   const result = load.result;
   const waiting = result && result.state !== 'ready' && resultWaitingCopy(result);
   const refresh = () => retry.current();
-  return <LiveWritingResultAppearance account={account} event={result?.state === 'ready' ? result.event : null}>
-    <nav aria-label="Atölye"><Link to={workshopWebPath(id)}>{result?.event.organizationKind === 'contest' ? '← Yarışmaya dön' : '← Buluşmaya dön'}</Link></nav>
-    {load.loading && <p role="status">Kişisel sonuç doğrulanıyor…</p>}
-    {load.error && <section className="result-sheet" role="alert"><h1>Kişisel sonuç</h1>
-      <p>{load.error}</p><button onClick={() => retry.current()}>Yeniden dene</button>
-    </section>}
-    {result && <ResultIdentity result={result}/>}
-    {waiting && <section className="result-sheet">
-      <h2>{waiting[0]}</h2><p>{waiting[1]}</p>
-      {result.hasRecovery && <Link to={`${workshopWebPath(id)}/yaz`}>Kişisel kurtarma kopyalarını aç</Link>}
-      {result.state === 'without_results' && <Link to={`${workshopWebPath(id)}/arsiv`}>Çalışmamı ve geri bildirimleri aç</Link>}
-      {['reviewing', 'preparing', 'awaiting_approval'].includes(result.state) &&
-        <button onClick={() => retry.current()}>Durumu yenile</button>}
-    </section>}
-    <div className="result-grid" hidden={result?.state !== 'ready'}>
-      {result?.state === 'ready' && <div key={result.version} className="result-main">
-        <ContestCelebration competition={result.competition}/>
-        <ResultManuscript result={result} api={api} allowed={allowed}
-          openNote={noteId => navigate(`/notes?note=${encodeURIComponent(noteId)}`)}/>
-        <ResultFeedback result={result} api={api} allowed={allowed} refresh={() => retry.current()}/>
-        <ResultScores result={result}/>
-      </div>}
-      <aside className="result-side" aria-label={result?.event.organizationKind === 'contest' ? 'Yarışma özeti ve işlemler' : 'Buluşma özeti ve işlemler'}>
-        {result?.state === 'ready' && <ResultStatistics result={result}/>}
-        <LiveWritingExport result={result?.state === 'ready' ? result : undefined} api={api} allowed={allowed} refresh={refresh}/>
-        {result?.state === 'ready' && result.competition && <>
-          <ContestPublication competition={result.competition} id={id} api={api} allowed={allowed} refresh={refresh}/>
-          <ContestProfilePreferences result={result} api={api} allowed={allowed} refresh={refresh}/>
-        </>}
-        {result?.state === 'ready' && result.event.beta && <ResultBetaFeedback result={result} api={api} allowed={allowed}/>}
-      </aside>
-    </div>
+  const navigation = <nav aria-label="Atölye">
+    <Link to={workshopWebPath(id)}>{result?.event.organizationKind === 'contest' ? '← Yarışmaya dön' : '← Buluşmaya dön'}</Link>
+  </nav>;
+  return <LiveWritingResultAppearance account={account} event={result?.state === 'ready' ? result.event : null} navigation={navigation}>
+    {themeId => <>
+      {load.loading && <p role="status">Kişisel sonuç doğrulanıyor…</p>}
+      {load.error && <section className="result-sheet" role="alert"><h1>Kişisel sonuç</h1>
+        <p>{load.error}</p><button onClick={() => retry.current()}>Yeniden dene</button>
+      </section>}
+      {result && <ResultIdentity result={result}/>}
+      {waiting && <section className="result-sheet">
+        <h2>{waiting[0]}</h2><p>{waiting[1]}</p>
+        {result.hasRecovery && <Link to={`${workshopWebPath(id)}/yaz`}>Kişisel kurtarma kopyalarını aç</Link>}
+        {result.state === 'without_results' && <Link to={`${workshopWebPath(id)}/arsiv`}>Çalışmamı ve geri bildirimleri aç</Link>}
+        {['reviewing', 'preparing', 'awaiting_approval'].includes(result.state) &&
+          <button onClick={() => retry.current()}>Durumu yenile</button>}
+      </section>}
+      <div className="result-grid" hidden={result?.state !== 'ready'}>
+        {result?.state === 'ready' && <div key={result.version} className="result-main">
+          <ContestCelebration competition={result.competition}/>
+          <ResultManuscript result={result} api={api} allowed={allowed}
+            openNote={noteId => navigate(`/notes?note=${encodeURIComponent(noteId)}`)}/>
+          <ResultFeedback result={result} api={api} allowed={allowed} refresh={() => retry.current()}/>
+          <ResultScores result={result}/>
+        </div>}
+        <aside className="result-side" aria-label={result?.event.organizationKind === 'contest' ? 'Yarışma özeti ve işlemler' : 'Buluşma özeti ve işlemler'}>
+          {result?.state === 'ready' && <ResultStatistics result={result}/>}
+          <LiveWritingExport result={result?.state === 'ready' ? result : undefined} pageThemeId={themeId} api={api} allowed={allowed} refresh={refresh}/>
+          {result?.state === 'ready' && result.competition && <>
+            <ContestPublication competition={result.competition} id={id} api={api} allowed={allowed} refresh={refresh}/>
+            <ContestProfilePreferences result={result} api={api} allowed={allowed} refresh={refresh}/>
+          </>}
+          {result?.state === 'ready' && result.event.beta && <ResultBetaFeedback result={result} api={api} allowed={allowed}/>}
+        </aside>
+      </div>
+    </>}
   </LiveWritingResultAppearance>;
 }

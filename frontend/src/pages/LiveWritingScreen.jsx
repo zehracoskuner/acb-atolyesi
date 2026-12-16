@@ -13,16 +13,36 @@ export default function LiveWritingScreen() {
   return account && id ? <Writer key={`${account}:${id}`} account={account} id={id}/> : null;
 }
 
+function ExerciseGuidance({ hint, examples }) {
+  const [open, setOpen] = useState(null);
+  if (!hint && !examples?.length) return null;
+  const toggle = panel => setOpen(current => current === panel ? null : panel);
+  return <>
+    <div className="live-writer-guidance-actions">
+      {hint && <button type="button" aria-expanded={open === 'hint'} aria-controls="live-writer-hint" onClick={() => toggle('hint')}>
+        {open === 'hint' ? 'İpucunu gizle' : 'İpucunu göster'}
+      </button>}
+      {!!examples?.length && <button type="button" aria-expanded={open === 'examples'} aria-controls="live-writer-examples" onClick={() => toggle('examples')}>
+        {open === 'examples' ? 'Örnekleri gizle' : 'Örnekleri göster'}
+      </button>}
+    </div>
+    {hint && <div id="live-writer-hint" className="live-writer-guidance" hidden={open !== 'hint'}><p>{hint}</p></div>}
+    {!!examples?.length && <div id="live-writer-examples" className="live-writer-guidance live-writer-examples" hidden={open !== 'examples'}>
+      {examples.map((example, index) => <p key={index}>{example}</p>)}
+    </div>}
+  </>;
+}
+
 const Exercise = memo(function Exercise({ exercise, open, onToggle }) {
   if (!exercise) return null;
   return <section className="live-writer-exercise">
-    <button type="button" aria-expanded={open} aria-controls="live-writer-prompt" onMouseDown={event => event.preventDefault()} onClick={onToggle}>
-      {open ? 'Egzersizi daralt' : 'Egzersizi aç'} · {exercise.title}
+    <button type="button" className="live-writer-exercise-toggle" aria-expanded={open} aria-controls="live-writer-prompt" onClick={onToggle}>
+      <span>{exercise.title}</span><span className="live-writer-exercise-label">{open ? 'Daralt' : 'Egzersizi aç'}</span>
     </button>
-    <div id="live-writer-prompt" hidden={!open} tabIndex={open ? 0 : -1}>
-      <p>{exercise.prompt}</p>{exercise.constraints && <p>{exercise.constraints}</p>}
-      {exercise.hint && <p>{exercise.hint}</p>}
-      {exercise.examples?.map((example, index) => <p key={index}>{example}</p>)}
+    <div id="live-writer-prompt" className="live-writer-prompt" hidden={!open}>
+      <p>{exercise.prompt}</p>
+      {exercise.constraints && <p className="live-writer-constraints">{exercise.constraints}</p>}
+      {open && <ExerciseGuidance hint={exercise.hint} examples={exercise.examples}/>}
     </div>
   </section>;
 });
@@ -35,8 +55,12 @@ const DraftInput = memo(function DraftInput({ session, editable, field }) {
     read();
     return session.subscribe(read);
   }, [session]);
-  return <textarea ref={field} aria-label="Etkinlik metnin" readOnly={!editable} value={text} autoComplete="off" spellCheck
-    placeholder={editable ? 'Metnini buraya yaz…' : ''} onChange={event => session?.edit(event.target.value)}/>;
+  const needsSizingCopy = typeof CSS === 'undefined' || !CSS.supports('field-sizing', 'content');
+  return <div className="live-writer-sheet">
+    <textarea className="live-writer-input" ref={field} aria-label="Etkinlik metnin" readOnly={!editable} value={text} autoComplete="off" spellCheck
+      placeholder={editable ? 'Metnini buraya yaz…' : ''} onChange={event => session?.edit(event.target.value)}/>
+    {needsSizingCopy && <div className="live-writer-sizing-copy" aria-hidden="true">{text}{' '}</div>}
+  </div>;
 });
 
 function Confirm({ title, close, children }) {
@@ -105,29 +129,29 @@ function Writer({ account, id }) {
   }, 'Teslim onayı alınamadı. Bağlantıyı ve oturum durumunu kontrol edip tekrar deneyebilirsin.');
   const toggleExercise = useRef(() => setExerciseOpen(open => !open)).current;
 
-  return <div className={`live-writer-page${focus ? ' live-writer-focused' : ''}`}>
+  return <div className={`live-writer-page live-writer-workspace${focus ? ' live-writer-focused' : ''}`}>
     {!focus && <div onClickCapture={event => {
       const link = event.target.closest('a');
       if (!link || event.ctrlKey || event.metaKey || event.shiftKey || link.target || link.origin !== location.origin) return;
       event.preventDefault(); void confirmLeave(`${link.pathname}${link.search}${link.hash}`);
     }}><TopBar canNavigate={canLeave}/></div>}
     <main className="live-writer" aria-label="Canlı yazma ekranı">
-      <header className="live-writer-header">
-        <div>
-          {!focus && <><button type="button" onClick={() => void confirmLeave(`/yazi-atolyesi/${id}`)}>‹ Katılıma dön</button>
-            <h1>{room?.name ?? 'Canlı Yazı Atölyesi'} {room?.beta && <small>Beta</small>}</h1>
-            {room && <span>{workshopSubtitle(room)}{room.sessionNumber > 1 && ` · Oturum ${room.sessionNumber}`}</span>}</>}
+      <header className={focus ? 'live-writer-hidden-heading' : 'live-writer-header'}>
+        {!focus && <button type="button" onClick={() => void confirmLeave(`/yazi-atolyesi/${id}`)}>‹ Katılıma dön</button>}
+        <h1>{room?.name ?? 'Canlı Yazı Atölyesi'} {room?.beta && <small>Beta</small>}</h1>
+        {!focus && room && <span>{workshopSubtitle(room)}{room.sessionNumber > 1 && ` · Oturum ${room.sessionNumber}`}</span>}
+      </header>
+      <div className="live-writer-bar">
+        <div className="live-writer-metrics">
+          <span className="live-writer-clock" role="timer" aria-label={`Ortak kalan süre ${view?.clock ?? 'bilinmiyor'}`} data-urgent={view?.lastMinute || undefined}>{view?.clock ?? '—'}</span>
+          {room && <span className="live-writer-words">{state.words} / {room.maxWords} kelime</span>}
+          {view?.lastMinute && <span className="live-writer-last-minute">Son dakika</span>}
+          {!focus && <span className="live-writer-connection">{view?.connection ?? 'Oturum doğrulanıyor'}</span>}
         </div>
         <button type="button" aria-pressed={focus} onMouseDown={event => event.preventDefault()} onClick={() => {
           if (!focus) setExerciseOpen(false);
           setFocus(!focus);
         }}>{focus ? 'Odaktan çık' : 'Odak modu'}</button>
-      </header>
-      <div className="live-writer-bar">
-        <span role="timer" aria-label={`Ortak kalan süre ${view?.clock ?? 'bilinmiyor'}`}>{view?.clock ?? '—'}</span>
-        {room && <span>{state.words} / {room.maxWords} kelime</span>}
-        {!focus && <span>{view?.connection ?? 'Oturum doğrulanıyor'}</span>}
-        {view?.lastMinute && <span>Son dakika</span>}
       </div>
       <Exercise exercise={room?.exercise} open={exerciseOpen} onToggle={toggleExercise}/>
       {view?.message && <p role="status" className="live-writer-message">{view.message}</p>}

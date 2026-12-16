@@ -38,7 +38,7 @@ function SettingsRoute() {
     })}/>
     <Text style={styles.muted}>Şifreyi kaydettikten sonra güvenlik için yeniden giriş yapacaksın.</Text>
     <EmailChangePanel currentPassword={currentPassword}/>
-    <GoogleLinkPanel key={user?._id}/>
+    <GoogleLinkPanel key={user?._id} googleWebClientId={config.data?.googleWebClientId}/>
     {user && <WorkshopPublicationPreferences key={`workshop:${user._id}`}/>}
     {config.data?.legal.map(doc => <MenuRow key={doc.id} icon="document-text-outline" title={doc.title} onPress={() => router.push(`/legal/${doc.id}`)}/>)}
     <View style={{ gap: spacing.group }}><Text accessibilityRole="header" style={styles.heading}>Cihazdaki taslakları yönet</Text><Text style={styles.muted}>Çıkış yapmak taslaklarını silmez. Bu cihazda kayıtlı metinleri silmek için aşağıdaki eylemi kullan.</Text>

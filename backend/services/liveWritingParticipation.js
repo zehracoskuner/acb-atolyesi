@@ -5,7 +5,7 @@ import {
   LiveWritingCommand as Command, LiveWritingInvitation as Invitation, LiveWritingParticipant as Participant,
 } from '../models/LiveWritingParticipation.js';
 import { lockActiveAccount } from './accountWrites.js';
-import { balancedLiveWritingGroups, eventBuckets, workshopHasClosed } from '../../shared/liveWritingEvents.js';
+import { balancedLiveWritingGroups, eventBuckets, isWorkshopFeedAnnouncement, workshopHasClosed } from '../../shared/liveWritingEvents.js';
 import { constructiveReviewNotice, contestCommunityNotice } from '../../shared/liveWritingOrganization.js';
 import { gatheringClosesAt, gatheringOpensAt, workshopListDeadline } from './liveWritingSchedule.js';
 import { parseVisibility, readVisibility, sameVisibilityInput } from './liveWritingVisibility.js';
@@ -395,7 +395,7 @@ export async function listAnnouncements(user, now = new Date(), page = 1) {
         workshopHasClosed(event.status) || (event.organizationKind && at >= workshopListDeadline(event))
           ? null : memberAnnouncement(event, user, session, at),
       { scope: publicEvents, project: '-scoring -history', now });
-      if (item) items.push(item);
+      if (item && isWorkshopFeedAnnouncement(item)) items.push(item);
     } catch (error) {
       if (error.status !== 404) throw error;
     }
